@@ -7,6 +7,7 @@ import com.taskrx.core.domain.ReminderInstance
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.ScheduleTimes
 import com.taskrx.core.domain.dailyTimes
+import com.taskrx.core.domain.monthlyTimes
 import com.taskrx.core.domain.onceTimes
 import com.taskrx.core.timeline.TimelineRow
 import com.taskrx.core.undo.undoableInstanceIds
@@ -168,5 +169,28 @@ class TasksTabTest {
         assertEquals(emptyList(), result.overdue)
         assertEquals(listOf("old-today"), result.dueToday.map { it.reminderId })
         assertEquals(listOf("old-tomorrow"), result.upcoming.single().rows.map { it.reminderId })
+    }
+
+    @Test
+    fun `a newly created monthly task on the 31st does not show a clamped prior month as overdue`() {
+        val dec1Noon = utc(12, 1, 12)
+        val lightStrips = task("strips", monthlyTimes(listOf(31), listOf("13:00")), createdAt = dec1Noon)
+
+        val result = assembleTasksTab(TasksTabInput(listOf(lightStrips), emptyList(), emptyList(), dec1Noon, UTC))
+
+        assertEquals(emptyList(), result.overdue)
+        assertEquals(emptyList(), result.dueToday)
+        assertEquals(emptyList(), result.upcoming)
+    }
+
+    @Test
+    fun `a newly created recurring task is not overdue for earlier days in the lookback window`() {
+        val fresh = task("fresh", dailyTimes(listOf("09:00")), createdAt = NOW)
+
+        val result = tab(listOf(fresh))
+
+        assertEquals(emptyList(), result.overdue)
+        assertEquals(emptyList(), result.dueToday)
+        assertEquals(utc(8, 21, 9), result.upcoming.first().rows.single().scheduledTime)
     }
 }

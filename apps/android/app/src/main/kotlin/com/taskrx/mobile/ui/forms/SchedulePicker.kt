@@ -246,7 +246,10 @@ private fun WeeklyPicker(value: WeeklyTimes, onChange: (ScheduleTimes) -> Unit) 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MonthlyPicker(value: MonthlyTimes, onChange: (ScheduleTimes) -> Unit) {
-    FieldLabel("Dates of the month")
+    val heading =
+        if (value.daysOfMonth.isEmpty()) "Dates of the month"
+        else "Dates of the month (${value.daysOfMonth.joinToString(", ") { ordinalOf(it) }})"
+    FieldLabel(heading)
     FlowRow(
         Modifier.padding(top = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -275,7 +278,7 @@ private fun MonthlyPicker(value: MonthlyTimes, onChange: (ScheduleTimes) -> Unit
             }
         }
     }
-    if (value.daysOfMonth.isEmpty()) ErrorText("Pick at least one date.")
+    if (value.daysOfMonth.isEmpty()) HintText("Pick one or more dates.")
     HintText("A month without that date uses its last day — the 31st fires on February 28.")
     TimesEditor(value.times) { onChange(monthlyTimes(value.daysOfMonth, it)) }
 }

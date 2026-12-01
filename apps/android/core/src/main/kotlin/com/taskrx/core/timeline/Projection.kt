@@ -219,12 +219,20 @@ fun projectTimeline(input: ProjectTimelineInput): List<TimelineRow> {
     }
 
     for (reminder in reminders) {
-        if (!reminder.active) continue
+        if (!reminder.active || reminder.createdAt > window.end) continue
 
+        // Never before the Reminder existed. Day-based generation has no start of its
+        // own — it walks calendar days from wherever it is anchored — so without this
+        // a newly added reminder projects ghost pending rows across earlier days in
+        // the window (such as the Tasks tab's seven-day lookback, where they appear
+        // immediately as Overdue). An occurrence landing exactly on `createdAt`
+        // counts, matching `planMissedSweep` and `assembleTasksTab`.
+        //
         // `nextOccurrences` excludes a moment landing exactly on `fromMs`, so the
-        // anchor sits one millisecond before the window to keep `start` inclusive.
+        // anchor sits one millisecond before the floor to keep it inclusive.
+        val from = maxOf(window.start, reminder.createdAt) - 1
         val occurrences =
-            nextOccurrences(reminder, window.start - 1, maxOccurrences, zone)
+            nextOccurrences(reminder, from, maxOccurrences, zone)
 
         for (occurrence in occurrences) {
             if (occurrence.fireAt > window.end) break

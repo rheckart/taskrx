@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Intent
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.isDialog
@@ -13,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
@@ -266,6 +268,10 @@ class AppShellTest {
         compose.onNodeWithText("Save task").performScrollTo().performClick()
 
         awaitGone("Save task")
+        awaitText("Nothing overdue")
+        // Thursday morning adding "friday 2pm" puts the first occurrence under Upcoming -> Tomorrow,
+        // below the fold on the small test screen.
+        compose.onNode(hasScrollAction()).performScrollToIndex(6)
         awaitText("call pharmacy")
         runBlocking {
             assertEquals(listOf("call pharmacy"), fx.container.reminders.list(USER).map { it.name })

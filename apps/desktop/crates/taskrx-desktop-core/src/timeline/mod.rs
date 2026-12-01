@@ -124,11 +124,18 @@ pub fn project_timeline(input: &ProjectTimelineInput) -> Vec<TimelineRow> {
         })
         .collect();
 
-    for reminder in input.reminders.iter().filter(|r| r.active) {
-        // The anchor sits a millisecond before the window: the engine excludes its own `from`.
+    for reminder in input
+        .reminders
+        .iter()
+        .filter(|r| r.active && r.created_at <= input.window.end)
+    {
+        // Never before the Reminder existed; an occurrence landing on `created_at` counts,
+        // matching `plan_missed_sweep` and `assemble_tasks_tab`. The anchor sits a millisecond
+        // before the floor because `next_occurrences` excludes its own `from`.
+        let from = input.window.start.max(reminder.created_at) - 1;
         let occurrences = next_occurrences(
             reminder,
-            input.window.start - 1,
+            from,
             input.max_occurrences_per_reminder,
             input.zone,
         )

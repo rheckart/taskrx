@@ -2678,18 +2678,6 @@
           "completedAt": null
         },
         {
-          "reminderId": "task-new",
-          "instanceId": null,
-          "name": "Journal",
-          "dosage": null,
-          "kind": "task",
-          "scheduledTime": 1783252800000,
-          "status": "pending",
-          "snoozedUntil": null,
-          "isNext": false,
-          "completedAt": null
-        },
-        {
           "reminderId": "med-atorvastatin",
           "instanceId": null,
           "name": "Atorvastatin",
@@ -3685,18 +3673,6 @@
         "maxOccurrencesPerReminder": 64
       },
       "output": [
-        {
-          "reminderId": "task-new",
-          "instanceId": null,
-          "name": "Journal",
-          "dosage": null,
-          "kind": "task",
-          "scheduledTime": 1782820800000,
-          "status": "pending",
-          "snoozedUntil": null,
-          "isNext": false,
-          "completedAt": null
-        },
         {
           "reminderId": "med-atorvastatin",
           "instanceId": null,
@@ -5035,18 +5011,6 @@
         "call": "sectionTasks",
         "rows": [
           {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1782734400000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
             "reminderId": "task-water",
             "instanceId": null,
             "name": "Water the plants",
@@ -5059,36 +5023,12 @@
             "completedAt": null
           },
           {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1782820800000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
             "reminderId": "task-water",
             "instanceId": null,
             "name": "Water the plants",
             "dosage": null,
             "kind": "task",
             "scheduledTime": 1782856800000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1782907200000,
             "status": "pending",
             "snoozedUntil": null,
             "isNext": false,
@@ -5119,18 +5059,6 @@
             "completedAt": null
           },
           {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1782993600000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
             "reminderId": "task-water",
             "instanceId": null,
             "name": "Water the plants",
@@ -5149,18 +5077,6 @@
             "dosage": null,
             "kind": "task",
             "scheduledTime": 1783076400000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1783080000000,
             "status": "pending",
             "snoozedUntil": null,
             "isNext": false,
@@ -5215,18 +5131,6 @@
             "completedAt": null
           },
           {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1783166400000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
             "reminderId": "task-stretch",
             "instanceId": null,
             "name": "Stretch",
@@ -5269,18 +5173,6 @@
             "dosage": null,
             "kind": "task",
             "scheduledTime": 1783249200000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1783252800000,
             "status": "pending",
             "snoozedUntil": null,
             "isNext": false,
@@ -6408,18 +6300,6 @@
         "call": "sectionTasks",
         "rows": [
           {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1782734400000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
             "reminderId": "task-water",
             "instanceId": null,
             "name": "Water the plants",
@@ -6432,36 +6312,12 @@
             "completedAt": null
           },
           {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1782820800000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
             "reminderId": "task-water",
             "instanceId": null,
             "name": "Water the plants",
             "dosage": null,
             "kind": "task",
             "scheduledTime": 1782856800000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1782907200000,
             "status": "pending",
             "snoozedUntil": null,
             "isNext": false,
@@ -6492,18 +6348,6 @@
             "completedAt": null
           },
           {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1782993600000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
             "reminderId": "task-water",
             "instanceId": null,
             "name": "Water the plants",
@@ -6522,18 +6366,6 @@
             "dosage": null,
             "kind": "task",
             "scheduledTime": 1783076400000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1783080000000,
             "status": "pending",
             "snoozedUntil": null,
             "isNext": false,
@@ -6588,18 +6420,6 @@
             "completedAt": null
           },
           {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1783166400000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
             "reminderId": "task-stretch",
             "instanceId": null,
             "name": "Stretch",
@@ -6642,18 +6462,6 @@
             "dosage": null,
             "kind": "task",
             "scheduledTime": 1783249200000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1783252800000,
             "status": "pending",
             "snoozedUntil": null,
             "isNext": false,
@@ -7769,36 +7577,12 @@
         "call": "sectionTasks",
         "rows": [
           {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1782820800000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
             "reminderId": "task-water",
             "instanceId": null,
             "name": "Water the plants",
             "dosage": null,
             "kind": "task",
             "scheduledTime": 1782856800000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1782907200000,
             "status": "pending",
             "snoozedUntil": null,
             "isNext": false,
@@ -7829,18 +7613,6 @@
             "completedAt": null
           },
           {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1782993600000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
             "reminderId": "task-water",
             "instanceId": null,
             "name": "Water the plants",
@@ -7859,18 +7631,6 @@
             "dosage": null,
             "kind": "task",
             "scheduledTime": 1783076400000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1783080000000,
             "status": "pending",
             "snoozedUntil": null,
             "isNext": false,
@@ -7925,18 +7685,6 @@
             "completedAt": null
           },
           {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1783166400000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
             "reminderId": "task-stretch",
             "instanceId": null,
             "name": "Stretch",
@@ -7979,18 +7727,6 @@
             "dosage": null,
             "kind": "task",
             "scheduledTime": 1783249200000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1783252800000,
             "status": "pending",
             "snoozedUntil": null,
             "isNext": false,
@@ -9190,36 +8926,12 @@
         "call": "sectionTasks",
         "rows": [
           {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1782302400000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
             "reminderId": "task-water",
             "instanceId": null,
             "name": "Water the plants",
             "dosage": null,
             "kind": "task",
             "scheduledTime": 1782338400000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1782388800000,
             "status": "pending",
             "snoozedUntil": null,
             "isNext": false,
@@ -9238,36 +8950,12 @@
             "completedAt": null
           },
           {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1782475200000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
             "reminderId": "task-water",
             "instanceId": null,
             "name": "Water the plants",
             "dosage": null,
             "kind": "task",
             "scheduledTime": 1782511200000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1782561600000,
             "status": "pending",
             "snoozedUntil": null,
             "isNext": false,
@@ -9286,36 +8974,12 @@
             "completedAt": null
           },
           {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1782648000000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
             "reminderId": "task-water",
             "instanceId": null,
             "name": "Water the plants",
             "dosage": null,
             "kind": "task",
             "scheduledTime": 1782684000000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1782734400000,
             "status": "pending",
             "snoozedUntil": null,
             "isNext": false,
@@ -9334,36 +8998,12 @@
             "completedAt": null
           },
           {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1782820800000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
             "reminderId": "task-water",
             "instanceId": null,
             "name": "Water the plants",
             "dosage": null,
             "kind": "task",
             "scheduledTime": 1782856800000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1782907200000,
             "status": "pending",
             "snoozedUntil": null,
             "isNext": false,
@@ -9394,18 +9034,6 @@
             "completedAt": null
           },
           {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1782993600000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
             "reminderId": "task-water",
             "instanceId": null,
             "name": "Water the plants",
@@ -9424,18 +9052,6 @@
             "dosage": null,
             "kind": "task",
             "scheduledTime": 1783076400000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1783080000000,
             "status": "pending",
             "snoozedUntil": null,
             "isNext": false,
@@ -9490,18 +9106,6 @@
             "completedAt": null
           },
           {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1783166400000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
             "reminderId": "task-stretch",
             "instanceId": null,
             "name": "Stretch",
@@ -9544,18 +9148,6 @@
             "dosage": null,
             "kind": "task",
             "scheduledTime": 1783249200000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
-          },
-          {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1783252800000,
             "status": "pending",
             "snoozedUntil": null,
             "isNext": false,
@@ -9818,18 +9410,6 @@
             "snoozedUntil": null,
             "isNext": false,
             "completedAt": null
-          },
-          {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1782907200000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
           }
         ],
         "dueToday": [
@@ -9863,18 +9443,6 @@
             "dayStart": 1782964800000,
             "rows": [
               {
-                "reminderId": "task-new",
-                "instanceId": null,
-                "name": "Journal",
-                "dosage": null,
-                "kind": "task",
-                "scheduledTime": 1782993600000,
-                "status": "pending",
-                "snoozedUntil": null,
-                "isNext": false,
-                "completedAt": null
-              },
-              {
                 "reminderId": "task-water",
                 "instanceId": null,
                 "name": "Water the plants",
@@ -9898,18 +9466,6 @@
                 "dosage": null,
                 "kind": "task",
                 "scheduledTime": 1783076400000,
-                "status": "pending",
-                "snoozedUntil": null,
-                "isNext": false,
-                "completedAt": null
-              },
-              {
-                "reminderId": "task-new",
-                "instanceId": null,
-                "name": "Journal",
-                "dosage": null,
-                "kind": "task",
-                "scheduledTime": 1783080000000,
                 "status": "pending",
                 "snoozedUntil": null,
                 "isNext": false,
@@ -9969,18 +9525,6 @@
                 "completedAt": null
               },
               {
-                "reminderId": "task-new",
-                "instanceId": null,
-                "name": "Journal",
-                "dosage": null,
-                "kind": "task",
-                "scheduledTime": 1783166400000,
-                "status": "pending",
-                "snoozedUntil": null,
-                "isNext": false,
-                "completedAt": null
-              },
-              {
                 "reminderId": "task-stretch",
                 "instanceId": null,
                 "name": "Stretch",
@@ -10028,18 +9572,6 @@
                 "dosage": null,
                 "kind": "task",
                 "scheduledTime": 1783249200000,
-                "status": "pending",
-                "snoozedUntil": null,
-                "isNext": false,
-                "completedAt": null
-              },
-              {
-                "reminderId": "task-new",
-                "instanceId": null,
-                "name": "Journal",
-                "dosage": null,
-                "kind": "task",
-                "scheduledTime": 1783252800000,
                 "status": "pending",
                 "snoozedUntil": null,
                 "isNext": false,
@@ -17718,18 +17250,6 @@
             "snoozedUntil": null,
             "isNext": false,
             "completedAt": null
-          },
-          {
-            "reminderId": "task-new",
-            "instanceId": null,
-            "name": "Journal",
-            "dosage": null,
-            "kind": "task",
-            "scheduledTime": 1782907200000,
-            "status": "pending",
-            "snoozedUntil": null,
-            "isNext": false,
-            "completedAt": null
           }
         ],
         "dueToday": [
@@ -17763,18 +17283,6 @@
             "dayStart": 1782964800000,
             "rows": [
               {
-                "reminderId": "task-new",
-                "instanceId": null,
-                "name": "Journal",
-                "dosage": null,
-                "kind": "task",
-                "scheduledTime": 1782993600000,
-                "status": "pending",
-                "snoozedUntil": null,
-                "isNext": false,
-                "completedAt": null
-              },
-              {
                 "reminderId": "task-water",
                 "instanceId": null,
                 "name": "Water the plants",
@@ -17798,18 +17306,6 @@
                 "dosage": null,
                 "kind": "task",
                 "scheduledTime": 1783076400000,
-                "status": "pending",
-                "snoozedUntil": null,
-                "isNext": false,
-                "completedAt": null
-              },
-              {
-                "reminderId": "task-new",
-                "instanceId": null,
-                "name": "Journal",
-                "dosage": null,
-                "kind": "task",
-                "scheduledTime": 1783080000000,
                 "status": "pending",
                 "snoozedUntil": null,
                 "isNext": false,
@@ -17869,18 +17365,6 @@
                 "completedAt": null
               },
               {
-                "reminderId": "task-new",
-                "instanceId": null,
-                "name": "Journal",
-                "dosage": null,
-                "kind": "task",
-                "scheduledTime": 1783166400000,
-                "status": "pending",
-                "snoozedUntil": null,
-                "isNext": false,
-                "completedAt": null
-              },
-              {
                 "reminderId": "task-stretch",
                 "instanceId": null,
                 "name": "Stretch",
@@ -17928,18 +17412,6 @@
                 "dosage": null,
                 "kind": "task",
                 "scheduledTime": 1783249200000,
-                "status": "pending",
-                "snoozedUntil": null,
-                "isNext": false,
-                "completedAt": null
-              },
-              {
-                "reminderId": "task-new",
-                "instanceId": null,
-                "name": "Journal",
-                "dosage": null,
-                "kind": "task",
-                "scheduledTime": 1783252800000,
                 "status": "pending",
                 "snoozedUntil": null,
                 "isNext": false,

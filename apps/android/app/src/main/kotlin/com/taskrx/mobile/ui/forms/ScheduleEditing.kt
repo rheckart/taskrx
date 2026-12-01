@@ -67,9 +67,10 @@ fun defaultSchedule(type: ScheduleType, now: Long): ScheduleTimes =
         // Weekdays, which is what "weekly rather than daily" almost always means: the
         // person is excluding the weekend. Sunday is 0.
         ScheduleType.Weekly -> weeklyTimes(listOf(1, 2, 3, 4, 5), listOf("09:00"))
-        // The first of the month, which is what "monthly" almost always means (rent,
-        // a statement, a refill). Someone changing it to the 15th is one tap away.
-        ScheduleType.Monthly -> monthlyTimes(listOf(1), listOf("09:00"))
+        // No date pre-selected: the monthly grid is multi-select, so pre-selecting the 1st
+        // meant tapping the 31st silently produced "1st and 31st". Starting empty lets the
+        // person pick the exact date(s) they want.
+        ScheduleType.Monthly -> monthlyTimes(emptyList(), listOf("09:00"))
         ScheduleType.Interval -> intervalTimes(8, now)
         // An hour out, so the moment is ahead of the person filling the form in.
         ScheduleType.Once -> onceTimes(now + 3_600_000L)

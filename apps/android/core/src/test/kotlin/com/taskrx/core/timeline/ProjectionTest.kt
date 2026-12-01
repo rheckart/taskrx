@@ -441,6 +441,39 @@ class ProjectTimelineWindowTest {
     fun `says nothing is scheduled by returning nothing at all`() {
         assertEquals(emptyList(), project(emptyList()))
     }
+
+    @Test
+    fun `leaves out predicted moments before the reminder was created`() {
+        val rows =
+            project(
+                listOf(medication(schedule = daily("09:00", "13:00")).copy(createdAt = at(11))),
+                now = at(11),
+            )
+
+        assertEquals(listOf(at(13) to Pending), shape(rows))
+    }
+
+    @Test
+    fun `includes a predicted moment landing exactly on createdAt`() {
+        val rows =
+            project(
+                listOf(medication(schedule = daily("09:00")).copy(createdAt = at(9))),
+                now = at(9),
+            )
+
+        assertEquals(listOf(at(9) to Pending), shape(rows))
+    }
+
+    @Test
+    fun `leaves out predictions for a reminder created after the window, while keeping stored answers`() {
+        val createdTomorrow = medication(schedule = daily("09:00")).copy(createdAt = DAY_END + 1)
+
+        assertEquals(emptyList(), project(listOf(createdTomorrow)))
+        assertEquals(
+            listOf(at(9) to Completed),
+            shape(project(listOf(createdTomorrow), listOf(answered(scheduledTime = at(9), status = Completed)))),
+        )
+    }
 }
 
 class ProjectTimelineNextTest {

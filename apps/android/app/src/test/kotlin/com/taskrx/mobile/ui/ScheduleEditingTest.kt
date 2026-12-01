@@ -39,11 +39,18 @@ class ScheduleEditingTest {
     private val now = 1_800_000_000_000L
 
     @Test
-    fun `every variant starts from a default that can be saved`() {
+    fun `every variant starts from its expected default`() {
         for (type in ScheduleType.entries) {
             val schedule = defaultSchedule(type, now)
-            assertTrue(isWellFormedSchedule(schedule), "$type")
             assertEquals(type, scheduleTypeOf(schedule))
+            if (type == ScheduleType.Monthly) {
+                assertFalse(isWellFormedSchedule(schedule), "Monthly waits for the person to pick at least one date")
+                val picked = (schedule as MonthlyTimes).let { MonthlyTimes(toggleMonthDay(it.daysOfMonth, 31), it.times) }
+                assertEquals(listOf(31), picked.daysOfMonth)
+                assertTrue(isWellFormedSchedule(picked))
+            } else {
+                assertTrue(isWellFormedSchedule(schedule), "$type")
+            }
         }
     }
 
@@ -78,7 +85,7 @@ class ScheduleEditingTest {
     fun `the defaults are the common case for each variant`() {
         assertEquals(DailyTimes(listOf("09:00")), defaultSchedule(ScheduleType.Daily, now))
         assertEquals(WeeklyTimes(listOf(1, 2, 3, 4, 5), listOf("09:00")), defaultSchedule(ScheduleType.Weekly, now))
-        assertEquals(MonthlyTimes(listOf(1), listOf("09:00")), defaultSchedule(ScheduleType.Monthly, now))
+        assertEquals(MonthlyTimes(emptyList(), listOf("09:00")), defaultSchedule(ScheduleType.Monthly, now))
         assertEquals(IntervalTimes(8, now), defaultSchedule(ScheduleType.Interval, now))
         // An hour out, so the moment is ahead of the person filling the form in.
         assertEquals(OnceTimes(now + 3_600_000L), defaultSchedule(ScheduleType.Once, now))
