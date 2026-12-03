@@ -19,7 +19,7 @@ use convex::{
 use futures::StreamExt;
 use futures::stream::select_all;
 use serde_json::Value;
-use taskrx_desktop_core::sync::push::{PushCall, Wire, functions};
+use taskrx_core::sync::push::{PushCall, Wire, functions};
 use tokio::sync::mpsc;
 
 use crate::auth::session::REFRESH_MARGIN_MS;

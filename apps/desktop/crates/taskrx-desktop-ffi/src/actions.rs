@@ -1,11 +1,11 @@
 //! JSON action dispatch from Qt6/QML into `UiState`.
 
+use jiff::Timestamp;
 use jiff::civil::Time;
-use jiff::{Timestamp, ToSpan};
 use serde::Deserialize;
-use taskrx_desktop_core::batch::BatchAction;
-use taskrx_desktop_core::domain::{InstanceStatus, ReminderAction, ReminderKind};
-use taskrx_desktop_core::time::local_date;
+use taskrx_core::batch::BatchAction;
+use taskrx_core::domain::{InstanceStatus, ReminderAction, ReminderKind};
+use taskrx_core::tasks::{plus_days_at_same_time, tomorrow_at_same_time};
 use taskrx_desktop_service::screens::timing::{
     GapUnit, IntervalUnit, TimingKind, read_clock, read_date, toggle_day,
 };
@@ -541,29 +541,10 @@ fn resolve_reschedule_target(
         return match preset {
             ReschedulePreset::In1h => Ok(now + 3_600_000),
             ReschedulePreset::TomorrowSameTime => {
-                let tomorrow = local_date(now, &s.zone)
-                    .checked_add(1.days())
-                    .map_err(|_| "Date out of range")?;
-                Ok(tomorrow
-                    .to_datetime(ref_time)
-                    .to_zoned(s.zone.clone())
-                    .map_err(|_| "Date out of range")?
-                    .timestamp()
-                    .as_millisecond())
+                Ok(tomorrow_at_same_time(reference_moment, now, &s.zone))
             }
             ReschedulePreset::NextWeekSameTime => {
-                let ref_date = Timestamp::from_millisecond(reference_moment)
-                    .map(|t| t.to_zoned(s.zone.clone()).date())
-                    .unwrap_or_else(|_| local_date(now, &s.zone));
-                let next_week = ref_date
-                    .checked_add(7.days())
-                    .map_err(|_| "Date out of range")?;
-                Ok(next_week
-                    .to_datetime(ref_time)
-                    .to_zoned(s.zone.clone())
-                    .map_err(|_| "Date out of range")?
-                    .timestamp()
-                    .as_millisecond())
+                Ok(plus_days_at_same_time(reference_moment, 7, &s.zone))
             }
         };
     }

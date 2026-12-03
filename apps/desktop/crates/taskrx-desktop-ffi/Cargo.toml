@@ -10,7 +10,7 @@ name = "taskrx_desktop_ffi"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-taskrx-desktop-core = { path = "../taskrx-desktop-core" }
+taskrx_core = { path = "../../../../packages/core", default-features = false }
 taskrx-desktop-service = { path = "../taskrx-desktop-service" }
 jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
