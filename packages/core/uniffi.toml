@@ -1,0 +1,5 @@
+[bindings.kotlin]
+package_name = "uniffi.taskrx_core"
+cdylib_name = "taskrx_core"
+generate_immutable_records = true
+android = false
