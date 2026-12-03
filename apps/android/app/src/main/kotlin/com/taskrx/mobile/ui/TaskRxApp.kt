@@ -95,7 +95,7 @@ import com.taskrx.mobile.ui.today.TodayViewModel
  * The app shell: one activity, one NavHost, a top bar, and the toast. Mirrors the Expo
  * `(app)` stack.
  *
- * With a Clerk key configured, a signed-out person sees the sign-in / sign-up screens and
+ * With a Relay server configured, a signed-out person sees the sign-in / sign-up screens and
  * nothing else; signed in, the day. Without one the app is local-only. Whose data is shown is
  * `AppContainer.session` (see `Session`).
  *
@@ -110,7 +110,7 @@ fun TaskRxApp(
     shareIntake: ShareIntake = remember { ShareIntake() },
 ) {
     val status by container.auth.status.collectAsState()
-    // A build with no Clerk key has no sign-in and runs local-only, as the Expo app did.
+    // A build with no RELAY_URL has no sign-in and runs local-only.
     when {
         !container.auth.configured || status is AuthStatus.SignedIn -> AppShell(container, status is AuthStatus.SignedIn, shareIntake, modifier)
         status == AuthStatus.Loading -> TaskRxTheme { Centered { CircularProgressIndicator() } }
@@ -131,6 +131,7 @@ private fun AuthScreen(auth: AuthGateway, modifier: Modifier) {
             onVerify = vm::verify,
             onChangeEmail = vm::changeEmail,
             onMode = vm::switchMode,
+            onRecoveryKey = vm::setRecoveryKey,
         ),
         modifier,
     )
@@ -344,6 +345,17 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
                 onOpenListenerSettings = vm::openListenerSettings,
                 seenApps = state.seenApps,
                 onApproveSeenApp = { vm.approveSeenApp(it) },
+                syncConfigured = state.syncConfigured,
+                recoveryKey = state.recoveryKey,
+                onRecoveryKeyCopied = vm::onRecoveryKeyCopied,
+                importingKey = state.importingKey,
+                onStartImportKey = vm::startImportRecoveryKey,
+                onCancelImportKey = vm::cancelImportRecoveryKey,
+                importKeyInput = state.importKeyInput,
+                onImportKeyInput = vm::setImportRecoveryKeyInput,
+                importKeyError = state.importKeyError,
+                importBusy = state.importBusy,
+                onSubmitImportKey = vm::importRecoveryKey,
             )
         }
 
@@ -476,7 +488,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             val vm = screenViewModel { SyncProblemsViewModel(container) }
             val state by vm.state.collectAsState()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
-            SyncProblemsContent(state, onRetry = vm::retry)
+            SyncProblemsContent(state, onSyncNow = vm::syncNow)
         }
 
         composable(Routes.REMINDERS) {

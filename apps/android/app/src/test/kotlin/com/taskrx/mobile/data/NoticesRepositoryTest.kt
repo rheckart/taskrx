@@ -1,17 +1,14 @@
 package com.taskrx.mobile.data
 
-import com.taskrx.core.domain.Notice
 import com.taskrx.core.domain.NoticeResolution
 import com.taskrx.core.domain.SourceKind
+import com.taskrx.core.events.EventStore
 import com.taskrx.mobile.USER
 import com.taskrx.mobile.withFixture
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
@@ -38,44 +35,26 @@ private fun notice(
     resolvedAt = resolvedAt,
 )
 
-/**
- * Notices through the repository: the row, the sync payload and what a pull does with them.
- *
- * Nothing here parses a date or moves a task; a Notice is evidence, and the tests check that
- * it survives the trip to the store and the wire with the same fields.
- */
 @RunWith(RobolectricTestRunner::class)
 class NoticesRepositoryTest {
     @Test
-    fun `a new notice is stored and enqueued as a create`() =
+    fun `a new notice is stored and produces a pending encrypted event`() =
         withFixture(T0) {
             val created = container.notices.create(notice(externalId = "email-1"))
 
             assertEquals(SourceKind.Email, created.sourceKind)
             assertEquals(NoticeResolution.None, created.resolution)
             assertEquals(created, container.notices.get(created.id))
-            val entry = container.syncQueue.pending().single()
-            assertEquals(SyncEntityType.Notice, entry.entityType)
-            assertEquals(SyncOperation.Create, entry.operation)
-            val payload = queuePayloads().single()
-            assertEquals(created.id, payload["localId"]!!.jsonPrimitive.content)
-            assertEquals("email", payload["sourceKind"]!!.jsonPrimitive.content)
-            assertEquals("waste@city.example", payload["sourceValue"]!!.jsonPrimitive.content)
-            assertEquals("Bins moved", payload["title"]!!.jsonPrimitive.content)
-            assertEquals("Collection moves to Thursday.", payload["sentence"]!!.jsonPrimitive.content)
-            assertEquals("email-1", payload["externalId"]!!.jsonPrimitive.content)
-            assertEquals("none", payload["resolution"]!!.jsonPrimitive.content)
-            assertEquals(JsonNull, payload["resolvedAt"])
+            assertEquals(1L, pendingEventCount())
         }
 
     @Test
-    fun `a notice with no sentence or external id sends nulls`() =
+    fun `a notice with no sentence or external id round-trips nulls`() =
         withFixture(T0) {
-            container.notices.create(notice(sentence = null, externalId = null))
+            val created = container.notices.create(notice(sentence = null, externalId = null))
 
-            val payload = queuePayloads().single()
-            assertEquals(JsonNull, payload["sentence"])
-            assertEquals(JsonNull, payload["externalId"])
+            assertNull(created.sentence)
+            assertNull(created.externalId)
         }
 
     @Test
@@ -101,7 +80,7 @@ class NoticesRepositoryTest {
         }
 
     @Test
-    fun `resolving keeps the source and sentence and enqueues an update`() =
+    fun `resolving keeps the source and sentence and replicates resolution`() =
         withFixture(T0) {
             val created = container.notices.create(notice())
             now = T0 + 100
@@ -112,55 +91,47 @@ class NoticesRepositoryTest {
             assertEquals(T0 + 100, resolved.resolvedAt)
             assertEquals(created.title, resolved.title)
             assertEquals(created.sentence, resolved.sentence)
-            val entry = container.syncQueue.pending().last()
-            assertEquals(SyncOperation.Update, entry.operation)
-            val payload = queuePayloads().last()
-            assertEquals("applied", payload["resolution"]!!.jsonPrimitive.content)
-            assertEquals(T0 + 100, payload["resolvedAt"]!!.jsonPrimitive.content.toLong())
+
+            EventStore.openInMemory(recoveryKey, "peer").use { peer ->
+                peer.ingestRemoteEventsJson(container.eventStore.pendingEventsJson())
+                val remote = peer.getNotice(created.id)!!
+                assertEquals(NoticeResolution.Applied, remote.resolution)
+                assertEquals(T0 + 100, remote.resolvedAt)
+            }
         }
 
     @Test
     fun `resolving an unknown notice fails`() =
         withFixture(T0) {
-            kotlin.test.assertFailsWith<IllegalStateException> {
+            assertFailsWith<IllegalStateException> {
                 container.notices.resolve("nope", NoticeResolution.Dismissed)
             }
         }
 
     @Test
-    fun `removing a synced notice deletes the row and enqueues a delete carrying the server id`() =
+    fun `removing a notice tombstones it locally and on peer devices`() =
         withFixture(T0) {
             val created = container.notices.create(notice())
-            container.notices.setConvexId(created.id, "cvx-1")
-
+            now = T0 + 50
             container.notices.remove(created.id)
 
             assertNull(container.notices.get(created.id))
-            val entry = container.syncQueue.pending().last()
-            assertEquals(SyncOperation.Delete, entry.operation)
-            assertEquals(USER, queuePayloads().last()["userId"]!!.jsonPrimitive.content)
-            assertEquals("cvx-1", queuePayloads().last()["convexId"]!!.jsonPrimitive.content)
-        }
+            assertEquals(2L, pendingEventCount())
 
-    @Test
-    fun `removing a notice the server never saw drops its create instead of queueing a delete`() =
-        withFixture(T0) {
-            val created = container.notices.create(notice())
-
-            container.notices.remove(created.id)
-
-            assertNull(container.notices.get(created.id))
-            assertTrue(container.syncQueue.pending().isEmpty())
+            EventStore.openInMemory(recoveryKey, "peer").use { peer ->
+                peer.ingestRemoteEventsJson(container.eventStore.pendingEventsJson())
+                assertNull(peer.getNotice(created.id))
+            }
         }
 
     @Test
     fun `removing a notice that is already gone writes nothing`() =
         withFixture(T0) {
-            val queued = container.syncQueue.pending().size
+            val queued = pendingEventCount()
 
             container.notices.remove("nope")
 
-            assertEquals(queued, container.syncQueue.pending().size)
+            assertEquals(queued, pendingEventCount())
         }
 
     @Test
@@ -170,103 +141,5 @@ class NoticesRepositoryTest {
 
             assertEquals(created, container.notices.findByExternalId(USER, "email-1"))
             assertNull(container.notices.findByExternalId(USER, "email-2"))
-        }
-
-    @Test
-    fun `re-enqueueing chooses create before the server has seen the row and update after`() =
-        withFixture(T0) {
-            val created = container.notices.create(notice())
-            container.syncQueue.pending().forEach { container.syncQueue.remove(it.id) }
-
-            container.notices.enqueueExternalWrite(created.id)
-            assertEquals(SyncOperation.Create, container.syncQueue.pending().single().operation)
-
-            container.notices.setConvexId(created.id, "cvx-1")
-            container.syncQueue.pending().forEach { container.syncQueue.remove(it.id) }
-            container.notices.enqueueExternalWrite(created.id)
-            assertEquals(SyncOperation.Update, container.syncQueue.pending().single().operation)
-        }
-
-    @Test
-    fun `reconciliation enqueues a pending row that lost its queue entry`() =
-        withFixture(T0) {
-            val created = container.notices.create(notice())
-            container.syncQueue.pending().forEach { container.syncQueue.remove(it.id) }
-
-            assertEquals(1, container.notices.reconcilePending())
-            assertEquals(created.id, container.syncQueue.pending().single().entityId)
-            assertEquals(0, container.notices.reconcilePending())
-        }
-
-    @Test
-    fun `a pulled notice is written synced with no queue entry`() =
-        withFixture(T0) {
-            val pulled =
-                Notice(
-                    id = "n1",
-                    userId = USER,
-                    sourceKind = SourceKind.App,
-                    sourceValue = "com.example.app",
-                    title = "From server",
-                    sentence = "Tomorrow at 10.",
-                    receivedAt = T0,
-                    externalId = "app-1",
-                    resolution = NoticeResolution.Dismissed,
-                    resolvedAt = T0 + 5,
-                    createdAt = T0,
-                    updatedAt = T0 + 5,
-                )
-
-            assertEquals(1, container.notices.upsertMany(listOf(PulledNotice(pulled, "cvx-1"))))
-
-            assertEquals(pulled, container.notices.get("n1"))
-            assertEquals("cvx-1", container.notices.getConvexId("n1"))
-            assertEquals("n1", container.notices.localIdForConvexId("cvx-1"))
-            assertTrue(container.syncQueue.pending().isEmpty())
-            assertEquals("synced", database.noticeDao().get("n1")!!.syncStatus)
-        }
-
-    @Test
-    fun `an unknown source kind or resolution reads as the safe default`() =
-        withFixture(T0) {
-            val created = container.notices.create(notice())
-            val dao = database.noticeDao()
-
-            dao.update(dao.get(created.id)!!.copy(sourceKind = "sms", resolution = "maybe"))
-
-            val read = container.notices.get(created.id)!!
-            assertEquals(SourceKind.Share, read.sourceKind)
-            assertEquals(NoticeResolution.None, read.resolution)
-        }
-
-    @Test
-    fun `marking a row synced, pending or errored is visible on the row`() =
-        withFixture(T0) {
-            val created = container.notices.create(notice())
-            val dao = database.noticeDao()
-
-            container.notices.markSynced(created.id)
-            assertEquals("synced", dao.get(created.id)!!.syncStatus)
-
-            container.notices.markPending(created.id)
-            assertEquals("pending", dao.get(created.id)!!.syncStatus)
-
-            container.notices.markError(created.id, "boom")
-            assertEquals("error", dao.get(created.id)!!.syncStatus)
-        }
-
-    @Test
-    fun `a payload is a JSON object with every field the server takes`() =
-        withFixture(T0) {
-            container.notices.create(notice())
-
-            val payload: JsonObject = queuePayloads().single()
-            assertEquals(
-                setOf(
-                    "localId", "userId", "sourceKind", "sourceValue", "title", "sentence",
-                    "receivedAt", "externalId", "resolution", "resolvedAt", "createdAt", "updatedAt",
-                ),
-                payload.keys,
-            )
         }
 }

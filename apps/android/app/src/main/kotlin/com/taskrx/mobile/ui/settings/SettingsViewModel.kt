@@ -7,6 +7,7 @@ import com.taskrx.core.domain.SourceKind
 import com.taskrx.core.domain.WatchedSource
 import com.taskrx.core.domain.normalizeSourceValue
 import com.taskrx.mobile.AppContainer
+import com.taskrx.mobile.auth.AuthResult
 import com.taskrx.mobile.data.CreateWatchedSourceInput
 import com.taskrx.mobile.ui.components.ToastKind
 import com.taskrx.mobile.ui.components.ToastRequest
@@ -29,6 +30,14 @@ data class SettingsState(
     val seenApps: List<String> = emptyList(),
     /** Whether the person has granted notification access; the listener road is inert without it. */
     val listenerAllowed: Boolean = false,
+    /** Sync & E2EE Encryption section state. */
+    val syncConfigured: Boolean = false,
+    val signedIn: Boolean = false,
+    val recoveryKey: String? = null,
+    val importingKey: Boolean = false,
+    val importKeyInput: String = "",
+    val importKeyError: String? = null,
+    val importBusy: Boolean = false,
 ) {
     /** The canonical spelling of the address or package, or null when it is not one. */
     val normalizedValue: String? get() = normalizeSourceValue(kind, value)
@@ -36,15 +45,8 @@ data class SettingsState(
 }
 
 /**
- * Settings' watched sources: the senders and apps whose notices may be kept at all.
- *
- * A watched source alone moves nothing. It is the gate on storage; matching words live on a
- * reminder's "Notices about this", and only they can make a proposal. A share is never added
- * here: sharing something is its own approval.
- *
- * The seen list ([seenApps]) is the apps the notification listener has heard from. Approving
- * one is what turns a package name into a watched source; until then the listener has kept
- * nothing from it but the name.
+ * Settings view model: watched sources, notification listener access, and E2EE recovery key
+ * inspection/import.
  */
 class SettingsViewModel(
     private val app: AppContainer,
@@ -65,6 +67,9 @@ class SettingsViewModel(
                         sources = sources,
                         seenApps = seen,
                         listenerAllowed = app.notifications.platform.notificationListenerAllowed(),
+                        syncConfigured = app.auth.configured,
+                        signedIn = app.session.signedInUserId != null,
+                        recoveryKey = app.auth.recoveryKey() ?: app.keyStore.recoveryKey(),
                         error = null,
                     )
                 }
@@ -77,12 +82,10 @@ class SettingsViewModel(
             }
         }
 
-    /** Sends the person to the system's notification-access list. */
     fun openListenerSettings() {
         app.notifications.platform.openNotificationListenerSettings()
     }
 
-    /** Approves a seen package as a watched source, using the package name as its label. */
     fun approveSeenApp(packageName: String): Job =
         viewModelScope.launch {
             try {
@@ -151,5 +154,60 @@ class SettingsViewModel(
                 toast(ToastRequest("Couldn't remove that", ToastKind.Error))
             }
             refresh()
+        }
+
+    fun onRecoveryKeyCopied() {
+        toast(ToastRequest("Recovery key copied", ToastKind.Info))
+    }
+
+    fun startImportRecoveryKey() =
+        mutable.update { it.copy(importingKey = true, importKeyInput = "", importKeyError = null) }
+
+    fun cancelImportRecoveryKey() =
+        mutable.update { it.copy(importingKey = false, importKeyInput = "", importKeyError = null) }
+
+    fun setImportRecoveryKeyInput(value: String) =
+        mutable.update { it.copy(importKeyInput = value, importKeyError = null) }
+
+    fun importRecoveryKey(): Job =
+        viewModelScope.launch {
+            val trimmed = mutable.value.importKeyInput.trim()
+            if (trimmed.isEmpty()) {
+                mutable.update { it.copy(importKeyError = "Enter your recovery key.") }
+                return@launch
+            }
+            mutable.update { it.copy(importBusy = true, importKeyError = null) }
+            try {
+                if (app.auth.configured) {
+                    when (val result = app.auth.importRecoveryKey(trimmed)) {
+                        AuthResult.Ok -> Unit
+                        is AuthResult.Failed -> {
+                            mutable.update { it.copy(importBusy = false, importKeyError = result.message) }
+                            return@launch
+                        }
+                    }
+                } else {
+                    val imported = app.keyStore.importRecoveryKey(trimmed)
+                    app.reopenEventStore(imported)
+                }
+                app.sync?.syncNow()
+                mutable.update {
+                    it.copy(
+                        importingKey = false,
+                        importKeyInput = "",
+                        importKeyError = null,
+                        importBusy = false,
+                        recoveryKey = app.auth.recoveryKey() ?: app.keyStore.recoveryKey(),
+                    )
+                }
+                toast(ToastRequest("Recovery key imported", ToastKind.Success))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log("importing recovery key failed", e)
+                mutable.update {
+                    it.copy(importBusy = false, importKeyError = e.message ?: "Invalid recovery key.")
+                }
+            }
         }
 }

@@ -125,13 +125,13 @@ class UndoAnswersTest {
             medication()
             val extra = container.instances.create(CreateReminderInstanceInput(USER, "med", ReminderKind.Medication, NINE + 5 * HOUR + 30 * 60_000L))
             container.instances.markCompleted(extra.id, NOW)
-            val queued = container.syncQueue.pending().size
+            val queued = container.eventStore.pendingCount()
 
             val result = container.undo.undo(extra.id)
 
             assertEquals(UndoResult.Refused(UndoVerdict.NotScheduled), result)
             assertEquals(InstanceStatus.Completed, container.instances.get(extra.id)!!.status)
-            assertEquals(queued, container.syncQueue.pending().size)
+            assertEquals(queued, container.eventStore.pendingCount())
         }
 
     @Test
@@ -191,11 +191,7 @@ class UndoAnswersTest {
     @Test
     fun `an Instance whose Reminder is gone is not found`() =
         withUi(NOW) {
-            medication()
-            val row = openRow(NINE)
-            container.instances.markSkipped(row.id)
-            database.openHelper.writableDatabase.execSQL("PRAGMA foreign_keys = OFF")
-            database.openHelper.writableDatabase.execSQL("DELETE FROM reminders WHERE id = 'med'")
+            val row = legacyInstance("missing-med", NINE, status = InstanceStatus.Skipped)
 
             assertEquals(UndoResult.NotFound, container.undo.undo(row.id))
         }

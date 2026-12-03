@@ -27,10 +27,14 @@ class SessionTest {
     private val adopted = mutableListOf<Pair<String, String>>()
     private var adoptFails = false
     private val session =
-        Session(current, auth) { from, to ->
-            if (adoptFails) error("disk full")
-            adopted += from to to
-        }
+        Session(
+            current = current,
+            auth = auth,
+            adoptLocal = { from, to ->
+                if (adoptFails) error("disk full")
+                adopted += from to to
+            },
+        )
     private val job = Job()
     private val changes = mutableListOf<String>()
 

@@ -4,10 +4,9 @@ package com.taskrx.mobile.ui.search
 data class DrugMatch(val rxcui: String, val name: String)
 
 /**
- * Looks drugs up by name. A seam, because the lookup is the server's `rxnorm.search`
- * action and there is no server until sign-in and sync land: the screen is built against
- * this, and the Convex-backed implementation replaces [OfflineDrugSearch] in that step with
- * no change here.
+ * Looks drugs up by name. A seam, because the lookup queries the Relay `/v1/rxnorm/search`
+ * endpoint when signed in and online: the screen is built against this, and [RelayDrugSearch]
+ * replaces [OfflineDrugSearch] when a Relay server is configured.
  *
  * Throws [DrugSearchUnavailable] when the lookup cannot be made at all (offline, signed
  * out); any other failure is the call going wrong and is shown as a failed search.

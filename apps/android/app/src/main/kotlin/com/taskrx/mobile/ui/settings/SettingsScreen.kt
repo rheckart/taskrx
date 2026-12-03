@@ -17,7 +17,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.taskrx.core.domain.SourceKind
@@ -31,9 +34,8 @@ import com.taskrx.mobile.ui.components.HintText
 import com.taskrx.mobile.ui.components.PrimaryButton
 
 /**
- * Settings: one choice so far, how long a snooze lasts. It applies to the answer screen and
- * to the Snooze buttons in the notification shade, and to medications and tasks alike. A
- * snooze already set keeps the time it was set for.
+ * Settings screen: snooze length, Sync & Encryption recovery key management, watched senders/apps,
+ * and notification access.
  */
 @Composable
 fun SettingsContent(
@@ -59,7 +61,19 @@ fun SettingsContent(
     onOpenListenerSettings: () -> Unit = {},
     seenApps: List<String> = emptyList(),
     onApproveSeenApp: (String) -> Unit = {},
+    syncConfigured: Boolean = false,
+    recoveryKey: String? = null,
+    onRecoveryKeyCopied: () -> Unit = {},
+    importingKey: Boolean = false,
+    onStartImportKey: () -> Unit = {},
+    onCancelImportKey: () -> Unit = {},
+    importKeyInput: String = "",
+    onImportKeyInput: (String) -> Unit = {},
+    importKeyError: String? = null,
+    importBusy: Boolean = false,
+    onSubmitImportKey: () -> Unit = {},
 ) {
+    val clipboard = LocalClipboardManager.current
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         Text("Snooze length", fontWeight = FontWeight.SemiBold)
         Text(
@@ -75,10 +89,55 @@ fun SettingsContent(
                         .selectable(selected = minutes == snoozeMinutes, role = Role.RadioButton, onClick = { onSnoozeMinutes(minutes) }),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // The row is the control; the button only draws the state.
                     RadioButton(selected = minutes == snoozeMinutes, onClick = null)
                     Text(snoozeLabel(minutes), Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp))
                 }
+            }
+        }
+
+        if (syncConfigured || recoveryKey != null) {
+            FieldLabel("Sync & Encryption", Modifier.padding(top = 32.dp))
+            HintText(
+                "Your reminders, doses, and notices are encrypted with this recovery key before syncing. " +
+                    "Keep it somewhere safe to pair another device.",
+            )
+            if (recoveryKey != null) {
+                Text(
+                    recoveryKey,
+                    Modifier.padding(top = 8.dp),
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                TextButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(recoveryKey))
+                        onRecoveryKeyCopied()
+                    },
+                ) {
+                    Text("Copy recovery key")
+                }
+            }
+            if (importingKey) {
+                OutlinedTextField(
+                    value = importKeyInput,
+                    onValueChange = onImportKeyInput,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    enabled = !importBusy,
+                    singleLine = true,
+                    label = { Text("Recovery key") },
+                    placeholder = { Text("TRXK-...") },
+                )
+                importKeyError?.let { ErrorText(it) }
+                PrimaryButton(
+                    "Import & resync",
+                    onSubmitImportKey,
+                    Modifier.padding(top = 12.dp),
+                    enabled = importKeyInput.trim().isNotEmpty(),
+                    busy = importBusy,
+                )
+                TextButton(onClick = onCancelImportKey, enabled = !importBusy) { Text("Cancel") }
+            } else {
+                TextButton(onClick = onStartImportKey) { Text("Import recovery key") }
             }
         }
 

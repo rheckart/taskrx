@@ -168,6 +168,7 @@ class SuppliesViewModel(
             } catch (e: Exception) {
                 log("recording a dose failed", e)
                 toast(ToastRequest("Couldn't record it", ToastKind.Error))
+                return@launch
             }
             loads.withLock { load() }
         }

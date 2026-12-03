@@ -16,6 +16,8 @@ import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.taskrx.core.adherence.ADHERENCE_PERIOD_DAYS
 import com.taskrx.core.adherence.adherencePeriod
+import com.taskrx.core.events.EventStore
+import com.taskrx.core.events.RecoveryKeys
 import com.taskrx.core.domain.InstanceStatus
 import com.taskrx.core.domain.Notice
 import com.taskrx.core.domain.NoticeResolution
@@ -570,17 +572,29 @@ class SafeMigrationNoDataLossTest {
         }
 
     private inner class SchedulerHarness(
-        db: TaskRxDatabase,
+        val db: TaskRxDatabase,
         now: Long,
     ) {
-        val syncQueue = SyncQueueRepository(db.syncQueueDao(), clock = { now })
-        val reminders = RemindersRepository(db, syncQueue, clock = { now })
-        val instances = ReminderInstancesRepository(db, syncQueue, reminders, clock = { now })
-        val notices = NoticesRepository(db, syncQueue, clock = { now })
-        val watchSources = WatchSourcesRepository(db, syncQueue, clock = { now })
+        val eventStore: EventStore = EventStore.openInMemory(RecoveryKeys.generate(), "migration-test-device")
+        val migrationResult = runBlocking {
+            val dbName = db.openHelper.databaseName
+            val dbFile = if (dbName != null) context.getDatabasePath(dbName) else java.io.File("/nonexistent")
+            RoomToEventStoreMigrator(
+                dbFile = dbFile,
+                openDatabase = { db },
+                eventStore = eventStore,
+                clock = { now },
+            ).migrateFromDatabase(db)
+        }
+        val reminders = RemindersRepository(eventStore, clock = { now })
+        val instances = ReminderInstancesRepository(eventStore, clock = { now })
+        val notices = NoticesRepository(eventStore, clock = { now })
+        val watchSources = WatchSourcesRepository(eventStore, clock = { now })
         val sweep = MissedSweepRunner(RoomSweepStore(reminders, instances), zone = { ZoneOffset.UTC })
         val adherence = AdherenceReader(sweep, instances, reminders, zone = { ZoneOffset.UTC })
         val refills = RefillReader(reminders, zone = { ZoneOffset.UTC })
+
+        fun close() = eventStore.close()
 
         val alarmManager: AlarmManager = context.getSystemService(AlarmManager::class.java)
         val alarmShadow: ShadowAlarmManager = shadowOf(alarmManager)
@@ -924,7 +938,9 @@ class SafeMigrationNoDataLossTest {
                 assertEquals(emptyList(), med1.overrides)
                 assertEquals(emptyList(), med1.noticeRules)
                 assertEquals("83367", harness.reminders.getRxcui(med1Id))
-                assertEquals("cvx-med-1", harness.reminders.getConvexId(med1Id))
+                assertEquals("cvx-med-1", migrated.reminderDao().get(med1Id)?.convexId)
+                assertEquals("1", harness.eventStore.metaGet(RoomToEventStoreMigrator.META_MIGRATED_ROOM_V4))
+                assertEquals(listOf(USER), RoomToEventStoreMigrator.readLegacyUserIds(harness.eventStore))
 
                 val medStopped = assertNotNull(harness.reminders.get(medStoppedId))
                 assertFalse(medStopped.active)
@@ -961,9 +977,9 @@ class SafeMigrationNoDataLossTest {
                 assertEquals(2, snoozedInst.snoozeCount)
                 assertEquals("waiting for food", snoozedInst.notes)
 
-                // 4. Verify sync_queue pending & dead_letter entries preserved intact
-                val pendingQueue = harness.syncQueue.pending()
-                val deadQueue = harness.syncQueue.deadLettered()
+                // 4. Verify sync_queue pending & dead_letter entries preserved intact in legacy Room DB
+                val pendingQueue = migrated.syncQueueDao().pending()
+                val deadQueue = migrated.syncQueueDao().deadLettered()
                 assertEquals(2, pendingQueue.size)
                 assertEquals(2, deadQueue.size)
                 assertEquals(listOf(med2Id, instPendingId), pendingQueue.map { it.entityId })
@@ -971,7 +987,7 @@ class SafeMigrationNoDataLossTest {
                 assertEquals("network timeout", pendingQueue.first().lastError)
                 assertEquals(listOf(instSkippedId, task2Id), deadQueue.map { it.entityId })
                 assertTrue(deadQueue.all { it.deadLetter && it.attempts == 5 })
-                assertTrue(harness.syncQueue.hasEntriesFor(SyncEntityType.Reminder, task2Id))
+                assertTrue(migrated.syncQueueDao().countFor("reminder", task2Id) > 0)
 
                 // 5. Verify NotificationScheduler computes exact medication & task horizons without touching DB
                 val activeList = harness.reminders.list(USER)
@@ -1033,9 +1049,9 @@ class SafeMigrationNoDataLossTest {
                         ),
                     ),
                 )
-                assertEquals(listOf(instSkippedId, task2Id), harness.syncQueue.deadLettered().map { it.entityId })
+                assertEquals(listOf(instSkippedId, task2Id), migrated.syncQueueDao().deadLettered().map { it.entityId })
 
-                // 7. Verify v4 tables accept new writes after migration
+                // 7. Verify migrated EventStore accepts new writes after migration & close cleanly
                 val source = harness.watchSources.create(
                     CreateWatchedSourceInput(USER, SourceKind.Email, "clinic@example.org", "Clinic"),
                 )
@@ -1044,6 +1060,7 @@ class SafeMigrationNoDataLossTest {
                 )
                 assertEquals(listOf(source), harness.watchSources.list(USER))
                 assertEquals(listOf(notice), harness.notices.list(USER))
+                harness.close()
             }
         } finally {
             migrated.close()
@@ -1171,10 +1188,12 @@ class SafeMigrationNoDataLossTest {
         }
 
         val roomDb = openRoom(dbName)
+        val eventStore = EventStore.openInMemory(RecoveryKeys.generate(), "stepwise-device")
         try {
             runBlocking {
-                val syncQueue = SyncQueueRepository(roomDb.syncQueueDao(), clock = { NOW })
-                val reminders = RemindersRepository(roomDb, syncQueue, clock = { NOW })
+                val report = RoomToEventStoreMigrator(dbFile, { roomDb }, eventStore, { NOW }).migrateFromDatabase(roomDb)
+                assertEquals(2, report.report.remindersImported)
+                val reminders = RemindersRepository(eventStore, clock = { NOW })
                 val med = assertNotNull(reminders.get("med-step"))
                 val task = assertNotNull(reminders.get("task-step"))
                 assertEquals(listOf(pause), med.pauses)
@@ -1185,6 +1204,7 @@ class SafeMigrationNoDataLossTest {
                 assertEquals(emptyList(), task.pauses)
             }
         } finally {
+            eventStore.close()
             roomDb.close()
             context.deleteDatabase(dbName)
         }
@@ -1618,10 +1638,15 @@ class SafeMigrationNoDataLossTest {
                 assertEquals(instTaskSnoozedId, instanceIdFor(task2Id, NOW + 4 * HOUR))
                 assertEquals(instTaskCompletedId, instanceIdFor(task1Id, utcMs(2026, 8, 12, 10)))
 
-                // Sync queue & dead letters intact
-                assertEquals(2, harness.syncQueue.pending().size)
-                assertEquals(2, harness.syncQueue.deadLettered().size)
-                assertEquals(listOf(instMedSkippedId, task2Id), harness.syncQueue.deadLettered().map { it.entityId })
+                // Sync queue & dead letters remain untouched inside legacy Room DB
+                assertEquals(2, db.syncQueueDao().pending().size)
+                assertEquals(2, db.syncQueueDao().deadLettered().size)
+                assertEquals(listOf(instMedSkippedId, task2Id), db.syncQueueDao().deadLettered().map { it.entityId })
+                assertEquals(5, harness.migrationResult.report.remindersImported)
+                assertEquals(8, harness.migrationResult.report.instancesImported)
+                assertEquals(3, harness.migrationResult.report.noticesImported)
+                assertEquals(2, harness.migrationResult.report.watchSourcesImported)
+                assertTrue(dbFile.exists(), "Legacy taskrx.db must never be deleted during migration")
 
                 // Notices & watch sources intact
                 assertEquals(1, harness.notices.unresolvedCount(USER))
@@ -1705,10 +1730,25 @@ class SafeMigrationNoDataLossTest {
                 val refillReading = harness.refills.read(USER, NOW)
                 assertEquals(listOf("Refill Warfarin"), refillReading.raised)
                 assertEquals(setOf(med1Id, med2Id, medPrnId), refillReading.rows.map { it.medication.id }.toSet())
-                // Dead-lettered rows, notices, watch sources, and seeded reminders survive untouched
-                assertEquals(2, harness.syncQueue.deadLettered().size)
+                // Legacy Room DB and all EventStore entities survive intact; zero pill double-deduction
+                assertEquals(40.0, harness.reminders.get(med1Id)!!.pillsRemaining)
+                assertEquals(2, db.syncQueueDao().deadLettered().size)
                 assertEquals(3, harness.notices.list(USER).size)
                 assertEquals(2, harness.watchSources.list(USER).size)
+                assertTrue(dbFile.exists())
+
+                // Completing a brand-new post-migration dose spends once (40.0 -> 39.0) cleanly
+                val newDose = harness.instances.create(
+                    CreateReminderInstanceInput(
+                        userId = USER,
+                        reminderId = med1Id,
+                        reminderKind = ReminderKind.Medication,
+                        scheduledTime = NOW + 60_000,
+                    ),
+                )
+                harness.instances.markCompleted(newDose.id, NOW + 60_000)
+                assertEquals(39.0, harness.reminders.get(med1Id)!!.pillsRemaining)
+                harness.close()
             }
         } finally {
             db.close()

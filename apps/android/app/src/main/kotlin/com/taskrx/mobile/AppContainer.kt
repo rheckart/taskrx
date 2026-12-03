@@ -1,127 +1,123 @@
 package com.taskrx.mobile
 
-import com.taskrx.mobile.sync.BackgroundPullWorker
-import androidx.work.WorkManager
 import android.content.Context
+import androidx.work.WorkManager
+import com.taskrx.core.events.EventStore
+import com.taskrx.core.events.RecoveryKeys
+import com.taskrx.core.sync.SyncPayloads
 import com.taskrx.mobile.adherence.AdherenceReader
 import com.taskrx.mobile.auth.AuthGateway
+import com.taskrx.mobile.auth.LocalOnlyAuth
+import com.taskrx.mobile.auth.RelayAuthGateway
 import com.taskrx.mobile.batch.BatchAnswers
 import com.taskrx.mobile.catchup.CatchUpReader
-import com.taskrx.mobile.auth.ClerkAuthGateway
-import com.taskrx.mobile.auth.ConvexSession
-import com.taskrx.mobile.auth.convexToken
-import com.taskrx.mobile.auth.LocalOnlyAuth
 import com.taskrx.mobile.data.Clock
 import com.taskrx.mobile.data.IdGenerator
 import com.taskrx.mobile.data.LocalAdoption
-import com.taskrx.mobile.dose.DoseRecorder
+import com.taskrx.mobile.data.MasterKeyStore
 import com.taskrx.mobile.data.NoticesRepository
 import com.taskrx.mobile.data.RandomUuid
 import com.taskrx.mobile.data.ReminderInstancesRepository
 import com.taskrx.mobile.data.RemindersRepository
-import com.taskrx.mobile.data.SyncQueueRepository
+import com.taskrx.mobile.data.RoomToEventStoreMigrator
 import com.taskrx.mobile.data.SystemClock
 import com.taskrx.mobile.data.WatchSourcesRepository
-import com.taskrx.mobile.data.db.TaskRxDatabase
+import com.taskrx.mobile.dose.DoseRecorder
 import com.taskrx.mobile.notices.NoticeIntake
 import com.taskrx.mobile.notifications.NoticePings
 import com.taskrx.mobile.notifications.NotificationsModule
+import com.taskrx.mobile.refill.RefillReader
 import com.taskrx.mobile.settings.AppSettings
 import com.taskrx.mobile.settings.SeenApps
-import com.taskrx.mobile.refill.RefillReader
-import com.taskrx.mobile.sync.AndroidConnectivity
-import com.taskrx.mobile.sync.Connectivity
-import com.taskrx.mobile.sync.ConvexDrugSearch
-import com.taskrx.mobile.sync.ConvexGateway
-import com.taskrx.mobile.sync.PullApplier
-import com.taskrx.mobile.sync.PullSync
-import com.taskrx.mobile.sync.PushWorker
-import com.taskrx.mobile.sync.RealConvexGateway
-import com.taskrx.mobile.sync.ReauthenticatingGateway
-import com.taskrx.mobile.sync.StuckChanges
-import com.taskrx.mobile.sync.ConvexHttp
-import com.taskrx.mobile.sync.FireTimeCheck
-import com.taskrx.mobile.sync.MomentReader
-import com.taskrx.mobile.sync.SyncCoordinator
 import com.taskrx.mobile.sweep.MissedSweepRunner
 import com.taskrx.mobile.sweep.RoomSweepStore
+import com.taskrx.mobile.sync.AndroidConnectivity
+import com.taskrx.mobile.sync.BackgroundPullWorker
+import com.taskrx.mobile.sync.Connectivity
+import com.taskrx.mobile.sync.FireTimeCheck
+import com.taskrx.mobile.sync.RelayDrugSearch
+import com.taskrx.mobile.sync.RelayHttpClient
+import com.taskrx.mobile.sync.RelaySyncCoordinator
+import com.taskrx.mobile.sync.RelayTransport
 import com.taskrx.mobile.ui.components.Toaster
 import com.taskrx.mobile.ui.search.DrugSearchService
 import com.taskrx.mobile.ui.search.OfflineDrugSearch
 import com.taskrx.mobile.undo.UndoAnswers
+import java.io.File
+import java.time.ZoneId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.StateFlow
-import java.time.ZoneId
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /**
  * Manual dependency injection: one object that builds the graph once.
- *
- * Everything here is a singleton for the life of the process, and that matters for one
- * member: the [sweep] runner's lock is what stops two foregrounds minting one moment
- * twice, so every caller must reach the same instance.
- *
- * The database is a parameter so tests build the same graph over an in-memory Room.
  */
 class AppContainer(
     context: Context,
-    val database: TaskRxDatabase,
+    initialEventStore: EventStore,
+    val keyStore: MasterKeyStore = MasterKeyStore.inMemory(),
     val clock: Clock = SystemClock,
     newId: IdGenerator = RandomUuid,
-    /** The RxNorm lookup. Null means "the Convex-backed one when there is a [remote], else offline". */
     drugSearch: DrugSearchService? = null,
-    /** Sign-in. [LocalOnlyAuth] in a build with no Clerk key. */
     val auth: AuthGateway = LocalOnlyAuth,
-    /** The server, when this build has one. Null runs local-only. */
     remote: Remote? = null,
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    private val eventsDbPath: String? = null,
+    val appContext: Context = context.applicationContext,
 ) {
-    /** What talks to the server: the gateway, whether Convex holds a valid token, and the network. */
+    /** Network configuration for a build pointing at a Relay server. */
     class Remote(
-        val gateway: ConvexGateway,
-        val ready: StateFlow<Boolean>,
+        val relay: RelayTransport,
         val connectivity: Connectivity,
-        /** The fire-time check's own read of an instant; none, no check (a test's remote). */
-        internal val moments: MomentReader? = null,
+        val tokenProvider: () -> String?,
+        val includeFireTimeCheck: Boolean = true,
     )
 
-    val syncQueue = SyncQueueRepository(database.syncQueueDao(), clock)
-    val reminders = RemindersRepository(database, syncQueue, clock, newId)
-    val instances = ReminderInstancesRepository(database, syncQueue, reminders, clock)
-    val notices = NoticesRepository(database, syncQueue, clock, newId)
-    val watchSources = WatchSourcesRepository(database, syncQueue, clock, newId)
+    @Volatile
+    private var activeEventStore: EventStore = initialEventStore
 
-    /** The one funnel every notice road feeds: watched check, de-duplication, keep, write. */
-    val noticeIntake = NoticeIntake(
-        notices,
-        watchSources,
-        zone = { ZoneId.systemDefault() },
-        onStored = { notice -> noticePings.ping(listOf(notice)) },
-    )
+    val eventStore: EventStore
+        get() = activeEventStore
+
+    private val onLocalWrite: () -> Unit = { sync?.notifyLocalWrite() }
+
+    val reminders = RemindersRepository(::eventStore, clock, newId, onLocalWrite)
+    val instances = ReminderInstancesRepository(::eventStore, clock, onLocalWrite)
+    val notices = NoticesRepository(::eventStore, clock, newId, onLocalWrite)
+    val watchSources = WatchSourcesRepository(::eventStore, clock, newId, onLocalWrite)
+
+    val noticeIntake =
+        NoticeIntake(
+            notices,
+            watchSources,
+            zone = { ZoneId.systemDefault() },
+            onStored = { notice -> noticePings.ping(listOf(notice)) },
+        )
 
     val sweep = MissedSweepRunner(RoomSweepStore(reminders, instances))
     val adherence = AdherenceReader(sweep, instances, reminders)
-
-    /** The Missed rows of the last week: the Catch up screen's list. */
     val catchUp = CatchUpReader(reminders, instances)
     val refills = RefillReader(reminders, newId)
-
     val notifications = NotificationsModule(context, reminders, instances, clock)
-
-    /** The one heads-up a newly pulled notice gets when a rule produced a move to confirm. */
     val noticePings = NoticePings(context, reminders, instances, clock)
-
-    /** The person's choices from Settings, on this phone only. */
     val settings = AppSettings(context)
-
-    /** The packages this phone has seen notifications from: the approval list's source. */
     val seenApps = SeenApps(context)
 
-    /** Whose data this is: the Clerk user when signed in, else the local user (see [Session]). */
-    val session = Session(notifications.currentUser, auth) { from, to -> LocalAdoption(database).adopt(from, to) }
+    val adoption = LocalAdoption(::eventStore, clock, onLocalWrite)
 
-    /** Take, snooze or skip every dose due at one moment: Today's slot buttons and the shade's batch notification. */
+    val session =
+        Session(
+            current = notifications.currentUser,
+            auth = auth,
+            adoptLocal = { from, to -> adoption.adopt(from, to) },
+            adoptAllOnSignIn = { to -> adoption.adoptAllLegacy(to) },
+        )
+
     val batch =
         BatchAnswers(
             reminders,
@@ -134,7 +130,6 @@ class AppContainer(
             dismiss = notifications::dismissPosted,
         )
 
-    /** Records a dose at a moment the person names: the Add Dose form and the Supplies screen's button. */
     val doses =
         DoseRecorder(
             instances,
@@ -143,7 +138,6 @@ class AppContainer(
             dismiss = notifications::dismissPosted,
         )
 
-    /** Takes a take, a skip or a snooze back: the confirmation card's and the timeline row's Undo. */
     val undo =
         UndoAnswers(
             reminders,
@@ -157,68 +151,279 @@ class AppContainer(
     val drugSearch: DrugSearchService =
         drugSearch
             ?: remote?.let { r ->
-                ConvexDrugSearch(r.gateway) { session.signedInUserId != null && r.ready.value && r.connectivity.isConnected() }
+                RelayDrugSearch(
+                    relay = r.relay,
+                    tokenProvider = r.tokenProvider,
+                    online = { session.signedInUserId != null && r.connectivity.isConnected() },
+                )
             }
             ?: OfflineDrugSearch
 
-    /** The changes the push worker gave up on, and the way to try them again. */
-    val stuckChanges = StuckChanges(syncQueue, reminders, instances, notices, watchSources) { session.signedInUserId }
-
-    /** Push and pull, running while signed in. Null in a local-only build. */
-    val sync: SyncCoordinator? =
+    /** Live sync coordinator. Null in a local-only build. */
+    val sync: RelaySyncCoordinator? =
         remote?.let { r ->
-            val worker = PushWorker(syncQueue, reminders, instances, notices, watchSources, r.gateway, r.connectivity, userId = { session.signedInUserId })
-            SyncCoordinator(
-                scope,
-                auth,
-                r.ready,
-                worker,
-                stuckChanges,
-                PullSync(
-                    r.gateway,
-                    PullApplier(
-                        reminders,
-                        instances,
-                        notices,
-                        watchSources,
-                        noticePings::ping,
-                        { notifications.rescheduleAfterWrite(session.userId) },
-                        { notifications.dismissAnsweredElsewhere(session.userId, it) },
-                    ),
-                ),
-                r.connectivity,
+            RelaySyncCoordinator(
+                scope = scope,
+                auth = auth,
+                tokenProvider = r.tokenProvider,
+                eventStoreProvider = ::eventStore,
+                watchSourcesProvider = { watchSources },
+                relay = r.relay,
+                connectivity = r.connectivity,
+                onNoticesApplied = { applied -> noticePings.ping(applied) },
+                onScheduleApplied = { notifications.rescheduleAfterWrite(session.userId) },
+                onAnswersApplied = { answers -> notifications.dismissAnsweredElsewhere(session.userId, answers) },
             )
         }
 
-    /** Asks the server, as a dose's alarm fires, whether it was answered elsewhere (ADR 0016). Null in a local-only build. */
-    internal val fireTimeCheck: FireTimeCheck? = remote?.moments?.let { FireTimeCheck(auth, reminders, it::read) }
+    /** Asks Relay, as a dose's alarm fires, whether it was answered elsewhere (ADR 0016). Null in a local-only build. */
+    internal val fireTimeCheck: FireTimeCheck? =
+        remote?.takeIf { it.includeFireTimeCheck }?.let { r ->
+            FireTimeCheck(
+                auth = auth,
+                eventStoreProvider = ::eventStore,
+                instancesProvider = { instances },
+                pullLatestEvents = { after ->
+                    val token = r.tokenProvider() ?: error("Not signed in")
+                    r.relay.pullEvents(token, after = after, limit = RelayTransport.DEFAULT_PULL_LIMIT)
+                },
+            )
+        }
+
+    val toaster = Toaster()
 
     init {
         session.follow(scope) { notifications.onForeground() }
         sync?.start()
     }
 
-    /** The one toast, shown by whichever screen is up when a write confirms. */
-    val toaster = Toaster()
+    /**
+     * Switches the active [EventStore] to [newRecoveryKey] when its mailbox key differs from the
+     * currently opened database, backing up the prior SQLite file non-destructively, re-running
+     * Room v4 migration if applicable, preserving pre-sign-in local rows, and triggering resync.
+     */
+    fun reopenEventStore(newRecoveryKey: String) {
+        val normalized = newRecoveryKey.trim()
+        val targetPubkey = RecoveryKeys.mailboxPubkey(normalized)
+        val oldStore = activeEventStore
+        if (oldStore.mailboxPubkeyBase64() == targetPubkey) return
+
+        val localSnapshot = extractLocalOnlySnapshotJson(oldStore)
+        oldStore.close()
+
+        val reopened =
+            if (eventsDbPath != null) {
+                val dbFile = File(eventsDbPath)
+                if (dbFile.exists()) {
+                    dbFile.renameTo(File("$eventsDbPath.bak.${clock()}"))
+                    File("$eventsDbPath-wal").delete()
+                    File("$eventsDbPath-shm").delete()
+                }
+                EventStore.open(eventsDbPath, normalized, keyStore.deviceId())
+            } else {
+                EventStore.openInMemory(normalized, keyStore.deviceId())
+            }
+        reopened.setLastServerSeq(0L)
+        activeEventStore = reopened
+
+        if (eventsDbPath != null) {
+            runBlocking(Dispatchers.IO) {
+                RoomToEventStoreMigrator(appContext, reopened, clock).migrateIfNeeded()
+            }
+        }
+        if (localSnapshot != null) {
+            reopened.importLegacySnapshotJson(localSnapshot, clock())
+        }
+        sync?.onStoreReopened()
+        notifications.onForeground()
+    }
+
+    private fun extractLocalOnlySnapshotJson(store: EventStore): String? {
+        val local = Session.LOCAL_USER_ID
+        val reminders = store.listReminders(local, kind = null, includeInactive = true)
+        val instances = store.listInstances(local, null, null, null, null, null)
+        val notices = store.listNotices(local, resolution = null)
+        val sources = store.listWatchSources(local)
+        if (reminders.isEmpty() && instances.isEmpty() && notices.isEmpty() && sources.isEmpty()) {
+            return null
+        }
+        return buildJsonObject {
+            put(
+                "reminders",
+                buildJsonArray {
+                    for (r in reminders) {
+                        add(
+                            buildJsonObject {
+                                put("id", r.id)
+                                put("userId", r.userId)
+                                put("kind", r.kind.wire)
+                                put("name", r.name)
+                                put("rxcui", store.getReminderRxcui(r.id))
+                                put("dosage", r.dosage)
+                                put("instructions", r.instructions)
+                                put("schedule", SyncPayloads.scheduleForServer(r.schedule))
+                                put("priority", r.priority.wire)
+                                put("tags", buildJsonArray { r.tags.forEach(::add) })
+                                put("pillsRemaining", r.pillsRemaining)
+                                put("pillsPerDose", r.pillsPerDose)
+                                put("refillReminderDays", r.refillReminderDays)
+                                put("caregiverIds", buildJsonArray { r.caregiverIds.forEach(::add) })
+                                put("active", r.active)
+                                put("createdAt", r.createdAt)
+                                put("updatedAt", r.updatedAt)
+                                put(
+                                    "pauses",
+                                    buildJsonArray {
+                                        for (w in r.pauses) {
+                                            add(buildJsonObject { put("from", w.from); w.until?.let { put("until", it) } })
+                                        }
+                                    },
+                                )
+                                put(
+                                    "overrides",
+                                    buildJsonArray {
+                                        for (o in r.overrides) {
+                                            add(buildJsonObject { put("from", o.from); put("to", o.to); o.noticeId?.let { put("noticeId", it) } })
+                                        }
+                                    },
+                                )
+                                put(
+                                    "noticeRules",
+                                    buildJsonArray {
+                                        for (rule in r.noticeRules) {
+                                            add(
+                                                buildJsonObject {
+                                                    put("sourceKind", rule.sourceKind.wire)
+                                                    put("sourceValue", rule.sourceValue)
+                                                    put("terms", buildJsonArray { rule.terms.forEach(::add) })
+                                                },
+                                            )
+                                        }
+                                    },
+                                )
+                            },
+                        )
+                    }
+                },
+            )
+            put(
+                "instances",
+                buildJsonArray {
+                    for (i in instances) {
+                        add(
+                            buildJsonObject {
+                                put("id", i.id)
+                                put("reminderId", i.reminderId)
+                                put("userId", i.userId)
+                                put("reminderKind", i.reminderKind.wire)
+                                put("scheduledTime", i.scheduledTime)
+                                put("status", i.status.wire)
+                                put("completedAt", i.completedAt)
+                                put("snoozedUntil", i.snoozedUntil)
+                                put("snoozeCount", i.snoozeCount)
+                                put("notes", i.notes)
+                                put("createdAt", i.createdAt)
+                                put("updatedAt", i.updatedAt)
+                            },
+                        )
+                    }
+                },
+            )
+            put(
+                "notices",
+                buildJsonArray {
+                    for (n in notices) {
+                        add(
+                            buildJsonObject {
+                                put("id", n.id)
+                                put("userId", n.userId)
+                                put("sourceKind", n.sourceKind.wire)
+                                put("sourceValue", n.sourceValue)
+                                put("title", n.title)
+                                put("sentence", n.sentence)
+                                put("receivedAt", n.receivedAt)
+                                put("externalId", n.externalId)
+                                put("resolution", n.resolution.wire)
+                                put("resolvedAt", n.resolvedAt)
+                                put("createdAt", n.createdAt)
+                                put("updatedAt", n.updatedAt)
+                            },
+                        )
+                    }
+                },
+            )
+            put(
+                "watchSources",
+                buildJsonArray {
+                    for (w in sources) {
+                        add(
+                            buildJsonObject {
+                                put("id", w.id)
+                                put("userId", w.userId)
+                                put("kind", w.kind.wire)
+                                put("value", w.value)
+                                put("label", w.label)
+                                put("createdAt", w.createdAt)
+                                put("updatedAt", w.updatedAt)
+                            },
+                        )
+                    }
+                },
+            )
+        }.toString()
+    }
 
     companion object {
+        const val EVENTS_DB_NAME = "events.db"
+
         fun create(context: Context): AppContainer {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            val clerkKey = BuildConfig.CLERK_PUBLISHABLE_KEY
-            val convexUrl = BuildConfig.CONVEX_URL
-            // Both or neither: sync needs a signed-in user AND a server, so a half-configured
-            // build is a local-only build rather than one that signs in and goes nowhere.
-            if (clerkKey.isEmpty() || convexUrl.isEmpty()) return AppContainer(context, TaskRxDatabase.open(context), scope = scope)
+            val keyStore = MasterKeyStore(context)
+            val deviceId = keyStore.deviceId()
+            val recoveryKey = keyStore.getOrCreateRecoveryKey()
+            val eventsDbPath = File(context.filesDir, EVENTS_DB_NAME).absolutePath
+            val eventStore = EventStore.open(eventsDbPath, recoveryKey, deviceId)
 
-            val auth = ClerkAuthGateway(context, clerkKey, scope)
-            val convex = ConvexSession(convexUrl, auth, context.applicationContext, scope)
-            val moments = MomentReader(query = ConvexHttp(convexUrl)::query, token = { fresh -> convexToken(skipCache = fresh).getOrThrow() })
+            runBlocking(Dispatchers.IO) {
+                RoomToEventStoreMigrator(context, eventStore).migrateIfNeeded()
+            }
+
+            val relayUrl = BuildConfig.RELAY_URL.trim()
+            if (relayUrl.isEmpty()) {
+                return AppContainer(
+                    context = context,
+                    initialEventStore = eventStore,
+                    keyStore = keyStore,
+                    scope = scope,
+                    eventsDbPath = eventsDbPath,
+                )
+            }
+
+            val transport = RelayHttpClient(relayUrl)
+            var containerRef: AppContainer? = null
+            val auth =
+                RelayAuthGateway(
+                    transport = transport,
+                    keyStore = keyStore,
+                    configured = true,
+                    onRecoveryKeyChanged = { key -> containerRef?.reopenEventStore(key) },
+                )
             val remote =
-                Remote(ReauthenticatingGateway(RealConvexGateway(convex.client), convex::reauthenticate), convex.ready, AndroidConnectivity(context), moments)
-            // Desktop edits reach this phone's alarms with the app closed (ADR 0016). Only a
-            // build with a server has anything to pull; the job does nothing while signed out.
+                Remote(
+                    relay = transport,
+                    connectivity = AndroidConnectivity(context),
+                    tokenProvider = auth::bearerToken,
+                )
             BackgroundPullWorker.schedule(WorkManager.getInstance(context))
-            return AppContainer(context, TaskRxDatabase.open(context), auth = auth, remote = remote, scope = scope)
+            return AppContainer(
+                context = context,
+                initialEventStore = eventStore,
+                keyStore = keyStore,
+                auth = auth,
+                remote = remote,
+                scope = scope,
+                eventsDbPath = eventsDbPath,
+            ).also { containerRef = it }
         }
     }
 }

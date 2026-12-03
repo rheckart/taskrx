@@ -81,7 +81,7 @@ class RemindersViewModelTest {
             val r = reminder("med")
             val vm = RemindersViewModel(container)
             vm.refresh().join()
-            database.openHelper.writableDatabase.execSQL("ALTER TABLE reminders RENAME TO reminders_gone")
+            breakStore()
 
             vm.stop(r).join()
 
@@ -92,7 +92,7 @@ class RemindersViewModelTest {
     fun `an unreadable list says so`() =
         withUi(NOW) {
             val vm = RemindersViewModel(container)
-            database.openHelper.writableDatabase.execSQL("DROP TABLE reminders")
+            breakStore()
 
             vm.refresh().join()
 
@@ -199,7 +199,7 @@ class RemindersViewModelTest {
             val r = reminder("med")
             val vm = RemindersViewModel(container)
             vm.refresh().join()
-            database.openHelper.writableDatabase.execSQL("ALTER TABLE reminders RENAME TO reminders_gone")
+            breakStore()
 
             vm.resume(r).join()
 
@@ -309,10 +309,10 @@ class RemindersViewModelTest {
             vm.setName("B")
 
             vm.save().join()
-            val queued = container.syncQueue.pending().size
+            val queued = pendingEventCount()
             vm.save().join()
 
-            assertEquals(queued, container.syncQueue.pending().size)
+            assertEquals(queued, pendingEventCount())
         }
 
     @Test
@@ -321,7 +321,7 @@ class RemindersViewModelTest {
             reminder("med", name = "A")
             val (vm) = editing("med")
             vm.setName("B")
-            database.openHelper.writableDatabase.execSQL("ALTER TABLE reminders RENAME TO reminders_gone")
+            breakStore()
 
             vm.save().join()
 

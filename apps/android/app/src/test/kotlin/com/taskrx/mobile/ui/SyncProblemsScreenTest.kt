@@ -5,7 +5,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import com.taskrx.mobile.sync.StuckChange
+import com.taskrx.core.sync.SyncBadge
 import com.taskrx.mobile.ui.sync.SyncProblemsContent
 import com.taskrx.mobile.ui.sync.SyncProblemsState
 import kotlin.test.Test
@@ -19,36 +19,45 @@ class SyncProblemsScreenTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
-    fun `lists what was set aside and why, and Try again asks for another go`() {
-        var retries = 0
+    fun `shows pending count, last error, and Sync now invokes callback`() {
+        var syncs = 0
         compose.setContent {
             SyncProblemsContent(
                 SyncProblemsState(
-                    items = listOf(StuckChange(1, "Answer to Metformin, due Today 9:00 AM", "Reminder x not found on Convex")),
+                    pendingCount = 3,
+                    lastError = "Relay HTTP 503",
+                    badge = SyncBadge.Error,
                     loading = false,
                 ),
-                onRetry = { retries++ },
+                onSyncNow = { syncs++ },
             )
         }
 
-        compose.onNodeWithText("Answer to Metformin, due Today 9:00 AM").assertExists()
-        compose.onNodeWithText("Reminder x not found on Convex").assertExists()
-        compose.onNodeWithText("Try again").assertIsEnabled().performClick()
-        assertEquals(1, retries)
+        compose.onNodeWithText("3 encrypted events are waiting on this phone to sync.").assertExists()
+        compose.onNodeWithText("Relay HTTP 503").assertExists()
+        compose.onNodeWithText("Sync now").assertIsEnabled().performClick()
+        assertEquals(1, syncs)
     }
 
     @Test
-    fun `with nothing stuck it says so`() {
-        compose.setContent { SyncProblemsContent(SyncProblemsState(loading = false), onRetry = {}) }
+    fun `with nothing pending or failing it says Everything is synced`() {
+        compose.setContent {
+            SyncProblemsContent(SyncProblemsState(pendingCount = 0, lastError = null, loading = false), onSyncNow = {})
+        }
 
-        compose.onNodeWithText("Nothing is stuck").assertExists()
+        compose.onNodeWithText("Everything is synced").assertExists()
     }
 
     @Test
-    fun `an error is shown and Try again is off while there is nothing to retry`() {
-        compose.setContent { SyncProblemsContent(SyncProblemsState(loading = false, error = "disk full"), onRetry = {}) }
+    fun `while syncing Sync now button is disabled`() {
+        compose.setContent {
+            SyncProblemsContent(
+                SyncProblemsState(pendingCount = 1, lastError = "offline", loading = false, syncing = true),
+                onSyncNow = {},
+            )
+        }
 
-        compose.onNodeWithText("disk full").assertExists()
-        compose.onNodeWithText("Try again").assertIsNotEnabled()
+        compose.onNodeWithText("offline").assertExists()
+        compose.onNodeWithText("Sync now").assertIsNotEnabled()
     }
 }

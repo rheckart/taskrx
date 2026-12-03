@@ -59,7 +59,7 @@ class NotificationScheduler(
         }
 
     /**
-     * Reads the user's Reminders from the local store (never from Convex: that is why
+     * Reads the user's Reminders from the local store (never from the network: that is why
      * reminders fire offline) and brings what is armed in line with them. [cause] is set
      * when the system has told us the armed state may be stale.
      */

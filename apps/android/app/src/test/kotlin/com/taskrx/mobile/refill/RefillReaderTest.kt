@@ -9,7 +9,6 @@ import com.taskrx.core.refill.RefillProjection
 import com.taskrx.core.refill.UnprojectableReason
 import com.taskrx.mobile.Fixture
 import com.taskrx.mobile.USER
-import com.taskrx.mobile.data.SyncOperation
 import com.taskrx.mobile.data.UpdateReminderPatch
 import com.taskrx.mobile.data.Change
 import com.taskrx.mobile.withFixture
@@ -188,7 +187,7 @@ class RefillReaderTest {
         withFixture(NOW) {
             medication(pillsRemaining = 0.0, pillsPerDose = 1.0, refillReminderDays = 7)
             val refills = RefillReader(container.reminders, mintId = { "generated-id" })
-            val before = container.syncQueue.pending().size
+            val before = pendingEventCount()
 
             refills.read(USER, NOW)
 
@@ -196,9 +195,7 @@ class RefillReaderTest {
             assertEquals(ReminderKind.Task, raised.kind)
             assertEquals(noneTimes(), raised.schedule)
             assertEquals(Priority.High, raised.priority)
-            val queued = container.syncQueue.pending().drop(before)
-            assertEquals(listOf(SyncOperation.Create), queued.map { it.operation })
-            assertEquals("generated-id", queued.single().entityId)
+            assertEquals(before + 1, pendingEventCount())
         }
 
     @Test
@@ -207,13 +204,13 @@ class RefillReaderTest {
             medication(pillsRemaining = 3.0, pillsPerDose = 1.0, refillReminderDays = 7)
             read()
             setSupply("med-1", 30.0)
-            val before = container.syncQueue.pending().size
+            val before = pendingEventCount()
 
             read()
 
             val stopped = container.reminders.list(USER, ReminderKind.Task, includeInactive = true).single()
             assertEquals(false, stopped.active)
-            assertTrue(container.syncQueue.pending().drop(before).any { it.operation == SyncOperation.Delete })
+            assertEquals(before + 1, pendingEventCount())
         }
 
     @Test

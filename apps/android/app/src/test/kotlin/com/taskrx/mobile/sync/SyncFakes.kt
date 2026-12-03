@@ -1,45 +1,131 @@
 package com.taskrx.mobile.sync
 
-import kotlinx.coroutines.flow.Flow
+import com.taskrx.mobile.ui.search.DrugMatch
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 
-/** A [ConvexGateway] the test scripts: every call is recorded, every answer is a lambda. */
-class FakeGateway : ConvexGateway {
-    data class Call(val kind: String, val function: String, val args: Map<String, Any?>)
+class FakeRelayTransport : RelayTransport {
+    val calls = mutableListOf<String>()
+    val serverEvents = mutableListOf<JsonObject>()
+    var nextSeq = 1L
+    var mailboxConfig: Pair<String, List<String>>? = null
+    var rxnormResults: List<DrugMatch> = emptyList()
+    var failStartAuth: Exception? = null
+    var failVerifyAuth: Exception? = null
+    var failRevokeAuth: Exception? = null
+    var failPush: Exception? = null
+    var failPull: Exception? = null
+    var failMailbox: Exception? = null
+    var failSearch: Exception? = null
+    var failStream: Exception? = null
+    val sseDeltas = Channel<Pair<String, Long?>>(Channel.UNLIMITED)
+    var closeSseOnEmpty: Boolean = false
 
-    val calls = mutableListOf<Call>()
-
-    /** Default: a create returns `cid-<localId>`, anything else echoes the id it was given. */
-    var onMutation: suspend (String, Map<String, Any?>) -> JsonElement = { _, args ->
-        JsonPrimitive("cid-" + (args["localId"] ?: args["id"]))
-    }
-    var onQuery: suspend (String, Map<String, Any?>) -> JsonElement = { _, _ -> JsonNull }
-    var onAction: suspend (String, Map<String, Any?>) -> JsonElement = { _, _ -> JsonNull }
-    val feeds = mutableMapOf<String, Flow<JsonElement>>()
-
-    val mutations get() = calls.filter { it.kind == "mutation" }
-
-    override suspend fun query(function: String, args: Map<String, Any?>): JsonElement {
-        calls += Call("query", function, args)
-        return onQuery(function, args)
-    }
-
-    override suspend fun mutation(function: String, args: Map<String, Any?>): JsonElement {
-        calls += Call("mutation", function, args)
-        return onMutation(function, args)
-    }
-
-    override suspend fun action(function: String, args: Map<String, Any?>): JsonElement {
-        calls += Call("action", function, args)
-        return onAction(function, args)
+    override suspend fun startAuth(email: String) {
+        calls += "startAuth:$email"
+        failStartAuth?.let { throw it }
     }
 
-    override fun subscribe(function: String, args: Map<String, Any?>): Flow<JsonElement> = feeds[function] ?: flowOf(JsonArray(emptyList()))
+    override suspend fun verifyAuth(email: String, code: String, deviceName: String): VerifyAuthResponse {
+        calls += "verifyAuth:$email:$code:$deviceName"
+        failVerifyAuth?.let { throw it }
+        return VerifyAuthResponse(token = "tok-$email", userId = "user-$email", email = email, deviceId = "dev-1")
+    }
+
+    override suspend fun revokeAuth(token: String) {
+        calls += "revokeAuth:$token"
+        failRevokeAuth?.let { throw it }
+    }
+
+    override suspend fun pushEvents(token: String, eventsJsonArray: String): PushEventsResponse {
+        calls += "pushEvents"
+        failPush?.let { throw it }
+        val arr = Json.parseToJsonElement(eventsJsonArray).jsonArray
+        val acks =
+            buildJsonArray {
+                for (elem in arr) {
+                    val obj = elem.jsonObject
+                    val seq = nextSeq++
+                    val stamped =
+                        JsonObject(obj + ("serverSeq" to kotlinx.serialization.json.JsonPrimitive(seq)))
+                    serverEvents += stamped
+                    add(
+                        buildJsonObject {
+                            put("eventId", obj["eventId"]!!.jsonPrimitive.content)
+                            put("serverSeq", seq)
+                        },
+                    )
+                }
+            }
+        return PushEventsResponse(
+            acksJson = acks.toString(),
+            ackCount = acks.size,
+            latestSeq = nextSeq - 1L,
+        )
+    }
+
+    override suspend fun pullEvents(token: String, after: Long, limit: Int): PullEventsResponse {
+        calls += "pullEvents:$after:$limit"
+        failPull?.let { throw it }
+        val matching =
+            serverEvents.filter { (it["serverSeq"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L) > after }
+        val page = matching.take(limit)
+        val hasMore = matching.size > limit
+        val latest = page.maxOfOrNull { it["serverSeq"]!!.jsonPrimitive.content.toLong() } ?: after
+        return PullEventsResponse(
+            eventsJson = JsonArray(page).toString(),
+            eventCount = page.size,
+            latestSeq = latest,
+            hasMore = hasMore,
+        )
+    }
+
+    override suspend fun putMailboxConfig(token: String, mailboxPubkey: String, watchedEmails: List<String>) {
+        calls += "putMailboxConfig"
+        failMailbox?.let { throw it }
+        mailboxConfig = mailboxPubkey to watchedEmails
+    }
+
+    override suspend fun searchRxnorm(token: String, query: String): List<DrugMatch> {
+        calls += "searchRxnorm:$query"
+        failSearch?.let { throw it }
+        return rxnormResults
+    }
+
+    override suspend fun getRxnormByRxcui(token: String, rxcui: String): DrugMatch? {
+        calls += "getRxnormByRxcui:$rxcui"
+        failSearch?.let { throw it }
+        return rxnormResults.firstOrNull { it.rxcui == rxcui }
+    }
+
+    override suspend fun streamDeltas(
+        token: String,
+        after: Long,
+        onDelta: suspend (wireEventJson: String, seq: Long?) -> Unit,
+    ) {
+        calls += "streamDeltas:$after"
+        failStream?.let { throw it }
+        if (closeSseOnEmpty) {
+            while (true) {
+                val next = sseDeltas.tryReceive().getOrNull() ?: break
+                onDelta(next.first, next.second)
+            }
+            return
+        }
+        for ((wire, seq) in sseDeltas) {
+            onDelta(wire, seq)
+        }
+    }
 }
 
 class FakeConnectivity(initial: Boolean? = true) : Connectivity {
@@ -51,14 +137,3 @@ class FakeConnectivity(initial: Boolean? = true) : Connectivity {
         return connected.value == true
     }
 }
-
-/** A map has no Int or Long anywhere inside it: the client would send those as Int64, which `v.number()` refuses. */
-fun assertNoIntegers(value: Any?, path: String = "args") {
-    when (value) {
-        is Int, is Long -> throw AssertionError("$path is a ${value::class.simpleName}, which the client sends as Int64")
-        is Map<*, *> -> value.forEach { (k, v) -> assertNoIntegers(v, "$path.$k") }
-        is List<*> -> value.forEachIndexed { i, v -> assertNoIntegers(v, "$path[$i]") }
-        else -> Unit
-    }
-}
-
