@@ -1,0 +1,18 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="Main.qml">Main.qml</file>
+        <file alias="AuthView.qml">AuthView.qml</file>
+        <file alias="TodayView.qml">TodayView.qml</file>
+        <file alias="CatchUpView.qml">CatchUpView.qml</file>
+        <file alias="BacklogView.qml">BacklogView.qml</file>
+        <file alias="ProposalsView.qml">ProposalsView.qml</file>
+        <file alias="AddView.qml">AddView.qml</file>
+        <file alias="RemindersView.qml">RemindersView.qml</file>
+        <file alias="ShortcutsOverlay.qml">ShortcutsOverlay.qml</file>
+        <file alias="RescheduleDialog.qml">RescheduleDialog.qml</file>
+        <file alias="StyledButton.qml">StyledButton.qml</file>
+        <file alias="StyledTextField.qml">StyledTextField.qml</file>
+        <file alias="CardRow.qml">CardRow.qml</file>
+        <file alias="taskrx-desktop.svg">../../pkgbuild/taskrx-desktop.svg</file>
+    </qresource>
+</RCC>
