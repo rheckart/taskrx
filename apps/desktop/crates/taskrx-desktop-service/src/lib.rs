@@ -1,8 +1,5 @@
-//! The desktop Companion's toolkit-free side (ADR 0016, 0017): signing in through the browser,
-//! keeping the refresh token in the keyring, the Convex connection, and the state each screen
-//! draws. The Rune crate only draws that state and forwards input.
-//!
-//! Nothing here writes to disk but the keyring entry: documents live in memory only (ADR 0016).
+//! The desktop Companion's toolkit-free side: Relay auth, keyring, encrypted local
+//! `EventStore` (`taskrx_core::events`), Relay HTTP/SSE sync, and screen projections.
 
 pub mod auth;
 pub mod config;

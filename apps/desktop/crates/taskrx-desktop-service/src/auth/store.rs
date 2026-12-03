@@ -1,13 +1,38 @@
-//! Where the refresh token is kept between runs: the Secret Service keyring, never a file
-//! (ADR 0016). Every call blocks on D-Bus, so callers run it off the async runtime.
+//! Where the Relay session credentials and Recovery Key are kept between runs:
+//! the Secret Service keyring (`service: "taskrx-desktop"`, `account: "relay-session"`).
+//! Every Secret Service call blocks on D-Bus, so callers run it off the async runtime.
 
 use std::fmt;
 use std::sync::{Arc, Mutex, Once};
 
 use keyring_core::{Entry, Error};
+use serde::{Deserialize, Serialize};
 
 const SERVICE: &str = "taskrx-desktop";
-const ACCOUNT: &str = "refresh-token";
+const ACCOUNT: &str = "relay-session";
+
+/// Persisted Relay session + client-side E2EE Recovery Key.
+/// Secrets (`token`, `recovery_key`) are redacted in `Debug`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Credentials {
+    pub token: String,
+    pub user_id: String,
+    pub email: String,
+    pub device_id: String,
+    pub recovery_key: String,
+}
+
+impl fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Credentials")
+            .field("token", &"[REDACTED]")
+            .field("user_id", &self.user_id)
+            .field("email", &self.email)
+            .field("device_id", &self.device_id)
+            .field("recovery_key", &"[REDACTED]")
+            .finish()
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoreError(pub String);
@@ -18,10 +43,25 @@ impl fmt::Display for StoreError {
     }
 }
 
-pub trait RefreshStore: Send + Sync {
-    fn load(&self) -> Result<Option<String>, StoreError>;
-    fn save(&self, token: &str) -> Result<(), StoreError>;
+pub trait CredentialStore: Send + Sync {
+    fn load_raw(&self) -> Result<Option<String>, StoreError>;
+    fn save_raw(&self, value: &str) -> Result<(), StoreError>;
     fn clear(&self) -> Result<(), StoreError>;
+
+    fn load(&self) -> Result<Option<Credentials>, StoreError> {
+        let Some(raw) = self.load_raw()? else {
+            return Ok(None);
+        };
+        let creds: Credentials = serde_json::from_str(&raw)
+            .map_err(|e| StoreError(format!("invalid stored credentials JSON: {e}")))?;
+        Ok(Some(creds))
+    }
+
+    fn save(&self, credentials: &Credentials) -> Result<(), StoreError> {
+        let json = serde_json::to_string(credentials)
+            .map_err(|e| StoreError(format!("failed to serialize credentials: {e}")))?;
+        self.save_raw(&json)
+    }
 }
 
 pub struct KeyringStore {
@@ -45,18 +85,18 @@ impl KeyringStore {
     }
 }
 
-impl RefreshStore for KeyringStore {
-    fn load(&self) -> Result<Option<String>, StoreError> {
+impl CredentialStore for KeyringStore {
+    fn load_raw(&self) -> Result<Option<String>, StoreError> {
         match self.entry.get_password() {
-            Ok(token) => Ok(Some(token)),
+            Ok(secret) => Ok(Some(secret)),
             Err(Error::NoEntry) => Ok(None),
             Err(e) => Err(StoreError(e.to_string())),
         }
     }
 
-    fn save(&self, token: &str) -> Result<(), StoreError> {
+    fn save_raw(&self, value: &str) -> Result<(), StoreError> {
         self.entry
-            .set_password(token)
+            .set_password(value)
             .map_err(|e| StoreError(e.to_string()))
     }
 
@@ -68,22 +108,59 @@ impl RefreshStore for KeyringStore {
     }
 }
 
-/// A store that forgets on exit: for tests, and for a desktop with no keyring.
+/// In-memory store for tests and headless environments without Secret Service.
 #[derive(Default)]
 pub struct MemoryStore(Mutex<Option<String>>);
 
-impl RefreshStore for MemoryStore {
-    fn load(&self) -> Result<Option<String>, StoreError> {
+impl CredentialStore for MemoryStore {
+    fn load_raw(&self) -> Result<Option<String>, StoreError> {
         Ok(self.0.lock().expect("store lock").clone())
     }
 
-    fn save(&self, token: &str) -> Result<(), StoreError> {
-        *self.0.lock().expect("store lock") = Some(token.to_string());
+    fn save_raw(&self, value: &str) -> Result<(), StoreError> {
+        *self.0.lock().expect("store lock") = Some(value.to_string());
         Ok(())
     }
 
     fn clear(&self) -> Result<(), StoreError> {
         *self.0.lock().expect("store lock") = None;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_store_round_trips_exact_json_fields_and_redacts_debug() {
+        let store = MemoryStore::default();
+        assert_eq!(store.load().unwrap(), None);
+
+        let creds = Credentials {
+            token: "trx_secret_token".into(),
+            user_id: "usr_123".into(),
+            email: "user@example.com".into(),
+            device_id: "dev_abc".into(),
+            recovery_key: "TRXK-SECRET-KEY".into(),
+        };
+        store.save(&creds).unwrap();
+
+        let raw = store.load_raw().unwrap().unwrap();
+        let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(v["token"], "trx_secret_token");
+        assert_eq!(v["user_id"], "usr_123");
+        assert_eq!(v["email"], "user@example.com");
+        assert_eq!(v["device_id"], "dev_abc");
+        assert_eq!(v["recovery_key"], "TRXK-SECRET-KEY");
+
+        assert_eq!(store.load().unwrap(), Some(creds.clone()));
+        let dbg = format!("{creds:?}");
+        assert!(!dbg.contains("trx_secret_token"));
+        assert!(!dbg.contains("TRXK-SECRET-KEY"));
+        assert!(dbg.contains("usr_123"));
+
+        store.clear().unwrap();
+        assert_eq!(store.load().unwrap(), None);
     }
 }

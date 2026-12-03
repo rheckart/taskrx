@@ -4,8 +4,7 @@
   "zone": "America/New_York",
   "reminders": [
     {
-      "_id": "srv_r1",
-      "localId": "r1",
+      "id": "r1",
       "userId": "user_scene",
       "kind": "medication",
       "name": "Lisinopril",
@@ -20,8 +19,7 @@
       "updatedAt": 1793000000000
     },
     {
-      "_id": "srv_r2",
-      "localId": "r2",
+      "id": "r2",
       "userId": "user_scene",
       "kind": "medication",
       "name": "Vitamin D",
@@ -36,8 +34,7 @@
       "updatedAt": 1793000000000
     },
     {
-      "_id": "srv_r3",
-      "localId": "r3",
+      "id": "r3",
       "userId": "user_scene",
       "kind": "medication",
       "name": "Ibuprofen",
@@ -53,8 +50,7 @@
       "updatedAt": 1793000000000
     },
     {
-      "_id": "srv_r4",
-      "localId": "r4",
+      "id": "r4",
       "userId": "user_scene",
       "kind": "medication",
       "name": "Metformin",
@@ -69,8 +65,7 @@
       "updatedAt": 1793000000000
     },
     {
-      "_id": "srv_r5",
-      "localId": "r5",
+      "id": "r5",
       "userId": "user_scene",
       "kind": "task",
       "name": "Water the plants",
@@ -84,8 +79,7 @@
       "updatedAt": 1793000000000
     },
     {
-      "_id": "srv_r6",
-      "localId": "r6",
+      "id": "r6",
       "userId": "user_scene",
       "kind": "task",
       "name": "Take out recycling",
@@ -107,8 +101,7 @@
       ]
     },
     {
-      "_id": "srv_r7",
-      "localId": "r7",
+      "id": "r7",
       "userId": "user_scene",
       "kind": "task",
       "name": "Call the pharmacy about refills",
@@ -121,8 +114,7 @@
       "updatedAt": 1793000000000
     },
     {
-      "_id": "srv_r8",
-      "localId": "r8",
+      "id": "r8",
       "userId": "user_scene",
       "kind": "medication",
       "name": "Meclizine",
@@ -138,10 +130,9 @@
   ],
   "instances": [
     {
-      "_id": "srv_i1",
-      "localId": "i1",
+      "id": "i1",
+      "reminderId": "r1",
       "userId": "user_scene",
-      "reminderId": "srv_r1",
       "reminderKind": "medication",
       "scheduledTime": 1795525200000,
       "status": "completed",
@@ -151,10 +142,9 @@
       "updatedAt": 1795525500000
     },
     {
-      "_id": "srv_i2",
-      "localId": "i2",
+      "id": "i2",
+      "reminderId": "r3",
       "userId": "user_scene",
-      "reminderId": "srv_r3",
       "reminderKind": "medication",
       "scheduledTime": 1795540000000,
       "status": "completed",
@@ -164,10 +154,9 @@
       "updatedAt": 1795540000000
     },
     {
-      "_id": "srv_i3",
-      "localId": "i3",
+      "id": "i3",
+      "reminderId": "r4",
       "userId": "user_scene",
-      "reminderId": "srv_r4",
       "reminderKind": "medication",
       "scheduledTime": 1795539600000,
       "status": "snoozed",
@@ -177,10 +166,9 @@
       "updatedAt": 1795540000000
     },
     {
-      "_id": "srv_i_r8",
-      "localId": "i_r8",
+      "id": "i_r8",
+      "reminderId": "r8",
       "userId": "user_scene",
-      "reminderId": "srv_r8",
       "reminderKind": "medication",
       "scheduledTime": 1795548480000,
       "status": "completed",
@@ -192,8 +180,7 @@
   ],
   "notices": [
     {
-      "_id": "srv_n1",
-      "localId": "n1",
+      "id": "n1",
       "userId": "user_scene",
       "sourceKind": "email",
       "sourceValue": "city@example.org",
@@ -205,8 +192,7 @@
       "updatedAt": 1795540000000
     },
     {
-      "_id": "srv_n2",
-      "localId": "n2",
+      "id": "n2",
       "userId": "user_scene",
       "sourceKind": "email",
       "sourceValue": "pharmacy@example.com",

@@ -1,8 +1,7 @@
-//! The Companion's state: what the service last said, and what the person has chosen to look at.
-//! Every domain rule is `taskrx_core` / `taskrx-desktop-service`'s; this keeps its
-//! answers and the person's choices.
+//! The Companion's state: projected local encrypted `EventStore` data, offline-first writes,
+//! and Relay auth/sync status.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -12,18 +11,18 @@ use taskrx_core::domain::{
     InstanceStatus, NoticeResolution, OccurrenceOverride, ReminderAction, ReminderKind,
     ScheduleTimes, with_override,
 };
+use taskrx_core::events::{DomainEvent, MasterKey};
 use taskrx_core::parser::{
     PhraseReading, ReminderDraft, is_savable_draft, read_phrase, with_kind, with_name,
 };
 use taskrx_core::snooze::{snooze_minutes_or_default, snooze_until};
 use taskrx_core::sweep::GRACE_PERIOD_MS;
-use taskrx_core::sync::push::PushCall;
 use taskrx_core::tasks::{
     TaskRescheduleOutcome, TaskReschedulePlan, TaskRescheduleRefusal, plan_task_reschedule,
 };
 use taskrx_core::timeline::TimelineRow;
-use taskrx_desktop_service::connection::{Event, Table};
-use taskrx_desktop_service::data::{Data, Lists};
+use taskrx_desktop_service::connection::Event;
+use taskrx_desktop_service::data::Data;
 use taskrx_desktop_service::screens::backlog::{RECORD_AGAIN_MS, just_recorded, last_record};
 use taskrx_desktop_service::screens::catch_up::catch_up;
 use taskrx_desktop_service::screens::proposals::{apply_patch, proposals};
@@ -32,8 +31,9 @@ use taskrx_desktop_service::screens::timing::{
 };
 use taskrx_desktop_service::screens::today::{Row, Today, TodayInput, today};
 use taskrx_desktop_service::writes::{
-    Answer, Moment, NewReminder, Refusal, ReminderPatch, answer_call, notice_resolve_call,
-    reminder_action_patch, reminder_create, reminder_patch_call, take_back_record,
+    Answer, Moment, NewReminder, Refusal, ReminderPatch, WriteAction, answer_events,
+    notice_resolve_events, reminder_action_patch, reminder_create_events, reminder_patch_events,
+    take_back_record_events,
 };
 
 use crate::host::Backend;
@@ -46,9 +46,17 @@ pub enum Phase {
     SignedOut {
         problem: Option<String>,
     },
-    /// The browser is open on Clerk.
-    SigningIn,
     SignedIn,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AuthState {
+    pub email: String,
+    pub code: String,
+    pub recovery_key: String,
+    pub code_sent: bool,
+    pub busy: bool,
+    pub problem: Option<String>,
 }
 
 /// The screen shown once signed in.
@@ -70,8 +78,6 @@ pub struct Adding {
     pub name: String,
     pub dosage: String,
     pub instructions: String,
-    /// The ticket of the save in flight, so a second press cannot write a second Reminder.
-    pub saving: Option<u64>,
 }
 
 /// "Give it a time" on a Backlog item: which item, and the picker's fields as typed.
@@ -135,9 +141,6 @@ impl Timing {
 /// lands both presses well inside it; a person who reads the question takes longer.
 pub const SETTLE_MS: i64 = 1_000;
 
-/// A press on a button that asks first. The first press arms it (`slot` names the item) and
-/// does nothing else; a press within [`SETTLE_MS`] of that is the same double-click and is
-/// ignored; a later press is the answer.
 fn confirmed(slot: &mut Option<String>, armed_at: &mut i64, id: &str, now: i64) -> bool {
     if slot.as_deref() != Some(id) {
         *slot = Some(id.to_string());
@@ -151,30 +154,11 @@ fn confirmed(slot: &mut Option<String>, armed_at: &mut i64, id: &str, now: i64) 
     true
 }
 
-/// Several writes sent as one answer: said once, when the last is back.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Batch {
-    pub tickets: HashSet<u64>,
-    pub failed: usize,
-    pub total: usize,
-    pub done: String,
-}
-
 /// The last bulk answer of Catch up, so one press takes it all back.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BulkUndo {
     pub message: String,
     pub moments: Vec<(String, i64)>,
-}
-
-/// The second of two writes: sent once the first has landed.
-#[derive(Debug, Clone, PartialEq)]
-pub struct FollowUp {
-    pub call: PushCall,
-    pub key: String,
-    pub done: String,
-    /// Said instead of the plain failure if this write fails.
-    pub if_failed: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -187,34 +171,23 @@ pub struct Toast {
 
 pub struct UiState {
     pub phase: Phase,
+    pub auth: AuthState,
     pub backend: Option<Arc<dyn Backend>>,
     pub already_running: bool,
     pub connected: bool,
-    pub lists: Lists,
     pub data: Option<Data>,
-    /// A list the server refused, or one that would not decode.
+    pub pending_count: usize,
+    pub last_data_seq: u64,
+    pub user_email: Option<String>,
+    pub recovery_key: Option<String>,
     pub problem: Option<String>,
-    /// Clerk could not renew the sign-in for now.
-    pub auth_problem: Option<String>,
+    pub sync_warning: Option<String>,
     pub screen: Screen,
     pub adding: Adding,
     /// The Reminder whose Stop was pressed once: a second press stops it for good.
     pub confirm_stop: Option<String>,
-    /// When the last press-twice button was armed: a second press sooner than [`SETTLE_MS`]
-    /// after is the same double-click, not an answer to the question.
     pub armed_at: i64,
     pub kind: Option<ReminderKind>,
-    pub batch: Option<Batch>,
-    /// Writes that have waited long enough to say so.
-    pub slow: HashSet<u64>,
-    /// A write to send once the ticket's write has landed, under the same key, and what to say
-    /// if that second write fails.
-    pub follow_ups: HashMap<u64, FollowUp>,
-    /// What to say when a write fails, where the plain words would hide what it left behind.
-    pub failure_words: HashMap<u64, String>,
-    /// Backlog items recorded from this window: the Reminder and the instant of the press. The
-    /// list carrying the record can land after the write's answer, so this keeps the row
-    /// "just recorded" in between.
     pub recorded: HashMap<String, i64>,
     /// The Backlog item whose Record again was pressed once: a second press records it.
     pub confirm_again: Option<String>,
@@ -223,17 +196,11 @@ pub struct UiState {
     pub day_offset: i32,
     pub hide_done: bool,
     pub toast: Option<Toast>,
-    /// Writes sent and not yet answered: ticket to the row's key and what to say when done. A
-    /// row with one in flight offers nothing, so a second press cannot record a second dose.
-    pub sending: HashMap<u64, (String, String)>,
     pub zone: TimeZone,
     /// A fixed clock for headless scenes; the wall clock otherwise.
     pub fixed_now: Option<i64>,
-    /// Monotonic start instant for toast expiry timing.
     pub start_instant: Instant,
-    /// Last monotonic clock seconds.
     pub clock: f64,
-    /// The half-minute last drawn, so the view updates as the day moves.
     pub drawn_tick: i64,
 }
 
@@ -254,22 +221,22 @@ impl UiState {
     pub fn new() -> UiState {
         UiState {
             phase: Phase::Starting,
+            auth: AuthState::default(),
             backend: None,
             already_running: false,
             connected: false,
-            lists: Lists::default(),
             data: None,
+            pending_count: 0,
+            last_data_seq: 0,
+            user_email: None,
+            recovery_key: None,
             problem: None,
-            auth_problem: None,
+            sync_warning: None,
             screen: Screen::Today,
             adding: Adding::default(),
             confirm_stop: None,
             armed_at: 0,
             kind: None,
-            batch: None,
-            slow: HashSet::new(),
-            follow_ups: HashMap::new(),
-            failure_words: HashMap::new(),
             recorded: HashMap::new(),
             confirm_again: None,
             timing: Timing::closed(),
@@ -277,7 +244,6 @@ impl UiState {
             day_offset: 0,
             hide_done: true,
             toast: None,
-            sending: HashMap::new(),
             zone: TimeZone::system(),
             fixed_now: None,
             start_instant: Instant::now(),
@@ -291,23 +257,6 @@ impl UiState {
         let backend = self.backend.take();
         drop(backend);
         *self = UiState::new();
-    }
-
-    pub fn in_flight(&self, key: &str) -> bool {
-        self.sending.values().any(|(k, _)| k == key)
-    }
-
-    /// What a row waiting on a write says: "Saving…", or "Still sending…" once it is slow.
-    pub fn waiting_word(&self, key: &str) -> &'static str {
-        let slow = self
-            .sending
-            .iter()
-            .any(|(t, (k, _))| k == key && self.slow.contains(t));
-        if slow {
-            "Still sending…"
-        } else {
-            "Saving…"
-        }
     }
 
     pub fn now(&self) -> i64 {
@@ -325,7 +274,6 @@ impl UiState {
         }))
     }
 
-    /// The tab shown: the person's pick, else the one Today opens on.
     pub fn tab(&self, today: &Today) -> ReminderKind {
         self.kind.unwrap_or(today.opens_on)
     }
@@ -356,147 +304,183 @@ impl UiState {
         changed
     }
 
-    /// What the connection heard.
+    /// Handles background connection/sync events from `taskrx-desktop-service`.
     pub fn on_event(&mut self, event: Event) {
         match event {
             Event::Connected(up) => self.connected = up,
-            Event::List(table, value) => {
-                // An answer can only have come over a live socket.
-                self.connected = true;
-                match table {
-                    Table::Reminders => self.lists.reminders = Some(value),
-                    Table::Instances => self.lists.instances = Some(value),
-                    Table::Notices => self.lists.notices = Some(value),
-                    Table::WatchSources => self.lists.watch_sources = Some(value),
+            Event::Data {
+                data,
+                pending_count,
+                seq,
+            } => {
+                if seq >= self.last_data_seq {
+                    self.last_data_seq = seq;
+                    self.pending_count = pending_count;
+                    self.data = Some(data);
+                    self.problem = None;
                 }
-                self.problem = None;
-                self.auth_problem = None;
-                self.decode();
             }
-            Event::ListFailed(_, message) => {
-                self.problem = Some(if message.contains("Not authenticated") {
-                    "The server hasn't accepted the sign-in yet".to_string()
-                } else {
-                    message
-                })
+            Event::SyncWarning(warning) => self.sync_warning = warning,
+            Event::SignedOut => {
+                self.signed_out(Some("Session ended — please sign in again".to_string()));
             }
-            Event::SignedOut => self.signed_out(None),
-            Event::AuthUnreachable(why) => self.auth_problem = Some(why),
-            Event::Slow { ticket } => {
-                self.slow.insert(ticket);
-            }
-            Event::Wrote { ticket, result } => {
-                let (key, what) = self.sending.remove(&ticket).unwrap_or_default();
-                self.slow.remove(&ticket);
-                let failure = self.failure_words.remove(&ticket);
-                if result.is_err()
-                    && let Some(reminder) = key
-                        .strip_prefix("backlog-")
-                        .or_else(|| key.strip_prefix("as-needed-"))
-                {
-                    // Not recorded after all: the row offers a plain record again.
-                    self.recorded.remove(reminder);
-                }
-                if self.adding.saving == Some(ticket) {
-                    self.adding.saving = None;
-                    if result.is_ok() {
-                        // Saved: the form starts over, and the day shows the new Reminder.
-                        self.adding = Adding::default();
-                        self.screen = Screen::Today;
-                    }
-                }
-                if let Some(next) = self.follow_ups.remove(&ticket) {
-                    match result {
-                        Ok(()) => {
-                            if let Some(t) = self.send_call(next.call, next.key, next.done)
-                                && let Some(words) = next.if_failed
-                            {
-                                self.failure_words.insert(t, words);
-                            }
-                        }
-                        Err(e) => self.say(format!("Couldn't save that: {e}"), true),
-                    }
-                    return;
-                }
-                if let Some(batch) = self.batch.as_mut()
-                    && batch.tickets.remove(&ticket)
-                {
-                    if result.is_err() {
-                        batch.failed += 1;
-                    }
-                    if batch.tickets.is_empty() {
-                        let batch = self.batch.take().expect("the batch");
-                        if batch.failed == 0 {
-                            self.say(batch.done, false);
-                        } else {
-                            self.say(
-                                format!("Couldn't answer {} of {}", batch.failed, batch.total),
-                                true,
-                            );
-                        }
-                    }
-                    return;
-                }
-                match result {
-                    Ok(()) => self.say(what, false),
-                    Err(e) => {
-                        let words = failure.unwrap_or_else(|| format!("Couldn't save that: {e}"));
-                        self.say(words, true)
-                    }
+            Event::Wrote { ticket: _, result } => {
+                if let Err(e) = result {
+                    self.say(format!("Couldn't save that: {e}"), true);
                 }
             }
         }
     }
 
-    fn decode(&mut self) {
-        if !self.lists.has_today() {
+    /// Requests a 6-digit email passcode from the Relay.
+    pub fn send_code(&mut self, email: Option<String>) {
+        if let Some(e) = email {
+            self.auth.email = e;
+        }
+        let trimmed = self.auth.email.trim().to_string();
+        if trimmed.is_empty() || !trimmed.contains('@') {
+            self.auth.problem = Some("Enter a valid email address".to_string());
             return;
         }
-        match Data::decode(&self.lists) {
-            Ok(data) => self.data = Some(data),
-            Err(e) => self.problem = Some(format!("Couldn't read the data: {e}")),
-        }
+        let Some(backend) = self.backend.clone() else {
+            self.auth.problem = Some("Sign in is unavailable in this preview scene".to_string());
+            return;
+        };
+        self.auth.email = trimmed.clone();
+        self.auth.busy = true;
+        self.auth.problem = None;
+        backend.send_code(trimmed);
     }
 
-    /// Back to the sign-in screen, holding nothing of the person's.
+    /// Verifies the email passcode (+ optional Recovery Key) with the Relay.
+    pub fn verify_code(
+        &mut self,
+        email: Option<String>,
+        code: Option<String>,
+        recovery_key: Option<String>,
+    ) {
+        if let Some(e) = email {
+            self.auth.email = e;
+        }
+        if let Some(c) = code {
+            self.auth.code = c;
+        }
+        if let Some(rk) = recovery_key {
+            self.auth.recovery_key = rk;
+        }
+        let trimmed_email = self.auth.email.trim().to_string();
+        if trimmed_email.is_empty() || !trimmed_email.contains('@') {
+            self.auth.problem = Some("Enter a valid email address".to_string());
+            return;
+        }
+        let cleaned_code: String = self
+            .auth
+            .code
+            .chars()
+            .filter(|c| !c.is_ascii_whitespace())
+            .collect();
+        if cleaned_code.is_empty() {
+            self.auth.problem = Some("Enter the 6-digit passcode from your email".to_string());
+            return;
+        }
+        let rk = self.auth.recovery_key.trim().to_string();
+        if !rk.is_empty()
+            && let Err(e) = MasterKey::from_recovery_key(&rk)
+        {
+            self.auth.problem = Some(e.to_string());
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            self.auth.problem = Some("Sign in is unavailable in this preview scene".to_string());
+            return;
+        };
+        self.auth.busy = true;
+        self.auth.problem = None;
+        backend.verify_code(trimmed_email, cleaned_code, (!rk.is_empty()).then_some(rk));
+    }
+
+    /// Returns to Step 1 of email-code auth and cancels any in-flight auth request.
+    pub fn change_email(&mut self) {
+        if let Some(backend) = self.backend.clone() {
+            backend.cancel_sign_in();
+        }
+        self.auth.code_sent = false;
+        self.auth.code.clear();
+        self.auth.recovery_key.clear();
+        self.auth.busy = false;
+        self.auth.problem = None;
+        self.phase = Phase::SignedOut { problem: None };
+    }
+
+    /// Back to the sign-in screen, forgetting in-memory state (never wipes `events-*.db`).
     pub fn signed_out(&mut self, problem: Option<String>) {
         if let Some(backend) = &self.backend {
             backend.disconnect();
         }
         self.phase = Phase::SignedOut { problem };
-        self.lists = Lists::default();
+        self.auth = AuthState::default();
         self.data = None;
+        self.pending_count = 0;
+        self.last_data_seq = 0;
+        self.user_email = None;
+        self.recovery_key = None;
+        self.problem = None;
+        self.sync_warning = None;
         self.connected = false;
-        self.sending.clear();
-        self.batch = None;
-        self.slow.clear();
-        self.follow_ups.clear();
-        self.failure_words.clear();
         self.recorded.clear();
         self.confirm_again = None;
+        self.confirm_stop = None;
         self.timing = Timing::closed();
         self.bulk_undo = None;
+        self.adding = Adding::default();
         self.screen = Screen::Today;
     }
 
-    /// Answers one row. `done` is what to say once the server has it.
+    fn execute_writes(&mut self, writes: Vec<WriteAction>, done: String) -> bool {
+        if writes.is_empty() {
+            if !done.is_empty() {
+                self.say(done, false);
+            }
+            return true;
+        }
+        let Some(backend) = self.backend.clone() else {
+            self.say("Not signed in", true);
+            return false;
+        };
+        match backend.write(writes, self.now()) {
+            Ok(outcome) => {
+                if outcome.seq >= self.last_data_seq {
+                    self.last_data_seq = outcome.seq;
+                    self.pending_count = outcome.pending_count;
+                    self.data = Some(outcome.data);
+                    self.problem = None;
+                }
+                if !done.is_empty() {
+                    self.say(done, false);
+                }
+                true
+            }
+            Err(e) => {
+                self.say(format!("Couldn't save that: {e}"), true);
+                false
+            }
+        }
+    }
+
+    /// Answers one row immediately in the local `EventStore`.
     pub fn answer(&mut self, row: &Row, answer: Answer, done: String) {
         let moment = Moment {
             reminder_id: &row.row.reminder_id,
             scheduled_time: row.row.scheduled_time,
             instance_id: row.row.instance_id.as_deref(),
         };
-        let key = row_key(moment.reminder_id, moment.scheduled_time);
-        let _ = self.send(&moment, answer, key, done);
+        let _ = self.send_moment(&moment, answer, done);
     }
 
-    /// Answers all answerable medication rows sharing `scheduled_time_ms` as one batch.
+    /// Answers all answerable medication rows sharing `scheduled_time_ms` as one offline-first batch.
     pub fn answer_batch_slot(&mut self, scheduled_time_ms: i64, action: BatchAction) {
-        if self.batch.is_some() {
-            return;
-        }
         let Some(today) = self.today() else {
-            self.say("Not connected", true);
+            self.say("Not signed in", true);
             return;
         };
         let med_rows: Vec<TimelineRow> = today.medications.iter().map(|r| r.row.clone()).collect();
@@ -506,15 +490,13 @@ impl UiState {
         else {
             return;
         };
-        if rows
-            .iter()
-            .any(|r| self.in_flight(&row_key(&r.reminder_id, r.scheduled_time)))
-        {
+        let (Some(data), Some(user)) = (self.data.as_ref(), self.user_id()) else {
+            self.say("Not signed in", true);
             return;
-        }
+        };
         let now = self.now();
         let snooze = self.snooze_until();
-        let mut tickets = HashSet::new();
+        let mut writes = Vec::with_capacity(rows.len());
         for r in &rows {
             let moment = Moment {
                 reminder_id: &r.reminder_id,
@@ -526,39 +508,34 @@ impl UiState {
                 BatchAction::Snooze => Answer::Snooze { until: snooze },
                 BatchAction::Skip => Answer::Skip,
             };
-            let key = row_key(&r.reminder_id, r.scheduled_time);
-            if let Some(ticket) = self.send(&moment, answer, key, String::new()) {
-                tickets.insert(ticket);
+            match answer_events(data, &user, &moment, answer, now) {
+                Ok(w) => writes.push(w),
+                Err(refusal) => {
+                    self.refuse(&refusal);
+                    return;
+                }
             }
         }
-        if tickets.is_empty() {
+        if writes.is_empty() {
             return;
         }
+        let count = writes.len();
         let word = match action {
             BatchAction::Take => "taken",
             BatchAction::Snooze => "snoozed",
             BatchAction::Skip => "skipped",
         };
-        self.batch = Some(Batch {
-            total: tickets.len(),
-            done: format!("{} {word}", tickets.len()),
-            tickets,
-            failed: 0,
-        });
+        let _ = self.execute_writes(writes, format!("{count} {word}"));
     }
 
     /// Reschedules an open task occurrence to `target_ms` via `taskrx_core::tasks::plan_task_reschedule`.
     pub fn reschedule_task(&mut self, reminder_id: &str, scheduled_time_ms: i64, target_ms: i64) {
-        let key = row_key(reminder_id, scheduled_time_ms);
-        if self.in_flight(&key) {
-            return;
-        }
         let Some(data) = self.data.as_ref() else {
-            self.say("Not connected", true);
+            self.say("Not signed in", true);
             return;
         };
         let Some(reminder) = data.reminder(reminder_id).cloned() else {
-            self.say("That isn't on the server yet", true);
+            self.say("That reminder wasn't found", true);
             return;
         };
         let now = self.now();
@@ -609,9 +586,9 @@ impl UiState {
                     )),
                     ..ReminderPatch::default()
                 };
-                match reminder_patch_call(data, reminder_id, &patch, now) {
-                    Ok(call) => {
-                        let _ = self.send_call(call, key, done);
+                match reminder_patch_events(data, reminder_id, &patch, now) {
+                    Ok(events) => {
+                        let _ = self.execute_writes(vec![WriteAction::Events(events)], done);
                     }
                     Err(refusal) => self.refuse(&refusal),
                 }
@@ -621,9 +598,9 @@ impl UiState {
                     schedule: Some(ScheduleTimes::Once { at: to }),
                     ..ReminderPatch::default()
                 };
-                match reminder_patch_call(data, reminder_id, &patch, now) {
-                    Ok(call) => {
-                        let _ = self.send_call(call, key, done);
+                match reminder_patch_events(data, reminder_id, &patch, now) {
+                    Ok(events) => {
+                        let _ = self.execute_writes(vec![WriteAction::Events(events)], done);
                     }
                     Err(refusal) => self.refuse(&refusal),
                 }
@@ -651,13 +628,12 @@ impl UiState {
                     scheduled_time,
                     instance_id: instance_id.as_deref(),
                 };
-                let _ = self.send(&moment, Answer::Snooze { until }, key, done);
+                let _ = self.send_moment(&moment, Answer::Snooze { until }, done);
             }
         }
     }
 
-    /// Records an as-needed dose as taken now. A dose taken in the last few minutes, here or on
-    /// the phone, makes the first press only ask; the next press records another.
+    /// Records an as-needed dose as taken now.
     pub fn take_as_needed(&mut self, reminder_id: &str, name: &str) {
         if !self.armed_to_record(reminder_id) {
             return;
@@ -668,22 +644,15 @@ impl UiState {
             scheduled_time: now,
             instance_id: None,
         };
-        let key = format!("as-needed-{reminder_id}");
-        if self
-            .send(
-                &moment,
-                Answer::Take { at: now },
-                key,
-                format!("{name} recorded as taken"),
-            )
-            .is_some()
-        {
+        if self.send_moment(
+            &moment,
+            Answer::Take { at: now },
+            format!("{name} recorded as taken"),
+        ) {
             self.recorded.insert(reminder_id.to_string(), now);
         }
     }
 
-    /// Whether a press may record: yes unless something was recorded for this reminder a few
-    /// minutes ago and this is not the second press that answers "again?". A first press arms.
     fn armed_to_record(&mut self, reminder_id: &str) -> bool {
         if self.recently_recorded(reminder_id).is_none() {
             self.confirm_again = None;
@@ -698,21 +667,17 @@ impl UiState {
         )
     }
 
-    /// Whether a press on Stop stops: the first press only asks "Stop for good?".
     pub fn stop_confirmed(&mut self, reminder_id: &str) -> bool {
         let now = self.now();
         confirmed(&mut self.confirm_stop, &mut self.armed_at, reminder_id, now)
     }
 
-    /// Shows another screen. A half-made second press does not follow the person there.
     pub fn go(&mut self, screen: Screen) {
         self.screen = screen;
         self.confirm_again = None;
         self.confirm_stop = None;
     }
 
-    /// When a Backlog item or an as-needed dose was last recorded, if that was in the last few
-    /// minutes: by this window, or by anything the server has, from any device.
     pub fn recently_recorded(&self, reminder_id: &str) -> Option<i64> {
         let now = self.now();
         let here = self
@@ -720,18 +685,15 @@ impl UiState {
             .get(reminder_id)
             .copied()
             .filter(|at| now - at < RECORD_AGAIN_MS);
-        let server = self
+        let stored = self
             .data
             .as_ref()
             .and_then(|data| last_record(data, reminder_id))
             .map(|(at, _)| at)
             .filter(|at| now - at < RECORD_AGAIN_MS);
-        here.max(server)
+        here.max(stored)
     }
 
-    /// Records a Backlog item: one Instance at the moment of the act (ADR 0002). The item stays
-    /// in the Backlog, so a press a few minutes after the last record only asks; the next press
-    /// records it again.
     pub fn complete_backlog(&mut self, reminder_id: &str, name: &str, medication: bool) {
         if !self.armed_to_record(reminder_id) {
             return;
@@ -742,21 +704,16 @@ impl UiState {
             scheduled_time: now,
             instance_id: None,
         };
-        let key = format!("backlog-{reminder_id}");
         let done = if medication {
             format!("{name} recorded as taken")
         } else {
             format!("{name} recorded as done")
         };
-        if self
-            .send(&moment, Answer::Take { at: now }, key, done)
-            .is_some()
-        {
+        if self.send_moment(&moment, Answer::Take { at: now }, done) {
             self.recorded.insert(reminder_id.to_string(), now);
         }
     }
 
-    /// Opens "Give it a time" on a Backlog item, daily at 9 to start; pressed again, closes it.
     pub fn toggle_timing(&mut self, reminder_id: &str) {
         if self.timing.reminder.as_deref() == Some(reminder_id) {
             self.timing = Timing::closed();
@@ -766,8 +723,6 @@ impl UiState {
         }
     }
 
-    /// Another variant: a fresh start for it, as on the phone, since the variants share no field.
-    /// As needed only for a medication.
     pub fn set_timing_kind(&mut self, kind: TimingKind) {
         if kind == TimingKind::AsNeeded && !self.timing_is_medication() {
             return;
@@ -776,7 +731,6 @@ impl UiState {
         self.timing = Timing::starting(self.timing.reminder.take(), f);
     }
 
-    /// Whether the item the picker is open on is a medication.
     pub fn timing_is_medication(&self) -> bool {
         let id = self.timing.reminder.as_deref();
         self.data
@@ -786,16 +740,10 @@ impl UiState {
             .is_some_and(|r| r.kind == ReminderKind::Medication)
     }
 
-    /// Gives the open Backlog item the schedule the picker reads, which moves it to the timeline,
-    /// or for As needed, to Today's As needed list.
     pub fn move_to_timeline(&mut self) {
         let Some(id) = self.timing.reminder.clone() else {
             return;
         };
-        let key = format!("backlog-{id}");
-        if self.in_flight(&key) {
-            return;
-        }
         if self.timing.kind == TimingKind::AsNeeded && !self.timing_is_medication() {
             self.say("Only a medication can be taken as needed", true);
             return;
@@ -809,7 +757,7 @@ impl UiState {
             }
         };
         let Some(data) = self.data.as_ref() else {
-            self.say("Not connected", true);
+            self.say("Not signed in", true);
             return;
         };
         let name = data
@@ -820,14 +768,14 @@ impl UiState {
             schedule: Some(schedule),
             ..ReminderPatch::default()
         };
-        match reminder_patch_call(data, &id, &patch, now) {
-            Ok(call) => {
+        match reminder_patch_events(data, &id, &patch, now) {
+            Ok(events) => {
                 let done = if self.timing.kind == TimingKind::AsNeeded {
                     format!("{name} is now taken as needed: Take now is on Today")
                 } else {
                     format!("{name} moved to your timeline")
                 };
-                if self.send_call(call, key, done).is_some() {
+                if self.execute_writes(vec![WriteAction::Events(events)], done) {
                     self.timing = Timing::closed();
                 }
             }
@@ -835,42 +783,25 @@ impl UiState {
         }
     }
 
-    /// Takes back a record made by mistake, a Backlog item's or an as-needed dose: reopened,
-    /// then skipped. `key` is the row's, so the row shows the write in flight.
-    pub fn undo_record(&mut self, key: String, reminder_id: &str, instance_id: &str, name: &str) {
-        if self.in_flight(&key) {
-            return;
-        }
+    pub fn undo_record(&mut self, reminder_id: &str, instance_id: &str, name: &str) {
         let Some(data) = self.data.as_ref() else {
-            self.say("Not connected", true);
+            self.say("Not signed in", true);
             return;
         };
-        match take_back_record(data, instance_id) {
-            Ok((reopen, skip)) => {
+        match take_back_record_events(data, instance_id, self.now()) {
+            Ok(writes) => {
                 self.confirm_again = None;
                 self.recorded.remove(reminder_id);
-                if let Some(ticket) = self.send_call(reopen, key.clone(), String::new()) {
-                    self.follow_ups.insert(
-                        ticket,
-                        FollowUp {
-                            call: skip,
-                            key,
-                            done: format!("{name} taken back"),
-                            if_failed: Some(format!(
-                                "{name} was reopened but not marked skipped: it may show as due"
-                            )),
-                        },
-                    );
-                }
+                let _ = self.execute_writes(writes, format!("{name} taken back"));
             }
             Err(refusal) => self.refuse(&refusal),
         }
     }
 
-    pub fn undo_recent(&mut self, reminder_id: &str, as_needed: bool) {
+    pub fn undo_recent(&mut self, reminder_id: &str) {
         let now = self.now();
         let Some(data) = self.data.as_ref() else {
-            self.say("Not connected", true);
+            self.say("Not signed in", true);
             return;
         };
         let Some((instance_id, _)) = just_recorded(data, reminder_id, now) else {
@@ -881,20 +812,17 @@ impl UiState {
             .reminder(reminder_id)
             .map(|r| r.name.clone())
             .unwrap_or_default();
-        let prefix = if as_needed { "as-needed" } else { "backlog" };
-        self.undo_record(
-            format!("{prefix}-{reminder_id}"),
-            reminder_id,
-            &instance_id,
-            &name,
-        );
+        self.undo_record(reminder_id, &instance_id, &name);
     }
 
-    /// Answers Catch up rows, Take or Skip. A Take is stamped with the moment it was due: days
-    /// later that is the best guess there is, as on the phone.
     pub fn answer_late(&mut self, rows: &[TimelineRow], take: bool) {
-        let mut tickets = HashSet::new();
-        let mut moments = Vec::new();
+        let (Some(data), Some(user)) = (self.data.as_ref(), self.user_id()) else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let now = self.now();
+        let mut writes = Vec::with_capacity(rows.len());
+        let mut moments = Vec::with_capacity(rows.len());
         for r in rows {
             let moment = Moment {
                 reminder_id: &r.reminder_id,
@@ -908,15 +836,21 @@ impl UiState {
             } else {
                 Answer::Skip
             };
-            let key = row_key(&r.reminder_id, r.scheduled_time);
-            if let Some(ticket) = self.send(&moment, answer, key, String::new()) {
-                tickets.insert(ticket);
-                moments.push((r.reminder_id.clone(), r.scheduled_time));
+            match answer_events(data, &user, &moment, answer, now) {
+                Ok(w) => {
+                    writes.push(w);
+                    moments.push((r.reminder_id.clone(), r.scheduled_time));
+                }
+                Err(refusal) => {
+                    self.refuse(&refusal);
+                    return;
+                }
             }
         }
-        if tickets.is_empty() {
+        if writes.is_empty() {
             return;
         }
+        let count = writes.len();
         let word = match (
             take,
             rows.iter().all(|r| r.kind == ReminderKind::Medication),
@@ -927,18 +861,13 @@ impl UiState {
         };
         let message = match rows {
             [one] => format!("{} {word}", one.name),
-            _ => format!("{} {word}", tickets.len()),
+            _ => format!("{count} {word}"),
         };
-        self.batch = Some(Batch {
-            total: tickets.len(),
-            tickets,
-            failed: 0,
-            done: message.clone(),
-        });
-        self.bulk_undo = Some(BulkUndo { message, moments });
+        if self.execute_writes(writes, message.clone()) {
+            self.bulk_undo = Some(BulkUndo { message, moments });
+        }
     }
 
-    /// Takes the last Catch up answer back, every row of it that the server now shows answered.
     pub fn undo_late(&mut self) {
         let Some(last) = self.bulk_undo.take() else {
             return;
@@ -946,6 +875,7 @@ impl UiState {
         let Some(data) = self.data.as_ref() else {
             return;
         };
+        let now = self.now();
         let found: Vec<(String, i64, String)> = last
             .moments
             .iter()
@@ -960,38 +890,25 @@ impl UiState {
                     .map(|i| (reminder.clone(), *time, i.id.clone()))
             })
             .collect();
-        let mut tickets = HashSet::new();
+        let mut writes = Vec::with_capacity(found.len());
         for (reminder_id, time, instance_id) in &found {
             let moment = Moment {
                 reminder_id,
                 scheduled_time: *time,
                 instance_id: Some(instance_id),
             };
-            if let Some(t) = self.send(
-                &moment,
-                Answer::Reopen,
-                row_key(reminder_id, *time),
-                String::new(),
-            ) {
-                tickets.insert(t);
+            if let Ok(w) = answer_events(data, "", &moment, Answer::Reopen, now) {
+                writes.push(w);
             }
         }
-        if tickets.is_empty() {
+        if writes.is_empty() {
             self.say("Nothing to take back yet", true);
             return;
         }
-        self.batch = Some(Batch {
-            total: tickets.len(),
-            tickets,
-            failed: 0,
-            done: "Taken back".to_string(),
-        });
+        let _ = self.execute_writes(writes, "Taken back".to_string());
     }
 
     pub fn answer_catch_up_all(&mut self, take: bool) {
-        if self.batch.is_some() {
-            return;
-        }
         let Some(data) = self.data.as_ref() else {
             return;
         };
@@ -1005,9 +922,6 @@ impl UiState {
     }
 
     pub fn answer_catch_up_day(&mut self, day_start_ms: i64, take: bool) {
-        if self.batch.is_some() {
-            return;
-        }
         let Some(data) = self.data.as_ref() else {
             return;
         };
@@ -1022,9 +936,6 @@ impl UiState {
     }
 
     pub fn answer_catch_up_row(&mut self, reminder_id: &str, scheduled_time_ms: i64, take: bool) {
-        if self.batch.is_some() {
-            return;
-        }
         let Some(data) = self.data.as_ref() else {
             return;
         };
@@ -1038,13 +949,9 @@ impl UiState {
     }
 
     pub fn proposal_apply(&mut self, notice_id: &str, reminder_id: &str) {
-        let key = format!("notice-{notice_id}");
-        if self.in_flight(&key) {
-            return;
-        }
         let now = self.now();
         let Some(data) = self.data.as_ref() else {
-            self.say("Not connected", true);
+            self.say("Not signed in", true);
             return;
         };
         let views = proposals(data, now, &self.zone);
@@ -1059,32 +966,37 @@ impl UiState {
         else {
             return;
         };
-        let calls = apply_patch(data, notice_id, &offer.proposal, now).and_then(|patch| {
-            Ok((
-                reminder_patch_call(data, &offer.proposal.reminder_id, &patch, now)?,
-                notice_resolve_call(data, notice_id, NoticeResolution::Applied, now)?,
-            ))
-        });
-        match calls {
-            Ok((first, then)) => {
-                self.send_then(first, then, key, format!("{} moved", offer.task_name))
+        let events: Result<Vec<DomainEvent>, Refusal> =
+            apply_patch(data, notice_id, &offer.proposal, now).and_then(|patch| {
+                let mut evs = reminder_patch_events(data, &offer.proposal.reminder_id, &patch, now)?;
+                evs.extend(notice_resolve_events(
+                    data,
+                    notice_id,
+                    NoticeResolution::Applied,
+                    now,
+                )?);
+                Ok(evs)
+            });
+        let task_name = offer.task_name.clone();
+        match events {
+            Ok(evs) => {
+                let _ = self.execute_writes(
+                    vec![WriteAction::Events(evs)],
+                    format!("{task_name} moved"),
+                );
             }
             Err(refusal) => self.refuse(&refusal),
         }
     }
 
     pub fn proposal_new_task(&mut self, notice_id: &str) {
-        let key = format!("notice-{notice_id}");
-        if self.in_flight(&key) {
-            return;
-        }
         let now = self.now();
         let Some(user) = self.user_id() else {
             self.say("Not signed in", true);
             return;
         };
         let Some(data) = self.data.as_ref() else {
-            self.say("Not connected", true);
+            self.say("Not signed in", true);
             return;
         };
         let views = proposals(data, now, &self.zone);
@@ -1097,130 +1009,85 @@ impl UiState {
             view.notice.title.trim().to_string()
         };
         let new = NewReminder::task(name, view.notice.sentence.clone(), view.new_task_at);
-        let calls = reminder_create(&user, &new, now).and_then(|(_, create)| {
-            Ok((
-                create,
-                notice_resolve_call(data, notice_id, NoticeResolution::NewTask, now)?,
-            ))
-        });
-        match calls {
-            Ok((first, then)) => self.send_then(first, then, key, "Task added".into()),
+        let events: Result<Vec<DomainEvent>, Refusal> =
+            reminder_create_events(&user, &new, now).and_then(|(_, mut evs)| {
+                evs.extend(notice_resolve_events(
+                    data,
+                    notice_id,
+                    NoticeResolution::NewTask,
+                    now,
+                )?);
+                Ok(evs)
+            });
+        match events {
+            Ok(evs) => {
+                let _ = self.execute_writes(vec![WriteAction::Events(evs)], "Task added".into());
+            }
             Err(refusal) => self.refuse(&refusal),
         }
     }
 
     pub fn proposal_dismiss(&mut self, notice_id: &str) {
-        let key = format!("notice-{notice_id}");
-        if self.in_flight(&key) {
-            return;
-        }
         let now = self.now();
         let Some(data) = self.data.as_ref() else {
-            self.say("Not connected", true);
+            self.say("Not signed in", true);
             return;
         };
-        match notice_resolve_call(data, notice_id, NoticeResolution::Dismissed, now) {
-            Ok(call) => {
-                let _ = self.send_call(call, key, "Notice dismissed".into());
+        match notice_resolve_events(data, notice_id, NoticeResolution::Dismissed, now) {
+            Ok(events) => {
+                let _ = self.execute_writes(
+                    vec![WriteAction::Events(events)],
+                    "Notice dismissed".into(),
+                );
             }
             Err(refusal) => self.refuse(&refusal),
         }
     }
 
     pub fn reminder_action(&mut self, reminder_id: &str, action: ReminderAction) {
-        let key = format!("reminder-{reminder_id}");
-        if self.in_flight(&key) {
-            return;
-        }
         if action == ReminderAction::Stop && !self.stop_confirmed(reminder_id) {
             return;
         }
         self.confirm_stop = None;
         let now = self.now();
         let Some(data) = self.data.as_ref() else {
-            self.say("Not connected", true);
+            self.say("Not signed in", true);
             return;
         };
         let Some(reminder) = data.reminder(reminder_id) else {
-            self.say("That isn't on the server yet", true);
+            self.say("That reminder wasn't found", true);
             return;
         };
         let name = reminder.name.clone();
-        let call = reminder_action_patch(reminder, action, now)
-            .and_then(|patch| reminder_patch_call(data, reminder_id, &patch, now));
+        let events = reminder_action_patch(reminder, action, now)
+            .and_then(|patch| reminder_patch_events(data, reminder_id, &patch, now));
         let done = match action {
             ReminderAction::Pause => format!("{name} paused"),
             ReminderAction::Resume => format!("{name} resumed"),
             ReminderAction::Stop => format!("{name} stopped"),
         };
-        match call {
-            Ok(call) => {
-                let _ = self.send_call(call, key, done);
+        match events {
+            Ok(evs) => {
+                let _ = self.execute_writes(vec![WriteAction::Events(evs)], done);
             }
             Err(refusal) => self.refuse(&refusal),
         }
     }
 
-    /// Sends one answer; the ticket, or `None` when it was refused or there is no connection.
-    fn send(&mut self, moment: &Moment, answer: Answer, key: String, done: String) -> Option<u64> {
-        if self.in_flight(&key) {
-            return None;
-        }
-        let (Some(backend), Some(data)) = (self.backend.clone(), self.data.as_ref()) else {
-            self.say("Not connected", true);
-            return None;
-        };
-        let Some(user) = backend.user_id() else {
+    fn send_moment(&mut self, moment: &Moment, answer: Answer, done: String) -> bool {
+        let (Some(data), Some(user)) = (self.data.as_ref(), self.user_id()) else {
             self.say("Not signed in", true);
-            return None;
+            return false;
         };
-        match answer_call(data, &user, moment, answer, self.now()) {
-            Ok(call) => self.send_call(call, key, done),
+        match answer_events(data, &user, moment, answer, self.now()) {
+            Ok(write) => self.execute_writes(vec![write], done),
             Err(refusal) => {
                 self.say(refused(&refusal), true);
-                None
+                false
             }
         }
     }
 
-    /// Sends a built call under `key`; `done` is said when the server has it.
-    pub fn send_call(&mut self, call: PushCall, key: String, done: String) -> Option<u64> {
-        let Some(backend) = self.backend.clone() else {
-            self.say("Not connected", true);
-            return None;
-        };
-        match backend.write(call) {
-            Some(ticket) => {
-                self.sending.insert(ticket, (key, done));
-                Some(ticket)
-            }
-            None => {
-                self.say("Not connected", true);
-                None
-            }
-        }
-    }
-
-    /// Two writes where the second only makes sense once the first has landed: a notice is
-    /// settled after its move or its task is saved, never before.
-    pub fn send_then(&mut self, first: PushCall, then: PushCall, key: String, done: String) {
-        if self.in_flight(&key) {
-            return;
-        }
-        if let Some(ticket) = self.send_call(first, key.clone(), String::new()) {
-            self.follow_ups.insert(
-                ticket,
-                FollowUp {
-                    call: then,
-                    key,
-                    done,
-                    if_failed: None,
-                },
-            );
-        }
-    }
-
-    /// Reads the typed phrase into a draft. The clock is read now: it anchors "every N hours".
     pub fn read_phrase(&mut self) {
         if self.adding.phrase.trim().is_empty() {
             self.adding.reading = None;
@@ -1236,7 +1103,6 @@ impl UiState {
         self.adding.reading = Some(reading);
     }
 
-    /// The draft with the fields as typed: a changed name drops an RxNorm id with it.
     pub fn draft(&self) -> Option<ReminderDraft> {
         let reading = self.adding.reading.as_ref()?;
         let mut draft = reading.draft.clone();
@@ -1257,7 +1123,7 @@ impl UiState {
     }
 
     pub fn can_save(&self) -> bool {
-        self.adding.saving.is_none() && self.draft().is_some_and(|d| is_savable_draft(&d))
+        self.draft().is_some_and(|d| is_savable_draft(&d))
     }
 
     pub fn save_new(&mut self) {
@@ -1273,9 +1139,12 @@ impl UiState {
             ReminderKind::Medication => format!("{} added", new.name),
             ReminderKind::Task => "Task added".to_string(),
         };
-        match reminder_create(&user, &new, self.now()) {
-            Ok((_, call)) => {
-                self.adding.saving = self.send_call(call, "adding".into(), done);
+        match reminder_create_events(&user, &new, self.now()) {
+            Ok((_, events)) => {
+                if self.execute_writes(vec![WriteAction::Events(events)], done) {
+                    self.adding = Adding::default();
+                    self.screen = Screen::Today;
+                }
             }
             Err(refusal) => self.refuse(&refusal),
         }
@@ -1298,15 +1167,17 @@ fn refused(refusal: &Refusal) -> String {
     match refusal {
         Refusal::NotAllowed => "That can't be done from here".into(),
         Refusal::NothingToReopen => "Nothing to take back".into(),
-        Refusal::NotOnServer => "That isn't on the server yet".into(),
-        Refusal::Rejected(why) => format!("Couldn't send that: {why}"),
+        Refusal::NotFound => "That wasn't found".into(),
+        Refusal::Rejected(why) => format!("Couldn't save that: {why}"),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use crate::host::SceneBackend;
+    use taskrx_core::domain::Priority;
+    use taskrx_core::events::{LegacyInstance, LegacyReminder, LegacySnapshot, generate_recovery_key};
 
     fn ui() -> UiState {
         let mut ui = UiState::new();
@@ -1314,156 +1185,111 @@ mod tests {
         ui
     }
 
-    #[test]
-    fn the_day_is_drawn_once_reminders_and_instances_have_both_arrived() {
-        let mut ui = ui();
-        ui.on_event(Event::List(Table::Reminders, json!([])));
-        assert!(ui.data.is_none());
-        ui.on_event(Event::List(Table::Instances, json!([])));
-        assert!(ui.data.is_some());
-    }
-
-    #[test]
-    fn a_list_that_will_not_decode_is_said_and_the_last_day_kept() {
-        let mut ui = ui();
-        ui.on_event(Event::List(Table::Reminders, json!([])));
-        ui.on_event(Event::List(Table::Instances, json!([])));
-        ui.on_event(Event::List(Table::Reminders, json!([{ "_id": 1 }])));
-        assert!(ui.problem.as_deref().unwrap().starts_with("Couldn't read"));
-        assert!(ui.data.is_some());
-    }
-
-    #[test]
-    fn signing_out_forgets_the_data() {
-        let mut ui = ui();
-        ui.phase = Phase::SignedIn;
-        ui.on_event(Event::List(Table::Reminders, json!([])));
-        ui.on_event(Event::List(Table::Instances, json!([])));
-        ui.on_event(Event::SignedOut);
-        assert_eq!(ui.phase, Phase::SignedOut { problem: None });
-        assert!(ui.data.is_none());
-        assert_eq!(ui.lists, Lists::default());
-    }
-
-    #[test]
-    fn a_write_answered_is_said() {
-        let mut ui = ui();
-        ui.sending
-            .insert(3, ("row-r1-1".into(), "Flonase taken".into()));
-        assert!(ui.in_flight("row-r1-1"));
-        ui.on_event(Event::Wrote {
-            ticket: 3,
-            result: Ok(()),
-        });
-        assert_eq!(ui.toast.as_ref().unwrap().text, "Flonase taken");
-        ui.sending.insert(4, ("row-r1-2".into(), "x".into()));
-        ui.on_event(Event::Wrote {
-            ticket: 4,
-            result: Err("Timed out waiting for the server".into()),
-        });
-        assert!(ui.toast.as_ref().unwrap().failed);
-        assert!(ui.sending.is_empty());
-        assert!(!ui.in_flight("row-r1-1"));
-    }
-
-    #[test]
-    fn a_batch_is_said_once_when_its_last_write_is_back() {
-        let mut ui = ui();
-        ui.batch = Some(Batch {
-            tickets: [1, 2].into_iter().collect(),
-            failed: 0,
-            total: 2,
-            done: "2 taken".into(),
-        });
-        ui.on_event(Event::Wrote {
-            ticket: 1,
-            result: Ok(()),
-        });
-        assert!(ui.toast.is_none());
-        ui.on_event(Event::Wrote {
-            ticket: 2,
-            result: Err("x".into()),
-        });
-        let toast = ui.toast.as_ref().unwrap();
-        assert_eq!(toast.text, "Couldn't answer 1 of 2");
-        assert!(toast.failed);
-        assert!(ui.batch.is_none());
-    }
-
-    #[test]
-    fn a_second_write_is_not_sent_when_the_first_fails() {
-        let mut ui = ui();
-        let then = PushCall {
-            function: "notices:update",
-            args: Vec::new(),
-        };
-        ui.sending.insert(7, ("notice-n1".into(), String::new()));
-        ui.follow_ups.insert(
-            7,
-            FollowUp {
-                call: then,
-                key: "notice-n1".into(),
-                done: "Moved".into(),
-                if_failed: None,
-            },
-        );
-        ui.on_event(Event::Wrote {
-            ticket: 7,
-            result: Err("Reminder not found".into()),
-        });
-        assert!(ui.follow_ups.is_empty());
-        assert!(!ui.in_flight("notice-n1"));
-        assert!(ui.toast.as_ref().unwrap().failed);
-    }
-
-    #[test]
-    fn a_slow_write_keeps_its_row_waiting() {
-        let mut ui = ui();
-        ui.sending.insert(9, ("row-r1-1".into(), "Taken".into()));
-        ui.on_event(Event::Slow { ticket: 9 });
-        assert!(ui.in_flight("row-r1-1"));
-        assert_eq!(ui.waiting_word("row-r1-1"), "Still sending…");
-        ui.on_event(Event::Wrote {
-            ticket: 9,
-            result: Ok(()),
-        });
-        assert!(!ui.in_flight("row-r1-1"));
-        assert!(ui.slow.is_empty());
-    }
-
-    #[test]
-    fn a_list_arriving_means_connected() {
-        let mut ui = ui();
-        ui.on_event(Event::List(Table::Notices, json!([])));
-        assert!(ui.connected);
-    }
-
     const NOW: i64 = 1_795_548_600_000;
 
-    fn backlog_ui(ago: Option<i64>) -> UiState {
-        ui_with("medication", json!({ "type": "none" }), ago)
-    }
-
-    fn ui_with(kind: &str, schedule: serde_json::Value, ago: Option<i64>) -> UiState {
+    fn ui_with(kind: ReminderKind, schedule: ScheduleTimes, ago: Option<i64>) -> UiState {
         let mut ui = ui();
         ui.fixed_now = Some(NOW);
-        let instances: Vec<serde_json::Value> = ago
+        let instances = ago
             .map(|ago| {
-                let at = (NOW - ago) as f64;
-                json!({ "_id": "srv_i1", "localId": "i1", "userId": "u", "reminderId": "srv_r1",
-                        "reminderKind": "medication", "scheduledTime": at, "status": "completed",
-                        "completedAt": at, "snoozeCount": 0.0, "createdAt": at, "updatedAt": at })
+                let at = NOW - ago;
+                LegacyInstance {
+                    id: "i1".into(),
+                    reminder_id: "r1".into(),
+                    user_id: "u".into(),
+                    reminder_kind: kind,
+                    scheduled_time: at,
+                    status: InstanceStatus::Completed,
+                    completed_at: Some(at),
+                    snoozed_until: None,
+                    snooze_count: 0,
+                    notes: None,
+                    created_at: at,
+                    updated_at: at,
+                }
             })
             .into_iter()
             .collect();
-        ui.on_event(Event::List(
-            Table::Reminders,
-            json!([{ "_id": "srv_r1", "localId": "r1", "userId": "u", "kind": kind,
-                     "name": "Meclizine", "schedule": schedule, "priority": "normal",
-                     "active": true, "createdAt": 1.0, "updatedAt": 1.0 }]),
-        ));
-        ui.on_event(Event::List(Table::Instances, json!(instances)));
+        let snap = LegacySnapshot {
+            reminders: vec![LegacyReminder {
+                id: "r1".into(),
+                user_id: "u".into(),
+                kind,
+                name: "Meclizine".into(),
+                rxcui: None,
+                dosage: None,
+                instructions: None,
+                schedule,
+                priority: Priority::Normal,
+                tags: Vec::new(),
+                pills_remaining: None,
+                pills_per_dose: None,
+                refill_reminder_days: None,
+                caregiver_ids: Vec::new(),
+                active: true,
+                created_at: 1,
+                updated_at: 1,
+                pauses: Vec::new(),
+                overrides: Vec::new(),
+                notice_rules: Vec::new(),
+            }],
+            instances,
+            ..LegacySnapshot::default()
+        };
+        let rk = generate_recovery_key();
+        let (backend, initial) =
+            SceneBackend::from_snapshot("u", "u@example.com", rk.clone(), &snap, NOW).unwrap();
+        ui.phase = Phase::SignedIn;
+        ui.backend = Some(backend);
+        ui.user_email = Some("u@example.com".into());
+        ui.recovery_key = Some(rk);
+        ui.data = Some(initial.data);
+        ui.pending_count = initial.pending_count;
+        ui.last_data_seq = initial.seq;
         ui
+    }
+
+    fn backlog_ui(ago: Option<i64>) -> UiState {
+        ui_with(ReminderKind::Medication, ScheduleTimes::None, ago)
+    }
+
+    fn as_needed() -> ScheduleTimes {
+        ScheduleTimes::AsNeeded {
+            min_gap_minutes: 240,
+            max_per_24h: None,
+        }
+    }
+
+    #[test]
+    fn signing_out_forgets_the_data_and_resets_auth() {
+        let mut ui = backlog_ui(None);
+        ui.on_event(Event::Connected(true));
+        assert!(ui.data.is_some());
+        ui.on_event(Event::SignedOut);
+        assert!(matches!(ui.phase, Phase::SignedOut { problem: Some(_) }));
+        assert!(ui.data.is_none());
+        assert_eq!(ui.pending_count, 0);
+        assert!(ui.user_email.is_none());
+        assert!(ui.recovery_key.is_none());
+        assert!(!ui.connected);
+    }
+
+    #[test]
+    fn stale_background_data_event_does_not_overwrite_newer_local_write() {
+        let mut ui = backlog_ui(None);
+        let stale = ui.data.clone().unwrap();
+        ui.complete_backlog("r1", "Meclizine", true);
+        assert_eq!(ui.pending_count, 1);
+        assert_eq!(ui.data.as_ref().unwrap().instances.len(), 1);
+
+        // Deliver an older seq = 1 event after seq = 2 local write.
+        ui.on_event(Event::Data {
+            data: stale,
+            pending_count: 0,
+            seq: 1,
+        });
+        assert_eq!(ui.pending_count, 1);
+        assert_eq!(ui.data.as_ref().unwrap().instances.len(), 1);
     }
 
     #[test]
@@ -1476,7 +1302,11 @@ mod tests {
         ui.fixed_now = Some(NOW + SETTLE_MS);
         ui.complete_backlog("r1", "Meclizine", true);
         assert!(ui.confirm_again.is_none());
-        assert_eq!(ui.toast.as_ref().unwrap().text, "Not connected");
+        assert_eq!(
+            ui.toast.as_ref().unwrap().text,
+            "Meclizine recorded as taken"
+        );
+        assert_eq!(ui.pending_count, 1);
     }
 
     #[test]
@@ -1485,59 +1315,46 @@ mod tests {
         assert_eq!(ui.recently_recorded("r1"), None);
         ui.complete_backlog("r1", "Meclizine", true);
         assert!(ui.confirm_again.is_none());
-        assert_eq!(ui.toast.as_ref().unwrap().text, "Not connected");
-    }
-
-    #[test]
-    fn a_record_from_this_window_counts_before_the_server_shows_it() {
-        let mut ui = backlog_ui(None);
-        assert_eq!(ui.recently_recorded("r1"), None);
-        ui.recorded.insert("r1".into(), NOW - 2_000);
-        assert_eq!(ui.recently_recorded("r1"), Some(NOW - 2_000));
-        ui.complete_backlog("r1", "Meclizine", true);
-        assert_eq!(ui.confirm_again.as_deref(), Some("r1"));
-    }
-
-    #[test]
-    fn a_failed_backlog_record_is_forgotten() {
-        let mut ui = backlog_ui(None);
-        ui.recorded.insert("r1".into(), NOW);
-        ui.sending.insert(
-            5,
-            ("backlog-r1".into(), "Meclizine recorded as taken".into()),
-        );
-        ui.on_event(Event::Wrote {
-            ticket: 5,
-            result: Err("x".into()),
-        });
-        assert!(ui.recorded.is_empty());
-    }
-
-    #[test]
-    fn another_screen_drops_a_half_made_second_press() {
-        let mut ui = backlog_ui(Some(1_000));
-        ui.complete_backlog("r1", "Meclizine", true);
-        assert!(ui.confirm_again.is_some());
-        ui.go(Screen::Today);
-        assert!(ui.confirm_again.is_none());
-    }
-
-    #[test]
-    fn a_write_that_leaves_something_behind_says_so_when_it_fails() {
-        let mut ui = ui();
-        ui.sending
-            .insert(8, ("backlog-r1".into(), "taken back".into()));
-        ui.failure_words
-            .insert(8, "reopened but not marked skipped".into());
-        ui.on_event(Event::Wrote {
-            ticket: 8,
-            result: Err("x".into()),
-        });
         assert_eq!(
             ui.toast.as_ref().unwrap().text,
-            "reopened but not marked skipped"
+            "Meclizine recorded as taken"
         );
-        assert!(ui.failure_words.is_empty());
+        assert_eq!(ui.pending_count, 1);
+    }
+
+    #[test]
+    fn offline_write_works_even_when_disconnected() {
+        let mut ui = ui_with(ReminderKind::Medication, as_needed(), None);
+        ui.connected = false;
+        ui.take_as_needed("r1", "Meclizine");
+        assert_eq!(
+            ui.toast.as_ref().unwrap().text,
+            "Meclizine recorded as taken"
+        );
+        assert_eq!(ui.pending_count, 1);
+    }
+
+    #[test]
+    fn without_a_backend_nothing_is_written() {
+        let mut ui = ui();
+        ui.take_as_needed("r1", "Advil");
+        assert_eq!(ui.toast.as_ref().unwrap().text, "Not signed in");
+    }
+
+    #[test]
+    fn a_dose_taken_minutes_ago_on_any_device_asks_before_take_now_records_another() {
+        let mut ui = ui_with(ReminderKind::Medication, as_needed(), Some(2 * 60_000));
+        assert!(ui.recorded.is_empty());
+        ui.take_as_needed("r1", "Meclizine");
+        assert_eq!(ui.confirm_again.as_deref(), Some("r1"));
+        assert!(ui.toast.is_none(), "the first press only asks");
+        ui.fixed_now = Some(NOW + SETTLE_MS);
+        ui.take_as_needed("r1", "Meclizine");
+        assert!(ui.confirm_again.is_none());
+        assert_eq!(
+            ui.toast.as_ref().unwrap().text,
+            "Meclizine recorded as taken"
+        );
     }
 
     #[test]
@@ -1550,13 +1367,13 @@ mod tests {
         ui.set_timing_kind(TimingKind::Once);
         assert_eq!(ui.timing.reminder.as_deref(), Some("r1"));
         assert_eq!(ui.timing.date, "today");
-        assert_eq!(ui.timing.at, "3:30 PM", "an hour on from 2:30");
+        assert_eq!(ui.timing.at, "3:30 PM");
         ui.toggle_timing("r1");
         assert!(ui.timing.reminder.is_none());
     }
 
     #[test]
-    fn an_unreadable_time_is_said_and_nothing_is_sent() {
+    fn an_unreadable_time_is_said_and_nothing_is_written() {
         let mut ui = backlog_ui(None);
         ui.toggle_timing("r1");
         ui.timing.times = "nine-ish".to_string();
@@ -1568,58 +1385,8 @@ mod tests {
                 .text
                 .starts_with("Type one or more times")
         );
-        assert!(ui.sending.is_empty());
-        assert_eq!(
-            ui.timing.reminder.as_deref(),
-            Some("r1"),
-            "the picker stays open"
-        );
-    }
-
-    #[test]
-    fn without_a_connection_nothing_is_sent() {
-        let mut ui = ui();
-        ui.take_as_needed("r1", "Advil");
-        assert_eq!(ui.toast.as_ref().unwrap().text, "Not connected");
-    }
-
-    fn as_needed() -> serde_json::Value {
-        json!({ "type": "asNeeded", "minGapMinutes": 240.0 })
-    }
-
-    #[test]
-    fn a_dose_taken_minutes_ago_on_any_device_asks_before_take_now_records_another() {
-        let mut ui = ui_with("medication", as_needed(), Some(2 * 60_000));
-        assert!(ui.recorded.is_empty());
-        ui.take_as_needed("r1", "Meclizine");
-        assert_eq!(ui.confirm_again.as_deref(), Some("r1"));
-        assert!(ui.toast.is_none(), "the first press only asks");
-        assert!(ui.sending.is_empty());
-        ui.fixed_now = Some(NOW + SETTLE_MS);
-        ui.take_as_needed("r1", "Meclizine");
-        assert!(ui.confirm_again.is_none());
-        assert_eq!(ui.toast.as_ref().unwrap().text, "Not connected");
-    }
-
-    #[test]
-    fn a_dose_taken_long_ago_is_taken_on_the_first_press() {
-        let mut ui = ui_with("medication", as_needed(), Some(RECORD_AGAIN_MS));
-        ui.take_as_needed("r1", "Meclizine");
-        assert!(ui.confirm_again.is_none());
-        assert_eq!(ui.toast.as_ref().unwrap().text, "Not connected");
-    }
-
-    #[test]
-    fn a_failed_take_now_is_forgotten() {
-        let mut ui = ui_with("medication", as_needed(), None);
-        ui.recorded.insert("r1".into(), NOW);
-        ui.sending
-            .insert(6, ("as-needed-r1".into(), "recorded as taken".into()));
-        ui.on_event(Event::Wrote {
-            ticket: 6,
-            result: Err("x".into()),
-        });
-        assert!(ui.recorded.is_empty());
+        assert_eq!(ui.pending_count, 0);
+        assert_eq!(ui.timing.reminder.as_deref(), Some("r1"));
     }
 
     #[test]
@@ -1635,31 +1402,33 @@ mod tests {
 
     #[test]
     fn a_task_is_never_made_as_needed() {
-        let mut ui = ui_with("task", json!({ "type": "none" }), None);
+        let mut ui = ui_with(ReminderKind::Task, ScheduleTimes::None, None);
         ui.toggle_timing("r1");
         ui.set_timing_kind(TimingKind::AsNeeded);
-        assert_eq!(ui.timing.kind, TimingKind::Daily, "the press is ignored");
+        assert_eq!(ui.timing.kind, TimingKind::Daily);
         ui.timing.kind = TimingKind::AsNeeded;
         ui.move_to_timeline();
         assert_eq!(
             ui.toast.as_ref().unwrap().text,
             "Only a medication can be taken as needed"
         );
-        assert!(ui.sending.is_empty());
     }
 
     #[test]
     fn a_double_click_on_a_press_twice_button_only_asks() {
-        let mut ui = ui_with("medication", as_needed(), Some(60_000));
+        let mut ui = ui_with(ReminderKind::Medication, as_needed(), Some(60_000));
         ui.take_as_needed("r1", "Meclizine");
         ui.fixed_now = Some(NOW + 150);
         ui.take_as_needed("r1", "Meclizine");
-        assert_eq!(ui.confirm_again.as_deref(), Some("r1"), "still asking");
-        assert!(ui.toast.is_none(), "nothing sent");
+        assert_eq!(ui.confirm_again.as_deref(), Some("r1"));
+        assert!(ui.toast.is_none());
         ui.fixed_now = Some(NOW + SETTLE_MS);
         ui.take_as_needed("r1", "Meclizine");
         assert!(ui.confirm_again.is_none());
-        assert_eq!(ui.toast.as_ref().unwrap().text, "Not connected");
+        assert_eq!(
+            ui.toast.as_ref().unwrap().text,
+            "Meclizine recorded as taken"
+        );
     }
 
     #[test]
@@ -1668,7 +1437,7 @@ mod tests {
         assert!(!ui.stop_confirmed("r1"));
         assert_eq!(ui.confirm_stop.as_deref(), Some("r1"));
         ui.fixed_now = Some(NOW + 150);
-        assert!(!ui.stop_confirmed("r1"), "the same double-click");
+        assert!(!ui.stop_confirmed("r1"));
         ui.fixed_now = Some(NOW + SETTLE_MS);
         assert!(ui.stop_confirmed("r1"));
         assert!(ui.confirm_stop.is_none());

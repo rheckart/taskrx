@@ -85,7 +85,7 @@ ColumnLayout {
                     }
 
                     StyledButton {
-                        visible: root.connected && !noticeItem.in_flight && !!modelData.applies
+                        visible: !noticeItem.in_flight && !!modelData.applies
                         primary: true
                         text: "Move it"
                         onClicked: bridge.dispatch({
@@ -98,7 +98,6 @@ ColumnLayout {
             }
 
             RowLayout {
-                visible: root.connected
                 Layout.fillWidth: true
                 spacing: 8
 

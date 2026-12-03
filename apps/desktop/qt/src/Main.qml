@@ -35,15 +35,15 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+R"; onActivated: { theme.refresh(); bridge.tick() } }
     Shortcut { sequence: "F1"; onActivated: helpOverlay.opened ? helpOverlay.close() : helpOverlay.open() }
     Shortcut { sequence: "?"; enabled: !win.typing; onActivated: helpOverlay.opened ? helpOverlay.close() : helpOverlay.open() }
-    Shortcut { sequence: "1"; enabled: win.signedIn && !win.typing && !helpOverlay.opened; onActivated: bridge.switchScreen("today") }
-    Shortcut { sequence: "2"; enabled: win.signedIn && !win.typing && !helpOverlay.opened; onActivated: bridge.switchScreen("catch_up") }
-    Shortcut { sequence: "3"; enabled: win.signedIn && !win.typing && !helpOverlay.opened; onActivated: bridge.switchScreen("backlog") }
-    Shortcut { sequence: "4"; enabled: win.signedIn && !win.typing && !helpOverlay.opened; onActivated: bridge.switchScreen("proposals") }
-    Shortcut { sequence: "5"; enabled: win.signedIn && !win.typing && !helpOverlay.opened; onActivated: bridge.switchScreen("reminders") }
-    Shortcut { sequence: "6"; enabled: win.signedIn && !win.typing && !helpOverlay.opened; onActivated: bridge.switchScreen("add") }
+    Shortcut { sequence: "1"; enabled: win.signedIn && !win.typing && !helpOverlay.opened && !recoveryDialog.opened; onActivated: bridge.switchScreen("today") }
+    Shortcut { sequence: "2"; enabled: win.signedIn && !win.typing && !helpOverlay.opened && !recoveryDialog.opened; onActivated: bridge.switchScreen("catch_up") }
+    Shortcut { sequence: "3"; enabled: win.signedIn && !win.typing && !helpOverlay.opened && !recoveryDialog.opened; onActivated: bridge.switchScreen("backlog") }
+    Shortcut { sequence: "4"; enabled: win.signedIn && !win.typing && !helpOverlay.opened && !recoveryDialog.opened; onActivated: bridge.switchScreen("proposals") }
+    Shortcut { sequence: "5"; enabled: win.signedIn && !win.typing && !helpOverlay.opened && !recoveryDialog.opened; onActivated: bridge.switchScreen("reminders") }
+    Shortcut { sequence: "6"; enabled: win.signedIn && !win.typing && !helpOverlay.opened && !recoveryDialog.opened; onActivated: bridge.switchScreen("add") }
     Shortcut {
         sequence: "Escape"
-        enabled: !helpOverlay.opened && !rescheduleDialog.opened
+        enabled: !helpOverlay.opened && !rescheduleDialog.opened && !recoveryDialog.opened
                  && (win.typing || (bridge.screen === "backlog" && !!(win.snap.backlog && win.snap.backlog.timing)))
         onActivated: {
             if (win.typing && win.activeFocusItem) {
@@ -66,21 +66,14 @@ ApplicationWindow {
             anchors.fill: parent
             spacing: 0
 
-            // Auth phases: Starting, SigningIn, SignedOut
+            // Auth phases: Starting, SignedOut
             AuthView {
                 visible: !win.signedIn
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                phase: {
-                    if (bridge.phase === "signing_in")
-                        return "SigningIn"
-                    if (bridge.phase === "signed_out")
-                        return "SignedOut"
-                    return "Starting"
-                }
+                phase: bridge.phase === "signed_out" ? "SignedOut" : "Starting"
+                auth: win.snap.auth || ({})
                 problem: win.snap.auth_error || ""
-                onSignInRequested: bridge.signIn()
-                onCancelSignInRequested: bridge.cancelSignIn()
             }
 
             // Signed-in navigation bar
@@ -138,6 +131,13 @@ ApplicationWindow {
                 Item { Layout.fillWidth: true }
 
                 StyledButton {
+                    objectName: "recoveryKeyButton"
+                    compact: true
+                    text: "Recovery key"
+                    onClicked: recoveryDialog.open()
+                }
+
+                StyledButton {
                     objectName: "shortcutsButton"
                     text: "?"
                     compact: true
@@ -151,7 +151,7 @@ ApplicationWindow {
                 }
             }
 
-            // Offline / auth renewal banner
+            // Offline / pending sync banner
             Rectangle {
                 id: offlineBanner
                 objectName: "offlineBanner"
@@ -164,24 +164,25 @@ ApplicationWindow {
                 radius: Math.min(8, theme.radius)
                 color: theme.surface
                 border.width: 1
-                border.color: theme.warning
+                border.color: bridge.connected ? theme.border : theme.warning
 
                 Label {
                     id: offlineLabel
+                    objectName: "offlineLabel"
                     anchors.fill: parent
                     anchors.leftMargin: 12
                     anchors.rightMargin: 12
                     anchors.topMargin: 7
                     anchors.bottomMargin: 7
-                    text: win.snap.connection_status || "Reconnecting to the server…"
+                    text: win.snap.connection_status || "Offline — changes save locally and sync when reconnected"
                     font.pixelSize: 12
                     font.bold: true
-                    color: theme.warning
+                    color: bridge.connected ? theme.textSecondary : theme.warning
                     wrapMode: Text.Wrap
                 }
             }
 
-            // Decode / server refusal banner
+            // Decode / sync warning banner
             Rectangle {
                 objectName: "problemBanner"
                 visible: win.signedIn && !!win.snap.problem
@@ -209,7 +210,7 @@ ApplicationWindow {
                 }
             }
 
-            // Loading state before first Reminders+Instances arrive
+            // Loading state before local EventStore opens
             Item {
                 visible: win.signedIn && !bridge.hasData
                 Layout.fillWidth: true
@@ -232,7 +233,7 @@ ApplicationWindow {
                     Label {
                         Layout.fillWidth: true
                         horizontalAlignment: Text.AlignHCenter
-                        text: win.snap.loading_message || "Reaching the server…"
+                        text: win.snap.loading_message || "Opening local encrypted store…"
                         font.pixelSize: 14
                         color: theme.textSecondary
                         wrapMode: Text.Wrap
@@ -357,5 +358,106 @@ ApplicationWindow {
     RescheduleDialog {
         id: rescheduleDialog
         rightToLeft: win.rightToLeft
+    }
+
+    Popup {
+        id: recoveryDialog
+        objectName: "recoveryDialog"
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        focus: true
+        padding: 24
+        Material.roundedScale: theme.radius
+
+        background: Rectangle {
+            color: theme.background
+            border.color: theme.border
+            border.width: 1
+            radius: theme.radius
+        }
+
+        ColumnLayout {
+            implicitWidth: 420
+            spacing: 12
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+
+            Label {
+                Layout.fillWidth: true
+                text: "Encryption & Recovery Key"
+                font.pixelSize: 17
+                font.bold: true
+                color: theme.foreground
+            }
+
+            Label {
+                objectName: "recoveryAccountLabel"
+                visible: !!(win.snap.user_email)
+                Layout.fillWidth: true
+                text: "Signed in as " + (win.snap.user_email || "")
+                font.pixelSize: 12
+                color: theme.textSecondary
+                wrapMode: Text.Wrap
+            }
+
+            Label {
+                Layout.fillWidth: true
+                text: "Paste this Recovery Key on your Android phone (or another desktop) to decrypt your synced reminders and history."
+                font.pixelSize: 12
+                color: theme.textSecondary
+                wrapMode: Text.Wrap
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: recoveryKeyValue.implicitHeight + 20
+                radius: Math.min(8, theme.radius)
+                color: theme.surface
+                border.width: 1
+                border.color: theme.border
+
+                TextEdit {
+                    id: recoveryKeyValue
+                    objectName: "recoveryKeyValue"
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 10
+                    readOnly: true
+                    selectByMouse: true
+                    text: win.snap.recovery_key || ""
+                    color: theme.foreground
+                    font.family: "monospace"
+                    font.pixelSize: 13
+                    wrapMode: TextEdit.WrapAnywhere
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Item { Layout.fillWidth: true }
+
+                StyledButton {
+                    objectName: "closeRecoveryDialogButton"
+                    text: "Close"
+                    onClicked: recoveryDialog.close()
+                }
+
+                StyledButton {
+                    objectName: "copyRecoveryKeyButton"
+                    primary: true
+                    enabled: !!(win.snap.recovery_key)
+                    text: "Copy Recovery Key"
+                    onClicked: {
+                        if (win.snap.recovery_key) {
+                            bridge.copyToClipboard(win.snap.recovery_key)
+                            bridge.dispatch({ type: "copy_recovery_key" })
+                        }
+                    }
+                }
+            }
+        }
     }
 }

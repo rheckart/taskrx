@@ -68,45 +68,78 @@ pub fn backlog(data: &Data) -> Vec<BacklogEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::Lists;
-    use serde_json::json;
+    use taskrx_core::domain::{Priority, ReminderKind, ScheduleTimes};
+    use taskrx_core::events::{LegacyInstance, LegacyReminder, LegacySnapshot};
 
     fn reminder(
         id: &str,
-        kind: &str,
-        schedule: serde_json::Value,
+        kind: ReminderKind,
+        schedule: ScheduleTimes,
         active: bool,
-    ) -> serde_json::Value {
-        json!({
-            "_id": format!("srv_{id}"), "localId": id, "userId": "u", "kind": kind,
-            "name": id, "schedule": schedule, "priority": "normal", "active": active,
-            "createdAt": 1.0, "updatedAt": 1.0
-        })
+    ) -> LegacyReminder {
+        LegacyReminder {
+            id: id.into(),
+            user_id: "u".into(),
+            kind,
+            name: id.into(),
+            rxcui: None,
+            dosage: None,
+            instructions: None,
+            schedule,
+            priority: Priority::Normal,
+            tags: Vec::new(),
+            pills_remaining: None,
+            pills_per_dose: None,
+            refill_reminder_days: None,
+            caregiver_ids: Vec::new(),
+            active,
+            created_at: 1,
+            updated_at: 1,
+            pauses: Vec::new(),
+            overrides: Vec::new(),
+            notice_rules: Vec::new(),
+        }
     }
 
-    fn done(id: &str, parent: &str, at: f64) -> serde_json::Value {
-        json!({ "_id": format!("srv_{id}"), "localId": id, "userId": "u",
-                "reminderId": format!("srv_{parent}"), "reminderKind": "task",
-                "scheduledTime": at, "status": "completed", "completedAt": at,
-                "snoozeCount": 0.0, "createdAt": at, "updatedAt": at })
+    fn done(id: &str, parent: &str, at: i64) -> LegacyInstance {
+        LegacyInstance {
+            id: id.into(),
+            reminder_id: parent.into(),
+            user_id: "u".into(),
+            reminder_kind: ReminderKind::Task,
+            scheduled_time: at,
+            status: InstanceStatus::Completed,
+            completed_at: Some(at),
+            snoozed_until: None,
+            snooze_count: 0,
+            notes: None,
+            created_at: at,
+            updated_at: at,
+        }
     }
 
     #[test]
     fn active_unscheduled_reminders_with_their_last_completion() {
-        let data = Data::decode(&Lists {
-            reminders: Some(json!([
-                reminder("loose", "task", json!({ "type": "none" }), true),
-                reminder("stopped", "task", json!({ "type": "none" }), false),
-                reminder(
-                    "daily",
-                    "task",
-                    json!({ "type": "daily", "times": ["09:00"] }),
-                    true
-                ),
-            ])),
-            instances: Some(json!([done("i1", "loose", 5.0), done("i2", "loose", 9.0)])),
-            ..Lists::default()
-        })
+        let data = Data::from_legacy_snapshot(
+            &LegacySnapshot {
+                reminders: vec![
+                    reminder("loose", ReminderKind::Task, ScheduleTimes::None, true),
+                    reminder("stopped", ReminderKind::Task, ScheduleTimes::None, false),
+                    reminder(
+                        "daily",
+                        ReminderKind::Task,
+                        ScheduleTimes::Daily {
+                            times: vec!["09:00".into()],
+                        },
+                        true,
+                    ),
+                ],
+                instances: vec![done("i1", "loose", 5), done("i2", "loose", 9)],
+                ..LegacySnapshot::default()
+            },
+            "u",
+            10,
+        )
         .unwrap();
         let entries = backlog(&data);
         assert_eq!(entries.len(), 1);
@@ -117,16 +150,20 @@ mod tests {
 
     #[test]
     fn a_record_is_just_recorded_for_five_minutes() {
-        let data = Data::decode(&Lists {
-            reminders: Some(json!([reminder(
-                "loose",
-                "task",
-                json!({ "type": "none" }),
-                true
-            )])),
-            instances: Some(json!([done("i1", "loose", 1_000_000.0)])),
-            ..Lists::default()
-        })
+        let data = Data::from_legacy_snapshot(
+            &LegacySnapshot {
+                reminders: vec![reminder(
+                    "loose",
+                    ReminderKind::Task,
+                    ScheduleTimes::None,
+                    true,
+                )],
+                instances: vec![done("i1", "loose", 1_000_000)],
+                ..LegacySnapshot::default()
+            },
+            "u",
+            1_000_001,
+        )
         .unwrap();
         let entry = &backlog(&data)[0];
         assert_eq!(

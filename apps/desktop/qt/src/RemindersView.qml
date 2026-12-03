@@ -60,14 +60,14 @@ ColumnLayout {
                 }
 
                 Label {
-                    visible: root.connected && !!reminderItem.in_flight
+                    visible: !!reminderItem.in_flight
                     text: reminderItem.waiting_word || "Saving…"
                     font.pixelSize: 12
                     color: theme.textSecondary
                 }
 
                 Repeater {
-                    model: (root.connected && !reminderItem.in_flight) ? (reminderItem.actions || []) : []
+                    model: !reminderItem.in_flight ? (reminderItem.actions || []) : []
                     delegate: StyledButton {
                         required property var modelData
                         primary: !!modelData.confirming

@@ -72,8 +72,8 @@ pub fn total(days: &[CatchUpDay]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::Lists;
-    use serde_json::json;
+    use taskrx_core::domain::{Priority, ReminderKind, ScheduleTimes};
+    use taskrx_core::events::{LegacyInstance, LegacyReminder, LegacySnapshot};
 
     fn at(local: &str) -> i64 {
         format!("{local}[America/New_York]")
@@ -83,23 +83,57 @@ mod tests {
             .as_millisecond()
     }
 
+    fn reminder(created_at: i64) -> LegacyReminder {
+        LegacyReminder {
+            id: "r1".into(),
+            user_id: "u".into(),
+            kind: ReminderKind::Medication,
+            name: "Zinc".into(),
+            rxcui: None,
+            dosage: None,
+            instructions: None,
+            schedule: ScheduleTimes::Daily {
+                times: vec!["09:00".into()],
+            },
+            priority: Priority::Normal,
+            tags: Vec::new(),
+            pills_remaining: None,
+            pills_per_dose: None,
+            refill_reminder_days: None,
+            caregiver_ids: Vec::new(),
+            active: true,
+            created_at,
+            updated_at: 1,
+            pauses: Vec::new(),
+            overrides: Vec::new(),
+            notice_rules: Vec::new(),
+        }
+    }
+
     #[test]
     fn the_moments_past_grace_and_unanswered_are_listed_by_day_newest_first() {
-        let data = Data::decode(&Lists {
-            reminders: Some(json!([{
-                "_id": "srv_r1", "localId": "r1", "userId": "u", "kind": "medication",
-                "name": "Zinc", "schedule": { "type": "daily", "times": ["09:00"] },
-                "priority": "normal", "active": true,
-                "createdAt": at("2026-11-16T00:00") as f64, "updatedAt": 1.0
-            }])),
-            instances: Some(json!([{
-                "_id": "srv_i1", "localId": "i1", "userId": "u", "reminderId": "srv_r1",
-                "reminderKind": "medication", "scheduledTime": at("2026-11-17T09:00") as f64,
-                "status": "completed", "completedAt": at("2026-11-17T09:00") as f64,
-                "snoozeCount": 0.0, "createdAt": 1.0, "updatedAt": 2.0
-            }])),
-            ..Lists::default()
-        })
+        let data = Data::from_legacy_snapshot(
+            &LegacySnapshot {
+                reminders: vec![reminder(at("2026-11-16T00:00"))],
+                instances: vec![LegacyInstance {
+                    id: "i1".into(),
+                    reminder_id: "r1".into(),
+                    user_id: "u".into(),
+                    reminder_kind: ReminderKind::Medication,
+                    scheduled_time: at("2026-11-17T09:00"),
+                    status: InstanceStatus::Completed,
+                    completed_at: Some(at("2026-11-17T09:00")),
+                    snoozed_until: None,
+                    snooze_count: 0,
+                    notes: None,
+                    created_at: 1,
+                    updated_at: 2,
+                }],
+                ..LegacySnapshot::default()
+            },
+            "u",
+            at("2026-11-18T10:30"),
+        )
         .unwrap();
         let zone = TimeZone::get("America/New_York").unwrap();
         // 10:30 on the 18th: today's 09:00 is inside its grace, the 17th's is answered, and
@@ -119,28 +153,32 @@ mod tests {
     #[test]
     fn an_answered_moment_is_not_listed_beside_a_stale_pending_row() {
         let moment = at("2026-11-16T09:00");
-        let instance = |id: &str, status: &str, updated: f64| {
-            json!({
-                "_id": format!("srv_{id}"), "localId": id, "userId": "u", "reminderId": "srv_r1",
-                "reminderKind": "medication", "scheduledTime": moment as f64, "status": status,
-                "completedAt": if status == "completed" { Some(moment as f64) } else { None },
-                "snoozeCount": 0.0, "createdAt": 1.0, "updatedAt": updated
-            })
+        let instance = |id: &str, status: InstanceStatus, updated: i64| LegacyInstance {
+            id: id.into(),
+            reminder_id: "r1".into(),
+            user_id: "u".into(),
+            reminder_kind: ReminderKind::Medication,
+            scheduled_time: moment,
+            status,
+            completed_at: (status == InstanceStatus::Completed).then_some(moment),
+            snoozed_until: None,
+            snooze_count: 0,
+            notes: None,
+            created_at: 1,
+            updated_at: updated,
         };
-        let data = Data::decode(&Lists {
-            reminders: Some(json!([{
-                "_id": "srv_r1", "localId": "r1", "userId": "u", "kind": "medication",
-                "name": "Zinc", "schedule": { "type": "daily", "times": ["09:00"] },
-                "priority": "normal", "active": true,
-                "createdAt": at("2026-11-16T00:00") as f64, "updatedAt": 1.0
-            }])),
-            // Two rows at one moment, as issue #21's duplicates left: the answer and a pending one.
-            instances: Some(json!([
-                instance("old", "pending", 1.0),
-                instance("taken", "completed", 2.0),
-            ])),
-            ..Lists::default()
-        })
+        let data = Data::from_legacy_snapshot(
+            &LegacySnapshot {
+                reminders: vec![reminder(at("2026-11-16T00:00"))],
+                instances: vec![
+                    instance("old", InstanceStatus::Pending, 1),
+                    instance("taken", InstanceStatus::Completed, 2),
+                ],
+                ..LegacySnapshot::default()
+            },
+            "u",
+            at("2026-11-16T12:00"),
+        )
         .unwrap();
         let zone = TimeZone::get("America/New_York").unwrap();
         let days = catch_up(&data, at("2026-11-16T12:00"), &zone);
