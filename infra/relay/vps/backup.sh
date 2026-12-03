@@ -94,6 +94,9 @@ case "$MODE" in
     say "relay/nightly/$NOW.db is offsite"
     rclone delete --min-age "$RETENTION" "$REMOTE/frequent"
     rclone delete --min-age "$RETENTION" "$REMOTE/nightly"
+    # Keep legacy Convex Postgres dumps rolling off at 28d so Caballus's 31d bucket-wide check stays green.
+    rclone delete --min-age "$RETENTION" --include '*.dump' "s4:$BUCKET/taskrx/frequent"
+    rclone delete --min-age "$RETENTION" --include '*.dump' "s4:$BUCKET/taskrx/nightly"
     say "pruned everything older than $RETENTION under $REMOTE"
     ;;
 
