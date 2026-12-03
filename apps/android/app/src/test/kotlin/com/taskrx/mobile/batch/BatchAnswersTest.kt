@@ -162,7 +162,7 @@ class BatchAnswersTest {
             var dismissed = false
             val logged = mutableListOf<String>()
             val batch = batch(dismiss = { _, _ -> dismissed = true }, log = { what, _ -> logged += what })
-            database.openHelper.writableDatabase.execSQL("DROP TABLE reminder_instances")
+            breakStore()
 
             val result = batch.answer(BatchAction.Take, NINE, ids)
 

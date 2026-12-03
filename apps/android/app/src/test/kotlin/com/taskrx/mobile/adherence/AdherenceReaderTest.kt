@@ -237,7 +237,7 @@ class AdherenceReaderTest {
     fun `a failed sweep fails the read rather than returning a flattering figure`() =
         withFixture(NOW) {
             reminder("r1", schedule = dailyTimes(listOf("09:00")), createdAt = NOW - 30 * DAY)
-            database.close()
+            breakStore()
 
             assertFailsWith<Exception> { read() }
         }

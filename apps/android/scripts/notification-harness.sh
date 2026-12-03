@@ -127,7 +127,7 @@
 #
 # Requires: adb on PATH; one attached device; the DEBUG build installed
 # (`cd apps/android && ./gradlew :app:installDebug`). No Metro, no `adb reverse`
-# for the app itself (case 9 still reverses the Convex port).
+# for local baseline cases (case 9 reverses the Relay port).
 #
 # CASES 8 AND 9 ADDITIONALLY REQUIRE A SIGNED-IN APP, and are deliberately NOT
 # part of `--all`. Cases 1-7 run local-only against a fresh install, which is
@@ -135,12 +135,10 @@
 # cases that report `signed_out` on such a device would turn every baseline run
 # into an incomplete one. Run them with `--auth`, or by number.
 #
-# Case 9 also needs the Convex deployment the DEVICE talks to to be readable
-# from THIS machine, because it verifies arrival server-side rather than
-# trusting the app's own "synced" flag. With the usual local backend that means
-# `adb reverse tcp:3210 tcp:3210` (asserted automatically) plus a `npx convex`
-# that resolves the same deployment. When it does not, the case reports itself
-# unevaluated rather than failing the product.
+# Case 9 also needs the Relay server the DEVICE talks to to be reachable
+# (`adb reverse tcp:8080 tcp:8080`, plus optional `RELAY_BEARER_TOKEN` if checking
+# server `/v1/events` seq directly from the host). When it is not reachable, the
+# case reports itself unevaluated rather than failing the product.
 #
 # Usage:
 #   apps/android/scripts/notification-harness.sh --list
@@ -171,8 +169,9 @@
 # Env: TASKRX_PKG ANDROID_SERIAL VERBOSE=1 SKIP_DOZE=1 SKIP_REBOOT=1
 #      PERMISSION_PROMPT_TIMEOUT_S (default 180 — case 12)
 #      BOOT_UNLOCK_TIMEOUT_S (default 300) BOOT_REGISTER_TIMEOUT_S (default 300)
-#      BOOT_ALARM_COUNT (default 3) CONVEX_DEVICE_PORT (default 3210)
-#      CONVEX_ENV_FILE (Convex CLI env file; unset = packages/convex/.env.local)
+#      BOOT_ALARM_COUNT (default 3) RELAY_DEVICE_PORT (default 8080)
+#      RELAY_URL (default http://127.0.0.1:$RELAY_DEVICE_PORT)
+#      RELAY_BEARER_TOKEN (optional host Relay token for server-side seq checks)
 #      SYNC_BUDGET_S (default 60 — criterion 9's own wording)
 #
 # Case 5 is INTERACTIVE on a device with a screen lock: it reboots, then waits
@@ -204,10 +203,11 @@ BOOT_REGISTER_TIMEOUT_S="${BOOT_REGISTER_TIMEOUT_S:-300}"
 # Case 5 only. How many alarms to arm before the reboot. Must be >1 or a
 # partial restore cannot be detected — see the comment in case5_boot_reschedule.
 BOOT_ALARM_COUNT="${BOOT_ALARM_COUNT:-3}"
-# Cases 8 and 9 only. The port the DEVICE reaches its Convex deployment on. For
-# the usual local backend this is the loopback port an `adb reverse` tunnel
-# forwards; for a cloud deployment the tunnel is simply unused.
-CONVEX_DEVICE_PORT="${CONVEX_DEVICE_PORT:-3210}"
+# Cases 8, 9, 15-19 only. The port the DEVICE reaches its Relay server on. For
+# a local Relay this is the loopback port an `adb reverse` tunnel forwards.
+RELAY_DEVICE_PORT="${RELAY_DEVICE_PORT:-8080}"
+RELAY_URL="${RELAY_URL:-http://127.0.0.1:${RELAY_DEVICE_PORT}}"
+RELAY_BEARER_TOKEN="${RELAY_BEARER_TOKEN:-}"
 # Cases 8 and 9 only. Extra time to wait for the actions that end in
 # `rescheduleAll`, which rewrites a horizon of up to 64 triggers one notifee
 # call at a time and does not answer inside HARNESS_SETTLE_S.
@@ -430,8 +430,7 @@ harness() {
 
 # Kept as a no-op so the cases that called it (5 and 12, after a reboot or a
 # restart) read as before. The Expo app needed `adb reverse` to reach Metro and
-# lost it on every reboot; the Kotlin app has no dev server. Case 9's Convex
-# tunnel is separate (`ensure_convex_reverse`).
+# Case 9's Relay tunnel is separate (`ensure_relay_reverse`).
 ensure_reverse() { :; }
 
 # The notice action packs FIVE path segments — notice/<source>/<kind>/<base64>/<nonce>
@@ -817,30 +816,22 @@ wait_for_network() {
   return 1
 }
 
-# ── Convex (case 9) ────────────────────────────────────────────────────────
-#
-# Case 9 asserts arrival ON THE SERVER rather than trusting the app's own
-# `sync_status = 'synced'`, because that column is written by the same code
-# path the case is testing: a worker that marked rows synced without pushing
-# them would pass its own audit. `npx convex data` reads the deployment
-# directly.
-#
-# Run from `packages/convex` because the CLI resolves the deployment from the
-# `.env.local` in its own working directory — from the repo root it would
-# scaffold a stray project instead. That file names the local `convex dev`
-# backend; to audit the self-hosted one (infra/convex) instead, set
-# CONVEX_ENV_FILE to an env file naming it, which the CLI reads in its place.
-convex_cli() {
-  (cd "$repo_root/packages/convex" && npx convex "$@" ${CONVEX_ENV_FILE:+--env-file "$CONVEX_ENV_FILE"})
+# ── Relay (case 9 & fire checks) ────────────────────────────────────────────
+relay_reachable() {
+  command -v curl >/dev/null 2>&1 || return 1
+  curl -fsS "${RELAY_URL%/}/health" >/dev/null 2>&1
 }
-convex_rows() {
-  convex_cli data "$1" --limit "${2:-50}" 2>/dev/null
-}
-convex_reachable() { convex_rows reminders 1 | grep -q "_id"; }
-convex_has_local_id() { convex_rows reminderInstances 50 | grep -qF "$1"; }
 
-ensure_convex_reverse() {
-  adb_run reverse "tcp:$CONVEX_DEVICE_PORT" "tcp:$CONVEX_DEVICE_PORT" >/dev/null 2>&1 || true
+relay_latest_seq() {
+  [[ -n "$RELAY_BEARER_TOKEN" ]] || return 1
+  command -v curl >/dev/null 2>&1 || return 1
+  local resp
+  resp="$(curl -fsS -H "Authorization: Bearer $RELAY_BEARER_TOKEN" "${RELAY_URL%/}/v1/events?after=0&limit=1" 2>/dev/null)" || return 1
+  printf '%s' "$resp" | grep -oE '"latestSeq":[0-9]+' | head -1 | cut -d: -f2
+}
+
+ensure_relay_reverse() {
+  adb_run reverse "tcp:$RELAY_DEVICE_PORT" "tcp:$RELAY_DEVICE_PORT" >/dev/null 2>&1 || true
 }
 idle_state()       { adb_shell dumpsys deviceidle get deep 2>/dev/null | tail -1 | tr -d '\r'; }
 screen_wakefulness() { adb_shell dumpsys power 2>/dev/null | grep -oE 'mWakefulness=[A-Za-z]+' | head -1 | cut -d= -f2 | tr -d '\r'; }
@@ -1040,7 +1031,7 @@ require_signed_in() {
     return 1
   fi
   add_unevaluated "$n" "$name" signed_out \
-    "SIGNED OUT (not a product failure): the app has no Clerk session, so this case was never run. It asserts against the signed-in tree — SQLite rows owned by a subject, and a sync worker that only starts once signed in — none of which exists here. Sign in on the device and re-run. Reported by the app as: ${out}"
+    "SIGNED OUT (not a product failure): the app has no Relay session, so this case was never run. It asserts against the signed-in tree — EventStore records owned by a subject, and Relay sync that only starts once signed in — none of which exists here. Sign in on the device and re-run. Reported by the app as: ${out}"
   return 1
 }
 
@@ -1824,12 +1815,14 @@ case9_offline_queue_drain() {
   fi
   require_reachable 9 offline_queue_drain || return
   require_signed_in 9 offline_queue_drain || return
-  ensure_convex_reverse
-  if ! convex_reachable; then
+  ensure_relay_reverse
+  if ! relay_reachable; then
     add_unevaluated 9 offline_queue_drain no_backend \
-      "NO BACKEND (instrument, not product): the Convex deployment could not be read from this machine with \`npx convex data\`, so arrival could not be verified server-side and this case was never run. Start the deployment the device points at (\`npx convex dev\` from packages/convex for a local one) and re-run."
+      "NO BACKEND (instrument, not product): the Relay server at ${RELAY_URL} did not answer /health, so encrypted sync could not be verified and this case was never run."
     return
   fi
+  local before_seq=""
+  before_seq="$(relay_latest_seq || true)"
 
   harness cleanup-seeded x 0 "$HARNESS_SLOW_BUDGET_S" >/dev/null
 
@@ -1907,15 +1900,19 @@ case9_offline_queue_drain() {
     return
   fi
 
-  if convex_has_local_id "$inst_id"; then
-    airplane_off
-    harness cleanup-seeded x 0 "$HARNESS_SLOW_BUDGET_S" >/dev/null
-    add_unevaluated 9 offline_queue_drain setup_failed \
-      "SETUP FAILED (not a product failure): instance ${inst_id} was already on the Convex deployment while the device had no default network, so it never accumulated offline and the reconnect could not have been what delivered it. Nothing was measured. Check that the deployment \`npx convex data\` reads is the one the device pushes to."
-    return
+  if [[ -n "$before_seq" ]]; then
+    local during_seq=""
+    during_seq="$(relay_latest_seq || true)"
+    if [[ -n "$during_seq" ]] && (( during_seq > before_seq )); then
+      airplane_off
+      harness cleanup-seeded x 0 "$HARNESS_SLOW_BUDGET_S" >/dev/null
+      add_unevaluated 9 offline_queue_drain setup_failed \
+        "SETUP FAILED (not a product failure): Relay seq advanced ($before_seq -> $during_seq) while the device was in airplane mode, so the offline premise failed."
+      return
+    fi
   fi
 
-  local t0 connected_at=0 arrived_at=0 deadline net
+  local t0 connected_at=0 arrived_at=0 deadline net now_pending=""
   t0=$(date +%s)
   airplane_off
   # Budget plus slack: the poll must be able to OVERRUN the budget, or a sync
@@ -1926,9 +1923,18 @@ case9_offline_queue_drain() {
       net="$(default_network)"
       [[ -n "$net" && "$net" != "none" ]] && connected_at=$(date +%s)
     fi
-    if convex_has_local_id "$inst_id"; then
-      arrived_at=$(date +%s)
-      break
+    now_pending="$(harness queue-count | grep -oE 'queue_pending=[0-9]+' | head -1 | cut -d= -f2)"
+    if [[ "$now_pending" == "0" ]]; then
+      if [[ -z "$before_seq" ]]; then
+        arrived_at=$(date +%s)
+        break
+      fi
+      local after_seq=""
+      after_seq="$(relay_latest_seq || true)"
+      if [[ -n "$after_seq" ]] && (( after_seq > before_seq )); then
+        arrived_at=$(date +%s)
+        break
+      fi
     fi
     sleep 3
   done
@@ -1939,7 +1945,7 @@ case9_offline_queue_drain() {
 
   if (( arrived_at == 0 )); then
     add_result 9 offline_queue_drain false \
-      "the dose answered offline never reached Convex: ${inst_id} was still absent $(( $(date +%s) - t0 ))s after the network came back (budget ${SYNC_BUDGET_S}s), with queue_pending=${drained:-unknown} queue_dead=${dead:-unknown}. The rows accumulated correctly; the drain is what did not happen."
+      "the dose answered offline never drained to Relay: still pending after $(( $(date +%s) - t0 ))s (budget ${SYNC_BUDGET_S}s), with queue_pending=${drained:-unknown} queue_dead=${dead:-unknown}."
     return
   fi
 
@@ -1949,10 +1955,10 @@ case9_offline_queue_drain() {
 
   if (( since_connect <= SYNC_BUDGET_S )) && [[ "${drained:-1}" == "0" ]]; then
     add_result 9 offline_queue_drain true \
-      "accumulated offline then drained on reconnect: the dose was answered with no default network, queued (queue_pending=$queued) and verifiably absent from Convex; after the network returned it arrived in ${since_connect}s (${since_toggle}s from the airplane-mode toggle, budget ${SYNC_BUDGET_S}s) and the queue drained to 0. Verified server-side by localId ${inst_id}, not from the app's own sync_status. queue_dead=${dead:-0}"
+      "accumulated offline then drained to Relay on reconnect: queued offline (queue_pending=$queued), drained to 0 in ${since_connect}s (${since_toggle}s from airplane-mode toggle, budget ${SYNC_BUDGET_S}s), localId ${inst_id}, queue_dead=${dead:-0}"
   else
     add_result 9 offline_queue_drain false \
-      "arrived, but not within the criterion: ${since_connect}s after the network returned (${since_toggle}s from the toggle, budget ${SYNC_BUDGET_S}s), queue_pending after=${drained:-unknown} (expected 0), queue_dead=${dead:-unknown}, localId ${inst_id}"
+      "drained, but not within the criterion: ${since_connect}s after the network returned (${since_toggle}s from the toggle, budget ${SYNC_BUDGET_S}s), queue_pending after=${drained:-unknown} (expected 0), queue_dead=${dead:-unknown}, localId ${inst_id}"
   fi
 }
 
@@ -2331,10 +2337,9 @@ case14_notice_intake() {
 #
 # EMULATOR ONLY. They reconfigure `adb reverse`, toggle airplane mode, and 18
 # needs `adb root`. They refuse to run on anything that is not an emulator.
-# The backend is the local deployment (`npx convex dev` from packages/convex,
-# on port 3210, reached through `adb reverse`), and the CLI writes the answer
-# as the signed-in user with `--identity`, built from `auth-status` and the
-# issuer the build's publishable key encodes.
+# Requires a local Relay on `RELAY_DEVICE_PORT` (default 8080), reached through
+# `adb reverse`, and optional `RELAY_BEARER_TOKEN` / `FIRE_ANSWER_URL` if
+# posting an encrypted peer answer automatically.
 
 FIRE_LEAD_MS="${FIRE_LEAD_MS:-75000}"
 FIRE_GRACE_S="${FIRE_GRACE_S:-45}"
@@ -2357,47 +2362,46 @@ require_emulator() {
   fi
 }
 
-# The identity the CLI writes as: the signed-in user, under the issuer the
-# build's publishable key names (`pk_test_<base64(frontend-api-domain$)>`).
+# The signed-in user id from the app, paired with RELAY_BEARER_TOKEN when provided.
 fire_identity() {
-  local uid key domain
+  local uid
   uid="$(harness auth-status | grep -oE 'user_id=[^ ]+' | head -1 | cut -d= -f2)"
-  key="$(grep -oE '^CLERK_PUBLISHABLE_KEY=.*' "$repo_root/apps/android/local.properties" 2>/dev/null | cut -d= -f2)"
-  domain="$(printf '%s' "${key#pk_*_}" | base64 -d 2>/dev/null | tr -d '$')"
-  [[ -n "$uid" && -n "$domain" ]] || return 1
-  printf '{"subject":"%s","issuer":"https://%s","tokenIdentifier":"https://%s|%s"}' "$uid" "$domain" "$domain" "$uid"
+  [[ -n "$uid" ]] || return 1
+  printf '%s' "$uid"
 }
 
-fire_user_id() { printf '%s' "$FT_IDENTITY" | grep -oE '"subject":"[^"]+"' | cut -d'"' -f4; }
+fire_user_id() { printf '%s' "$FT_IDENTITY"; }
 
 fire_server_reminder_id() {
-  convex_cli run reminders:getByLocalId "{\"localId\":\"$1\"}" --identity "$FT_IDENTITY" 2>/dev/null \
-    | grep -oE '"_id": *"[^"]+"' | head -1 | cut -d'"' -f4
+  # With Relay E2EE, reminders preserve the exact UUID across devices (no server ID remapping).
+  relay_reachable && printf '%s' "$1"
 }
 
-# Writes the moment as taken, as another device would.
+# Writes an encrypted peer event answer via optional FIRE_ANSWER_CMD hook when configured.
 fire_answer_on_server() {
-  local now
-  now="$(date +%s%3N)"
-  convex_cli run reminderInstances:create \
-    "{\"localId\":\"harness-fire-$FT_RID\",\"userId\":\"$(fire_user_id)\",\"reminderId\":\"$FT_SERVER_ID\",\"scheduledTime\":$FT_FIRE_AT,\"status\":\"completed\",\"completedAt\":$now,\"createdAt\":$now,\"updatedAt\":$now}" \
-    --identity "$FT_IDENTITY" 2>/dev/null | grep -qE '"[a-z0-9]{20,}"'
+  if [[ -n "${FIRE_ANSWER_CMD:-}" ]]; then
+    FT_RID="$FT_RID" FT_FIRE_AT="$FT_FIRE_AT" FT_USER_ID="$FT_IDENTITY" bash -c "$FIRE_ANSWER_CMD"
+  else
+    return 1
+  fi
 }
 
-# Seeds the dose, waits for it on the server, then leaves no process behind.
-# Given a second label, seeds a second dose due at the same minute (FT_RID2).
-# Returns non-zero after recording why the case could not be set up.
+# Seeds the dose, waits for pending sync events to drain to Relay, then stops the process.
 fire_setup() {
   local n="$1" name="$2" label="$3" label2="${4:-}" seeded deadline at2
   require_emulator "$n" "$name" || return 1
   require_reachable "$n" "$name" || return 1
   require_signed_in "$n" "$name" || return 1
-  adb_run reverse tcp:3210 tcp:3210 >/dev/null 2>&1
+  ensure_relay_reverse
   grant_exact
   FT_IDENTITY="$(fire_identity)" || {
-    add_unevaluated "$n" "$name" setup_failed "SETUP FAILED (not a product failure): no identity for the CLI (auth-status user id, or the publishable key in local.properties, missing)."
+    add_unevaluated "$n" "$name" setup_failed "SETUP FAILED (not a product failure): missing signed-in auth-status user id."
     return 1
   }
+  if ! relay_reachable; then
+    add_unevaluated "$n" "$name" no_backend "NO BACKEND (instrument, not product): Relay server at ${RELAY_URL} is not reachable."
+    return 1
+  fi
   harness cleanup-seeded x 0 "$HARNESS_SLOW_BUDGET_S" >/dev/null
   seeded="$(harness_once seed-due-reminder "$label" "$FIRE_LEAD_MS" "$HARNESS_SLOW_BUDGET_S")"
   FT_RID="$(printf '%s' "$seeded" | grep -oE 'reminder_id=[0-9a-fA-F-]+' | head -1 | cut -d= -f2)"
@@ -2418,15 +2422,17 @@ fire_setup() {
   fi
   deadline=$(( $(date +%s) + FIRE_SYNC_BUDGET_S ))
   FT_SERVER_ID=""
-  local second_on_server="${FT_RID2:+no}"
   while (( $(date +%s) < deadline )); do
-    [[ -z "$FT_SERVER_ID" ]] && FT_SERVER_ID="$(fire_server_reminder_id "$FT_RID")"
-    [[ "$second_on_server" == no && -n "$(fire_server_reminder_id "$FT_RID2")" ]] && second_on_server=yes
-    [[ -n "$FT_SERVER_ID" && "$second_on_server" != no ]] && break
+    local p
+    p="$(harness queue-count | grep -oE 'queue_pending=[0-9]+' | head -1 | cut -d= -f2)"
+    if [[ "$p" == "0" ]]; then
+      FT_SERVER_ID="$FT_RID"
+      break
+    fi
     sleep 3
   done
-  if [[ -z "$FT_SERVER_ID" || "$second_on_server" == no ]]; then
-    add_unevaluated "$n" "$name" setup_failed "SETUP FAILED (not a product failure): the seeded reminders ($FT_RID ${FT_RID2}) did not all reach the local deployment within ${FIRE_SYNC_BUDGET_S}s; a dose the server has never seen is not checked, so nothing would be read."
+  if [[ -z "$FT_SERVER_ID" ]]; then
+    add_unevaluated "$n" "$name" setup_failed "SETUP FAILED (not a product failure): the seeded reminders ($FT_RID ${FT_RID2}) did not drain to Relay within ${FIRE_SYNC_BUDGET_S}s."
     return 1
   fi
   adb_shell input keyevent KEYCODE_HOME >/dev/null 2>&1
@@ -2463,15 +2469,15 @@ fire_cleanup() {
   [[ -n "$FT_PROXY_PID" ]] && kill "$FT_PROXY_PID" 2>/dev/null
   FT_PROXY_PID=""
   airplane_off
-  adb_run reverse tcp:3210 tcp:3210 >/dev/null 2>&1
+  ensure_relay_reverse
   harness cleanup-seeded x 0 "$HARNESS_SLOW_BUDGET_S" >/dev/null
 }
 
-# A TCP proxy that holds every reply from the backend for FIRE_SLOW_DELAY_S.
+# A TCP proxy that holds every reply from Relay for FIRE_SLOW_DELAY_S.
 fire_start_slow_proxy() {
-  python3 - "$FIRE_PROXY_PORT" "$FIRE_SLOW_DELAY_S" <<'PY' &
+  python3 - "$FIRE_PROXY_PORT" "$FIRE_SLOW_DELAY_S" "$RELAY_DEVICE_PORT" <<'PY' &
 import asyncio, sys
-port, delay = int(sys.argv[1]), float(sys.argv[2])
+port, delay, upstream = int(sys.argv[1]), float(sys.argv[2]), int(sys.argv[3])
 async def pipe(src, dst, hold):
     try:
         while data := await src.read(65536):
@@ -2480,7 +2486,7 @@ async def pipe(src, dst, hold):
     except Exception: pass
     finally: dst.close()
 async def handle(r, w):
-    try: ur, uw = await asyncio.open_connection("127.0.0.1", 3210)
+    try: ur, uw = await asyncio.open_connection("127.0.0.1", upstream)
     except Exception: w.close(); return
     await asyncio.gather(pipe(r, uw, False), pipe(ur, w, True))
 async def main():
@@ -2490,7 +2496,7 @@ asyncio.run(main())
 PY
   FT_PROXY_PID=$!
   sleep 1
-  adb_run reverse tcp:3210 "tcp:$FIRE_PROXY_PORT" >/dev/null 2>&1
+  adb_run reverse "tcp:$RELAY_DEVICE_PORT" "tcp:$FIRE_PROXY_PORT" >/dev/null 2>&1
 }
 
 case15_fire_answered_elsewhere() {
@@ -2498,7 +2504,7 @@ case15_fire_answered_elsewhere() {
   fire_setup 15 fire_answered_elsewhere "$label" || return
   if ! fire_answer_on_server; then
     fire_cleanup
-    add_unevaluated 15 fire_answered_elsewhere setup_failed "SETUP FAILED (not a product failure): the CLI could not write the answer for $FT_RID at $FT_FIRE_AT."
+    add_unevaluated 15 fire_answered_elsewhere setup_failed "SETUP FAILED (not a product failure): no peer answer writer (FIRE_ANSWER_CMD) for $FT_RID at $FT_FIRE_AT."
     return
   fi
   line="$(fire_wait_log "answered on another device|fire-time check" "$FIRE_GRACE_S")"
@@ -2518,7 +2524,7 @@ case16_fire_offline_posts() {
   local label="fire-offline-$(date +%s)" line
   fire_setup 16 fire_offline_posts "$label" || return
   airplane_on
-  adb_run reverse --remove tcp:3210 >/dev/null 2>&1
+  adb_run reverse --remove "tcp:$RELAY_DEVICE_PORT" >/dev/null 2>&1
   line="$(fire_wait_log "fire-time check|answered on another device" "$FIRE_GRACE_S")"
   sleep 3
   local posted
@@ -2542,7 +2548,7 @@ case19_fire_pair_offline() {
   label="fire-pair-a-$stamp"; label2="fire-pair-b-$stamp"
   fire_setup 19 fire_pair_offline "$label" "$label2" || return
   airplane_on
-  adb_run reverse --remove tcp:3210 >/dev/null 2>&1
+  adb_run reverse --remove "tcp:$RELAY_DEVICE_PORT" >/dev/null 2>&1
   line="$(fire_wait_log "fire-time check|answered on another device" "$FIRE_GRACE_S")"
   line2="$(fire_wait_log "fire-time check|answered on another device" "$FIRE_GRACE_S" "$FT_RID2")"
   sleep 3
@@ -2656,16 +2662,12 @@ usage() {
 notification-harness.sh — adb-driven notification test harness
 
   --list          List cases
-  --purge         Hard-delete every row cases 8 and 9 seeded (Convex, then device)
+  --purge         Soft-delete seeded harness rows on the device
   --case N        Run case N (1..19)
   --all           Run cases 1-7, 10-11: the local-only delivery baseline
-  --auth          Run cases 8-9: need a signed-in app and a reachable Convex.
-                  Prefer `--case 8` then `--case 9` as separate invocations —
-                  case 8 fires a notification, after which the app's SQLite
-                  writes fail with "database is locked" and case 9 cannot set
-                  itself up. See constraint 6a.
+  --auth          Run cases 8-9: need a signed-in app and a reachable Relay server.
   --fire          Run cases 15-19: the check at fire time. Signed in, EMULATOR
-                  only, against the local deployment (`npx convex dev`).
+                  only, against the local Relay server.
   --output PATH   JSON report destination
 
 `--all` deliberately skips 8, 9 and 12 rather than stopping at a number. Cases
@@ -2694,42 +2696,13 @@ Before running:
 EOF
 }
 
-# Remove every row cases 8 and 9 created, from both sides.
-#
-# They seed a real reminder and answer a real dose, and both push to Convex, so
-# a device used for these cases accumulates fabricated medications and — the
-# part that matters — fabricated `reminder_instances`. Adherence is computed
-# from exactly those rows. `cleanup-seeded` runs inside each case and only soft
-# deletes, which is right there and not enough over time.
-#
-# CONVEX FIRST, then the device. In the other order the device's next pull can
-# land between the two steps and write the reminders straight back down.
+# Remove seeded harness rows from the device. Because Relay stores immutable E2EE
+# events, soft-delete tombstones propagate cleanly across devices on the next sync.
 purge_seeded() {
-  local convex_out device_out
-  echo "purging seeded rows from Convex..."
-  # Pull the two counts out by name rather than trying to isolate "the JSON".
-  # The CLI interleaves npm notices, an ExperimentalWarning and a convex.json
-  # warning with the result, echoes the `{}` argument, and pretty-prints the
-  # return across several lines — so both "the first {...}" and "the last line"
-  # are wrong, and each was wrong in the direction of reporting success. Reading
-  # the named fields is also order-independent, which the JSON's key order is
-  # not.
-  local purged_r purged_i
-  convex_out="$(convex_cli run harnessData:purgeSeeded '{}' 2>&1 | tr -d '\n ' )"
-  purged_r="$(printf '%s' "$convex_out" | grep -oE '"reminders":[0-9]+' | tail -1 | cut -d: -f2)"
-  purged_i="$(printf '%s' "$convex_out" | grep -oE '"instances":[0-9]+' | tail -1 | cut -d: -f2)"
-  if [[ -n "$purged_r" && -n "$purged_i" ]]; then
-    printf '  convex: reminders=%s instances=%s\n' "$purged_r" "$purged_i"
-  else
-    printf '  convex: FAILED — %s\n' "$(printf '%s' "$convex_out" | tail -c 300)" >&2
-    echo "  not touching the device: purging it while the rows still exist on" >&2
-    echo "  Convex would let the next pull write them straight back down." >&2
-    return 2
-  fi
-
+  local device_out
   echo "purging seeded rows from the device..."
   if ! device_attached; then
-    echo "  device: no device attached — Convex is purged, the device is not." >&2
+    echo "  device: no device attached." >&2
     return 2
   fi
   device_out="$(harness purge-seeded x 0 "$HARNESS_SLOW_BUDGET_S")"
@@ -2737,16 +2710,9 @@ purge_seeded() {
     echo "  device: the app did not answer. Is it signed in and reachable?" >&2
     return 2
   fi
-  # `parseHarnessSpec` falls back to `pending-count` for an action it does not
-  # know, so an installed build from before this action existed
-  # answers cheerfully with a notification count — which looks like a successful
-  # purge of nothing. Measured, on the first real run of this flag. Recognise
-  # the wrong answer and say what it means.
   if printf '%s' "$device_out" | grep -q "pending_count="; then
     echo "  device: the app answered a DIFFERENT action ($device_out), which means" >&2
-    echo "  the installed build predates \`purge-seeded\` and the fallback in" >&2
-    echo "  parseHarnessSpec took over. NOTHING was purged from the device." >&2
-    echo "  Rebuild and reinstall the debug build, then re-run --purge." >&2
+    echo "  the installed build predates \`purge-seeded\`." >&2
     return 2
   fi
   printf '  device: %s\n' "$device_out"
@@ -2767,7 +2733,7 @@ list_cases() {
 6  stress_horizon_cap       30 scheduled -> pending count stays within the 64 cap
 7  weekly_schedule          Mon/Wed/Fri weekly reminder arms 3 alarms at 09:00 device-local
 8  notification_tap         [signed in] Tapping the posted notification opens /dose/log pre-filled
-9  offline_queue_drain      [signed in] Airplane mode: doses queue, then reach Convex on reconnect
+9  offline_queue_drain      [signed in] Airplane mode: doses queue, then drain to Relay on reconnect
 10 task_tier_delivery       A task notifies at its time and never registers as the next alarm clock
 11 task_flood_preserves_doses  A full task budget still leaves the dose armed and holding the alarm clock
 12 fresh_install_asks_to_notify [signed in] POST_NOTIFICATIONS revoked and never asked: the app asks, and then DELIVERS

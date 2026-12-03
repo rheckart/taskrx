@@ -78,4 +78,30 @@ class SettingsScreenTest {
 
         assertEquals(listOf("com.example.waste"), approved)
     }
+
+    @Test
+    fun `Sync and Encryption section shows recovery key, copies it, and opens import flow`() {
+        var copied = 0
+        var startedImport = 0
+        compose.setContent {
+            TaskRxTheme {
+                SettingsContent(
+                    10,
+                    onSnoozeMinutes = {},
+                    syncConfigured = true,
+                    recoveryKey = "TRXK-1111-2222-3333",
+                    onRecoveryKeyCopied = { copied++ },
+                    onStartImportKey = { startedImport++ },
+                )
+            }
+        }
+
+        compose.onNodeWithText("Sync & Encryption").performScrollTo().assertExists()
+        compose.onNodeWithText("TRXK-1111-2222-3333").performScrollTo().assertExists()
+        compose.onNodeWithText("Copy recovery key").performScrollTo().performClick()
+        compose.onNodeWithText("Import recovery key").performScrollTo().performClick()
+
+        assertEquals(1, copied)
+        assertEquals(1, startedImport)
+    }
 }

@@ -90,7 +90,7 @@ class BacklogViewModelTest {
             val r = reminder("a", schedule = noneTimes())
             val vm = BacklogViewModel(container)
             vm.refresh().join()
-            database.openHelper.writableDatabase.execSQL("ALTER TABLE reminder_instances RENAME TO instances_gone")
+            breakStore()
 
             vm.complete(r).join()
 
@@ -140,7 +140,7 @@ class BacklogViewModelTest {
     fun `a backlog that cannot be read says so`() =
         withUi(NOW) {
             val vm = BacklogViewModel(container)
-            database.openHelper.writableDatabase.execSQL("DROP TABLE reminders")
+            breakStore()
 
             vm.refresh().join()
 

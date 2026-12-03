@@ -62,6 +62,9 @@ interface ReminderDao {
         """,
     )
     suspend fun pendingWithoutQueueEntry(): List<String>
+
+    @Query("SELECT * FROM reminders ORDER BY created_at ASC, id ASC")
+    suspend fun all(): List<ReminderEntity>
 }
 
 @Dao
@@ -166,6 +169,9 @@ interface ReminderInstanceDao {
         """,
     )
     suspend fun pendingWithoutQueueEntry(): List<String>
+
+    @Query("SELECT * FROM reminder_instances ORDER BY created_at ASC, id ASC")
+    suspend fun all(): List<ReminderInstanceEntity>
 }
 
 @Dao
@@ -226,6 +232,9 @@ interface NoticeDao {
         """,
     )
     suspend fun pendingWithoutQueueEntry(): List<String>
+
+    @Query("SELECT * FROM notices ORDER BY received_at ASC, id ASC")
+    suspend fun all(): List<NoticeEntity>
 }
 
 @Dao
@@ -271,6 +280,9 @@ interface WatchedSourceDao {
         """,
     )
     suspend fun pendingWithoutQueueEntry(): List<String>
+
+    @Query("SELECT * FROM watch_sources ORDER BY created_at ASC, id ASC")
+    suspend fun all(): List<WatchedSourceEntity>
 }
 
 @Dao

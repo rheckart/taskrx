@@ -7,10 +7,10 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-// CONVEX_URL and CLERK_PUBLISHABLE_KEY come from local.properties (gitignored), or the
-// environment for CI. Empty means "not configured": the app then runs local-only. A Gradle
-// property (`-PCONVEX_URL=...`) wins over both, for one build only: the device harness points a
-// debug build at a local backend without touching local.properties, which release.sh reads.
+// RELAY_URL comes from local.properties (gitignored), or the environment for CI. Empty means
+// "not configured": the app then runs local-only. A Gradle property (`-PRELAY_URL=...`) wins over
+// both, for one build only: the device harness points a debug build at a local relay server without
+// touching local.properties, which release.sh reads.
 val localProperties =
     Properties().apply {
         rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use(::load)
@@ -30,11 +30,7 @@ android {
         versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 1
         versionName = (findProperty("versionName") as String?) ?: "0.1.0"
 
-        buildConfigField("String", "CONVEX_URL", "\"${setting("CONVEX_URL")}\"")
-        buildConfigField("String", "CLERK_PUBLISHABLE_KEY", "\"${setting("CLERK_PUBLISHABLE_KEY")}\"")
-        // Clerk's own request log (status and body; tokens, cookies and auth headers redacted, but
-        // account details are not). Debug builds only, and only on -PCLERK_DEBUG=true.
-        buildConfigField("boolean", "CLERK_DEBUG", "false")
+        buildConfigField("String", "RELAY_URL", "\"${setting("RELAY_URL")}\"")
     }
 
     // Upload key for release builds. All four values come from local.properties or the environment;
@@ -57,7 +53,6 @@ android {
 
     buildTypes {
         debug {
-            buildConfigField("boolean", "CLERK_DEBUG", "${findProperty("CLERK_DEBUG") == "true"}")
         }
         release {
             isMinifyEnabled = true
@@ -120,9 +115,7 @@ dependencies {
     implementation(libs.room.ktx)
     implementation(libs.androidx.work.runtime)
     implementation(libs.androidx.core.ktx)
-    implementation(libs.convex.mobile)
     implementation(libs.jna) { artifact { type = "aar" } }
-    implementation(libs.clerk.android.api)
     ksp(libs.room.compiler)
 
     testImplementation(libs.junit4)

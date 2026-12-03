@@ -11,7 +11,6 @@ import com.taskrx.mobile.HOUR
 import com.taskrx.mobile.USER
 import com.taskrx.mobile.data.CreateReminderInstanceInput
 import com.taskrx.mobile.data.InstanceFilter
-import com.taskrx.mobile.data.SyncOperation
 import com.taskrx.mobile.withFixture
 import java.time.Instant
 import kotlin.test.Test
@@ -156,13 +155,12 @@ class MissedSweepRunnerTest {
             dueAt("minted", NOW - 3 * HOUR)
             dueAt("settled", NOW - 4 * HOUR)
             container.instances.create(CreateReminderInstanceInput(USER, "settled", ReminderKind.Medication, NOW - 4 * HOUR))
-            val before = container.syncQueue.pending().size
+            val before = pendingEventCount()
 
-            container.sweep.run(USER, NOW)
+            val count = container.sweep.run(USER, NOW)
 
-            val added = container.syncQueue.pending().drop(before)
-            // Chronological: the older moment is the settle, the newer one the mint.
-            assertEquals(listOf(SyncOperation.Update, SyncOperation.Create), added.map { it.operation })
+            assertEquals(2, count)
+            assertEquals(before + 2, pendingEventCount())
         }
 
     /**

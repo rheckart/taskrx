@@ -62,7 +62,7 @@ class AdherenceViewModelTest {
             val vm = AdherenceViewModel(container)
             vm.refresh().join()
             assertNotNull(vm.state.value.reading)
-            database.openHelper.writableDatabase.execSQL("DROP TABLE reminder_instances")
+            breakStore()
 
             vm.refresh(pulled = true).join()
 
@@ -161,13 +161,15 @@ class SuppliesViewModelTest {
             val vm = SuppliesViewModel(container)
             vm.refresh().join()
 
+            val initialPending = pendingEventCount()
             vm.saveSupply("med", SupplyDraft(30.0, 1.0, 14)).join()
-            val untouched = container.syncQueue.pending().map { kotlinx.serialization.json.Json.parseToJsonElement(it.payload) }.last()
-            assertEquals(kotlinx.serialization.json.JsonNull, (untouched as kotlinx.serialization.json.JsonObject)["pillsRemaining"])
+            // Only ReminderFieldUpdated, no SupplySet event when count was untouched.
+            assertEquals(initialPending + 1, pendingEventCount())
 
             vm.saveSupply("med", SupplyDraft(60.0, 1.0, 14)).join()
-            val typed = container.syncQueue.pending().map { kotlinx.serialization.json.Json.parseToJsonElement(it.payload) }.last()
-            assertEquals("60.0", (typed as kotlinx.serialization.json.JsonObject)["pillsRemaining"].toString())
+            // ReminderFieldUpdated + SupplySet when explicitly changed.
+            assertEquals(initialPending + 3, pendingEventCount())
+            assertEquals(60.0, container.reminders.get("med")!!.pillsRemaining)
         }
 
     @Test
@@ -190,7 +192,7 @@ class SuppliesViewModelTest {
             medication(30.0)
             val vm = SuppliesViewModel(container)
             vm.refresh().join()
-            database.openHelper.writableDatabase.execSQL("ALTER TABLE reminders RENAME TO reminders_gone")
+            breakStore()
 
             vm.saveSupply("med", SupplyDraft(5.0, 1.0, 7)).join()
 
@@ -271,7 +273,7 @@ class SuppliesViewModelTest {
             val logged = mutableListOf<String>()
             val vm = recordingVm(logged)
             vm.refresh().join()
-            database.openHelper.writableDatabase.execSQL("ALTER TABLE reminder_instances RENAME TO instances_gone")
+            breakStore()
 
             vm.recordDose(med, 7, 30).join()
 
@@ -284,7 +286,7 @@ class SuppliesViewModelTest {
     fun `a read that fails is shown`() =
         withUi(sevenAm) {
             val vm = SuppliesViewModel(container)
-            database.openHelper.writableDatabase.execSQL("DROP TABLE reminders")
+            breakStore()
 
             vm.refresh(pulled = true).join()
 

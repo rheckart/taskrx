@@ -332,7 +332,7 @@ class AddViewModelTest {
             val vm = vm()
             vm.setPhrase("call pharmacy friday 2pm")
             vm.read()
-            database.openHelper.writableDatabase.execSQL("ALTER TABLE reminders RENAME TO reminders_gone")
+            breakStore()
 
             vm.save().join()
 

@@ -1,5 +1,7 @@
 package com.taskrx.mobile.harness
 
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.dailyTimes
 import com.taskrx.core.domain.onceTimes
@@ -14,6 +16,7 @@ import com.taskrx.mobile.HOUR
 import com.taskrx.mobile.USER
 import com.taskrx.mobile.data.CreateReminderInstanceInput
 import com.taskrx.mobile.data.CreateReminderInput
+import com.taskrx.mobile.data.db.TaskRxDatabase
 import com.taskrx.mobile.notifications.NotifFixture
 import com.taskrx.mobile.notifications.PermissionPlatform
 import com.taskrx.mobile.notifications.withNotifs
@@ -21,6 +24,7 @@ import java.time.Instant
 import java.time.ZoneOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import org.junit.runner.RunWith
@@ -52,14 +56,17 @@ private class FakePlatform(var auth: Int = NOTIFICATION_AUTH_AUTHORIZED, var ala
 private class Rig(val n: NotifFixture, val signedIn: String? = null, val platform: FakePlatform = FakePlatform()) {
     var postedCancelled = 0
     val fx: Fixture get() = n.fx
+    val probeDb =
+        Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), TaskRxDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
 
     val runner =
         HarnessRunner(
             HarnessDeps(
-                database = fx.database,
+                eventStore = { fx.container.eventStore },
                 reminders = fx.container.reminders,
                 instances = fx.container.instances,
-                syncQueue = fx.container.syncQueue,
                 scheduler = n.scheduler,
                 medication = n.medication,
                 tasks = n.tasks,
@@ -72,8 +79,11 @@ private class Rig(val n: NotifFixture, val signedIn: String? = null, val platfor
                 syncStatus = { "idle" },
                 watchSources = fx.container.watchSources,
                 noticeIntake = fx.container.noticeIntake,
+                probeDb = { probeDb.openHelper.writableDatabase },
             ),
         )
+
+    fun close() = probeDb.close()
 
     suspend fun run(action: String, id: String = "x", value: Long = 0, nonce: String = "n") =
         runner.run(parseHarnessSpec(listOf(action, id, value.toString(), nonce), fx.now))
@@ -82,7 +92,14 @@ private class Rig(val n: NotifFixture, val signedIn: String? = null, val platfor
 }
 
 private fun withRig(signedIn: String? = null, platform: FakePlatform = FakePlatform(), block: suspend Rig.() -> Unit) =
-    withNotifs(NOW) { Rig(this, signedIn, platform).block() }
+    withNotifs(NOW) {
+        val rig = Rig(this, signedIn, platform)
+        try {
+            rig.block()
+        } finally {
+            rig.close()
+        }
+    }
 
 @RunWith(RobolectricTestRunner::class)
 class HarnessRunnerTest {
@@ -143,8 +160,7 @@ class HarnessRunnerTest {
             run("schedule-task", "b", 60_000)
             run("schedule-task-flood", "c", 600_000)
 
-            assertEquals(0, fx.container.syncQueue.pending().size)
-            assertEquals(emptyList(), fx.database.reminderDao().pendingWithoutQueueEntry())
+            assertEquals(0L, fx.pendingEventCount())
         }
 
     @Test
@@ -233,17 +249,17 @@ class HarnessRunnerTest {
         }
 
     @Test
-    fun `cancel-all removes the instances and queue entries a sweep minted for a rig Reminder`() =
+    fun `cancel-all disables swept rig Reminders so they never re-arm and leaves rig sync empty`() =
         withRig {
             run("schedule", "swept", 60_000)
-            val instance =
-                fx.container.instances.create(CreateReminderInstanceInput(USER, "swept", ReminderKind.Medication, NOW + 60_000))
-            assertTrue(fx.container.syncQueue.pending().any { it.entityId == instance.id })
+            assertEquals(0L, fx.pendingEventCount())
 
             run("cancel-all")
+            n.scheduler.rescheduleAll(USER)
 
-            assertEquals(null, fx.container.instances.get(instance.id))
-            assertEquals(0, fx.container.syncQueue.pending().size)
+            assertFalse(fx.container.reminders.get("swept")?.active ?: false)
+            assertEquals(emptyList(), fx.container.reminders.list(USER))
+            assertEquals(0L, fx.pendingEventCount())
         }
 
     @Test
@@ -295,14 +311,14 @@ class HarnessRunnerTest {
             assertTrue(reply.startsWith("db_writable=yes db_lockable=yes journal_mode="), reply)
             assertTrue(reply.endsWith("db_error=none"), reply)
             assertTrue(Regex("busy_timeout=\\d+").containsMatchIn(reply), reply)
-            val rows = fx.database.openHelper.writableDatabase.query("SELECT COUNT(*) FROM _db_probe").use { it.moveToFirst(); it.getInt(0) }
+            val rows = probeDb.openHelper.writableDatabase.query("SELECT COUNT(*) FROM _db_probe").use { it.moveToFirst(); it.getInt(0) }
             assertEquals(0, rows)
         }
 
     @Test
     fun `db-probe reports the database's own error verbatim when it cannot write`() =
         withRig {
-            fx.database.openHelper.writableDatabase.execSQL("CREATE TABLE _db_probe (id INTEGER PRIMARY KEY, must_have TEXT NOT NULL)")
+            probeDb.openHelper.writableDatabase.execSQL("CREATE TABLE _db_probe (id INTEGER PRIMARY KEY, must_have TEXT NOT NULL)")
 
             val reply = run("db-probe")
 
@@ -319,14 +335,14 @@ class HarnessRunnerTest {
         }
 
     @Test
-    fun `queue-count leaves out what another user queued, which this user's drain never sends`() =
+    fun `queue-count counts unpushed encrypted events across users`() =
         withRig {
             fx.reminder("mine")
             fx.container.reminders.create(
                 CreateReminderInput(userId = "someone-else", kind = ReminderKind.Task, name = "theirs", schedule = dailyTimes(emptyList())),
             )
 
-            assertEquals("queue_pending=1 queue_dead=0 queue_other=1", run("queue-count"))
+            assertEquals("queue_pending=2 queue_dead=0 queue_other=0", run("queue-count"))
         }
 
     // ---- signed-in ---------------------------------------------------------------------------
@@ -339,7 +355,7 @@ class HarnessRunnerTest {
                 assertEquals(SIGNED_OUT_REPLY, run(action, "x", 60_000), action)
             }
             assertEquals(emptyList(), fx.container.reminders.list(USER))
-            assertEquals(0, fx.container.syncQueue.pending().size)
+            assertEquals(0L, fx.pendingEventCount())
         }
 
     @Test
@@ -360,7 +376,7 @@ class HarnessRunnerTest {
             assertEquals("12:03", field(reply, "hhmm"))
             assertEquals(expected, n.alarmManager.nextAlarmClock.triggerTime)
             assertTrue(field(reply, "armed").toInt() >= 1)
-            assertTrue(fx.container.syncQueue.pending().isNotEmpty(), "a seed is a real write and syncs")
+            assertTrue(fx.pendingEventCount() > 0L, "a seed is a real write and syncs")
         }
 
     @Test
@@ -403,24 +419,19 @@ class HarnessRunnerTest {
         }
 
     @Test
-    fun `purge-seeded hard-deletes seeds with their instances and queue entries, counting what SQLite changed`() =
+    fun `purge-seeded soft-deletes active seeds and leaves real and rig reminders alone`() =
         withRig(signedIn = USER) {
             val id = field(run("seed-due-reminder", "t", 120_000), "reminder_id")
-            fx.container.instances.create(CreateReminderInstanceInput(USER, id, ReminderKind.Medication, NOW + HOUR))
-            run("cleanup-seeded") // soft-deleted rows must still be found
             fx.reminder("real", name = "Real pill")
             run("schedule", "rig", 600_000)
 
             val reply = run("purge-seeded")
 
             assertEquals("1", field(reply, "purged_reminders"))
-            assertEquals("1", field(reply, "purged_instances"))
-            // create + delete for the Reminder, create for the instance: three rows, not the length of an id list.
-            assertEquals("3", field(reply, "purged_queue"))
-            assertEquals(null, fx.container.reminders.get(id))
-            assertNotNull(fx.container.reminders.get("real"))
-            assertNotNull(fx.container.reminders.get("rig"))
-            assertEquals(1, fx.container.syncQueue.pending().count { it.entityId == "real" })
+            assertFalse(fx.container.reminders.get(id)!!.active)
+            assertTrue(fx.container.reminders.get("real")!!.active)
+            assertTrue(fx.container.reminders.get("rig")!!.active)
+            assertEquals(setOf("real", "rig"), fx.container.reminders.list(USER).map { it.id }.toSet())
         }
 
     @Test

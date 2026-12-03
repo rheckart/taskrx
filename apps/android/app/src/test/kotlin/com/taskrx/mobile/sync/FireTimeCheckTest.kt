@@ -1,8 +1,11 @@
 package com.taskrx.mobile.sync
 
+import com.taskrx.core.domain.InstanceStatus
 import com.taskrx.core.domain.ReminderKind
+import com.taskrx.core.domain.instanceIdFor
 import com.taskrx.core.domain.onceTimes
-import com.taskrx.core.sync.ConvexFunctions
+import com.taskrx.core.events.AnswerOccurrenceInput
+import com.taskrx.core.events.EventStore
 import com.taskrx.mobile.Fixture
 import com.taskrx.mobile.USER
 import com.taskrx.mobile.auth.AuthStatus
@@ -13,93 +16,162 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 private const val AT = 1_780_000_100_000L
 
-private fun row(reminderId: String = "cr-med", status: String, time: Long = AT, localId: String = "i-$status-$reminderId") =
-    """{"_id":"c$localId","_creationTime":1.0,"localId":"$localId","userId":"$USER","reminderId":"$reminderId",
-    "reminderKind":"medication","scheduledTime":$time.0,"status":"$status","snoozeCount":0.0,
-    "createdAt":1780000000000.0,"updatedAt":1780000000000.0}"""
-
 @RunWith(RobolectricTestRunner::class)
 class FireTimeCheckTest {
-    /** What the server was asked: the function and its arguments. */
-    private val calls = mutableListOf<Pair<String, Map<String, Double>>>()
-    private var reply: String = "[]"
-    private val reader = MomentReader(query = { function, args, _ -> calls += function to args; Json.parseToJsonElement(reply) }, token = { "jwt" })
+    private val pullCalls = mutableListOf<Long>()
+    private val serverEvents = mutableListOf<String>()
 
-    private suspend fun Fixture.check(
-        rows: List<String>,
-        auth: FakeAuth = FakeAuth(initial = AuthStatus.SignedIn(USER)),
-        onServer: Boolean = true,
+    private fun Fixture.peerAnswer(
+        reminderId: String = "med",
+        status: InstanceStatus = InstanceStatus.Completed,
+        scheduledTime: Long = AT,
+        seq: Long = serverEvents.size + 1L,
+    ) {
+        EventStore.openInMemory(recoveryKey, "desktop-device").use { peer ->
+            peer.answerOccurrence(
+                AnswerOccurrenceInput(
+                    instanceId = instanceIdFor(reminderId, scheduledTime),
+                    reminderId = reminderId,
+                    userId = USER,
+                    reminderKind = ReminderKind.Medication,
+                    scheduledTime = scheduledTime,
+                    status = status,
+                    completedAt = if (status == InstanceStatus.Completed) AT + 5_000L else null,
+                    snoozedUntil = if (status == InstanceStatus.Snoozed) AT + 300_000L else null,
+                    snoozeCountDelta = if (status == InstanceStatus.Snoozed) 1 else 0,
+                    notes = null,
+                    createdAt = AT,
+                    updatedAt = AT + 5_000L,
+                ),
+                AT + 5_000L,
+            )
+            val wire = Json.parseToJsonElement(peer.pendingEventsJson()).jsonArray.single().jsonObject
+            val stamped = kotlinx.serialization.json.JsonObject(wire + ("serverSeq" to kotlinx.serialization.json.JsonPrimitive(seq)))
+            serverEvents += stamped.toString()
+        }
+    }
+
+    private suspend fun Fixture.runCheck(
+        reminderId: String = "med",
+        auth: FakeAuth = FakeAuth(initial = AuthStatus.SignedIn(USER), userId = USER),
     ): FireCheck {
         if (container.reminders.get("med") == null) {
             container.reminders.create(CreateReminderInput(id = "med", userId = USER, kind = ReminderKind.Medication, name = "Metformin", schedule = onceTimes(AT)))
         }
-        if (onServer) container.reminders.setConvexId("med", "cr-med")
-        reply = "[${rows.joinToString(",")}]"
-        return FireTimeCheck(auth, container.reminders, reader::read).check("med", AT)
+        return FireTimeCheck(
+            auth = auth,
+            eventStoreProvider = { container.eventStore },
+            instancesProvider = { container.instances },
+            pullLatestEvents = { after ->
+                pullCalls += after
+                val fresh = serverEvents.filter {
+                    val obj = Json.parseToJsonElement(it).jsonObject
+                    obj["serverSeq"].toString().toLong() > after
+                }
+                val latest = fresh.maxOfOrNull { Json.parseToJsonElement(it).jsonObject["serverSeq"].toString().toLong() } ?: after
+                PullEventsResponse(
+                    eventsJson = "[${fresh.joinToString(",")}]",
+                    eventCount = fresh.size,
+                    latestSeq = latest,
+                    hasMore = false,
+                )
+            },
+        ).check(reminderId, AT)
     }
 
     @Test
-    fun `a dose taken on another device is answered, read from the one instant with times as doubles`() =
+    fun `a dose answered Completed on another device stays quiet after pulling Relay events`() =
         withFixture(AT) {
-            assertEquals(FireCheck.Answered, check(listOf(row(status = "completed"))))
-            val (function, args) = calls.single()
-            assertEquals(ConvexFunctions.INSTANCES_LIST, function)
-            // A Long would go as an Int64, which `v.number()` refuses: the check would never answer.
-            assertEquals(mapOf("since" to AT.toDouble(), "until" to AT.toDouble()), args)
+            container.eventStore.setLastServerSeq(10L)
+            peerAnswer(status = InstanceStatus.Completed, seq = 11L)
+
+            val verdict = runCheck()
+
+            assertEquals(FireCheck.Answered, verdict)
+            assertEquals(listOf(10L), pullCalls)
+            assertEquals(11L, container.eventStore.lastServerSeq())
         }
 
     @Test
-    fun `a skip elsewhere is an answer too`() = withFixture(AT) { assertEquals(FireCheck.Answered, check(listOf(row(status = "skipped")))) }
-
-    @Test
-    fun `no row, an open row, a snooze or a guessed miss leaves the moment open`() =
+    fun `a skip on another device is also treated as answered`() =
         withFixture(AT) {
-            assertEquals(FireCheck.Open, check(emptyList()))
-            assertEquals(FireCheck.Open, check(listOf(row(status = "completed"), row(status = "pending"))))
-            assertEquals(FireCheck.Open, check(listOf(row(status = "snoozed"))))
-            assertEquals(FireCheck.Open, check(listOf(row(status = "missed"))))
+            peerAnswer(status = InstanceStatus.Skipped, seq = 1L)
+
+            assertEquals(FireCheck.Answered, runCheck())
         }
 
     @Test
-    fun `another reminder answered at the same instant is not this one`() =
-        withFixture(AT) { assertEquals(FireCheck.Open, check(listOf(row(reminderId = "cr-other", status = "completed")))) }
-
-    @Test
-    fun `a status this build cannot read is not trusted as an answer`() =
-        withFixture(AT) { assertEquals(FireCheck.Open, check(listOf(row(status = "completed"), row(status = "deferred")))) }
-
-    @Test
-    fun `signed out, nothing is asked`() =
+    fun `no row, pending, snooze, or missed leaves the moment open`() =
         withFixture(AT) {
-            assertEquals(FireCheck.SignedOut, check(listOf(row(status = "completed")), auth = FakeAuth(initial = AuthStatus.SignedOut)))
-            assertTrue(calls.isEmpty())
+            assertEquals(FireCheck.Open, runCheck())
+
+            serverEvents.clear()
+            peerAnswer(reminderId = "med-p", status = InstanceStatus.Pending, seq = 1L)
+            container.reminders.create(CreateReminderInput(id = "med-p", userId = USER, kind = ReminderKind.Medication, name = "Med P", schedule = onceTimes(AT)))
+            assertEquals(FireCheck.Open, runCheck("med-p"))
+
+            serverEvents.clear()
+            peerAnswer(reminderId = "med-s", status = InstanceStatus.Snoozed, seq = 2L)
+            container.reminders.create(CreateReminderInput(id = "med-s", userId = USER, kind = ReminderKind.Medication, name = "Med S", schedule = onceTimes(AT)))
+            assertEquals(FireCheck.Open, runCheck("med-s"))
+
+            serverEvents.clear()
+            peerAnswer(reminderId = "med-m", status = InstanceStatus.Missed, seq = 3L)
+            container.reminders.create(CreateReminderInput(id = "med-m", userId = USER, kind = ReminderKind.Medication, name = "Med M", schedule = onceTimes(AT)))
+            assertEquals(FireCheck.Open, runCheck("med-m"))
         }
 
     @Test
-    fun `a reminder that never reached the server cannot have been answered elsewhere`() =
+    fun `another reminder answered at the same instant leaves this one open`() =
         withFixture(AT) {
-            assertEquals(FireCheck.NotOnServer, check(listOf(row(status = "completed")), onServer = false))
-            assertTrue(calls.isEmpty())
+            peerAnswer(reminderId = "other", status = InstanceStatus.Completed, seq = 1L)
+
+            assertEquals(FireCheck.Open, runCheck("med"))
         }
 
     @Test
-    fun `two reminders due at one instant share one read and keep their own answers`() =
+    fun `signed out makes no Relay pull`() =
+        withFixture(AT) {
+            peerAnswer(status = InstanceStatus.Completed, seq = 1L)
+
+            val verdict = runCheck(auth = FakeAuth(initial = AuthStatus.SignedOut, userId = USER))
+
+            assertEquals(FireCheck.SignedOut, verdict)
+            assertTrue(pullCalls.isEmpty())
+        }
+
+    @Test
+    fun `two reminders due at one instant share one pull through FireGate`() =
         withFixture(AT) {
             container.reminders.create(CreateReminderInput(id = "med", userId = USER, kind = ReminderKind.Medication, name = "Metformin", schedule = onceTimes(AT)))
             container.reminders.create(CreateReminderInput(id = "other", userId = USER, kind = ReminderKind.Medication, name = "Lisinopril", schedule = onceTimes(AT)))
-            container.reminders.setConvexId("med", "cr-med")
-            container.reminders.setConvexId("other", "cr-other")
-            reply = "[${row(status = "completed")},${row(reminderId = "cr-other", status = "pending")}]"
-            val check = FireTimeCheck(FakeAuth(initial = AuthStatus.SignedIn(USER)), container.reminders, reader::read)
+            peerAnswer(reminderId = "med", status = InstanceStatus.Completed, seq = 1L)
+            peerAnswer(reminderId = "other", status = InstanceStatus.Pending, seq = 2L)
+
+            val check =
+                FireTimeCheck(
+                    auth = FakeAuth(initial = AuthStatus.SignedIn(USER), userId = USER),
+                    eventStoreProvider = { container.eventStore },
+                    instancesProvider = { container.instances },
+                    pullLatestEvents = { after ->
+                        pullCalls += after
+                        PullEventsResponse("[${serverEvents.joinToString(",")}]", serverEvents.size, 2L, hasMore = false)
+                    },
+                )
             val gate = FireGate()
 
-            assertEquals(FireCheck.Answered, gate.decide(AT) { check.check("med", AT, it) })
-            assertEquals(FireCheck.Open, gate.decide(AT) { check.check("other", AT, it) })
-            assertEquals(1, calls.size)
+            val first = gate.decide(AT) { moment -> check.check("med", AT, moment) }
+            val second = gate.decide(AT) { moment -> check.check("other", AT, moment) }
+
+            assertEquals(FireCheck.Answered, first)
+            assertEquals(FireCheck.Open, second)
+            assertEquals(1, pullCalls.size)
         }
 }

@@ -6,10 +6,17 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.taskrx.core.domain.OccurrenceOverride
 import com.taskrx.core.domain.PauseWindow
+import com.taskrx.core.domain.Priority
 import com.taskrx.core.domain.ReminderKind
+import com.taskrx.core.domain.SourceKind
 import com.taskrx.core.domain.noneTimes
 import com.taskrx.mobile.USER
+import com.taskrx.mobile.data.db.NoticeEntity
+import com.taskrx.mobile.data.db.ReminderEntity
+import com.taskrx.mobile.data.db.SyncQueueEntity
+import com.taskrx.mobile.data.db.SyncStatus
 import com.taskrx.mobile.data.db.TaskRxDatabase
+import com.taskrx.mobile.data.db.WatchedSourceEntity
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -17,19 +24,12 @@ import kotlinx.coroutines.runBlocking
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
-/**
- * Rebuilds `reminders` without [column] and steps the version back to [version]. SQLite's
- * `DROP COLUMN` is newer than the one Robolectric ships, so the table is made again from its
- * own DDL minus that column, with its indices, and the rows copied across.
- */
 private fun SupportSQLiteDatabase.dropColumn(column: String, version: Int) {
     fun sqlOf(type: String, name: String) =
         query("SELECT sql FROM sqlite_master WHERE type = '$type' AND name = '$name'").use { it.moveToFirst(); it.getString(0) }
     val indices =
         query("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'reminders' AND sql IS NOT NULL")
             .use { cursor -> generateSequence { if (cursor.moveToNext()) cursor.getString(0) else null }.toList() }
-    // The DDL may quote the table and its columns with backticks or double quotes, and the
-    // column's default may or may not be spelled in it.
     val created = sqlOf("table", "reminders")
     val older =
         created
@@ -53,13 +53,41 @@ private fun SupportSQLiteDatabase.dropColumn(column: String, version: Int) {
     this.version = version
 }
 
+private fun legacyReminderRow(
+    id: String,
+    kind: ReminderKind,
+    name: String,
+    pauses: List<PauseWindow> = emptyList(),
+    overrides: List<OccurrenceOverride> = emptyList(),
+): ReminderEntity =
+    ReminderEntity(
+        id = id,
+        userId = USER,
+        convexId = null,
+        kind = kind.wire,
+        name = name,
+        rxcui = null,
+        dosage = null,
+        instructions = null,
+        schedule = Codecs.scheduleToColumn(noneTimes()),
+        priority = Priority.Normal.wire,
+        tags = Codecs.stringsToColumn(emptyList()),
+        pillsRemaining = null,
+        pillsPerDose = null,
+        refillReminderDays = null,
+        caregiverIds = Codecs.stringsToColumn(emptyList()),
+        active = true,
+        createdAt = 1_000L,
+        updatedAt = 1_000L,
+        syncStatus = SyncStatus.PENDING,
+        pauses = Codecs.pausesToColumn(pauses),
+        overrides = Codecs.overridesToColumn(overrides),
+        noticeRules = Codecs.noticeRulesToColumn(emptyList()),
+    )
+
 /**
- * The schema upgrades. The phone this runs on holds real doses and unsynced changes, so every
- * upgrade must keep every row, and a destructive fallback is not an option.
- *
- * No older schema was ever exported, so an old file is made by taking the current one and
- * removing the columns a later version added, which leaves exactly what the migration has to
- * cope with.
+ * Legacy Room v1 -> v2 -> v3 -> v4 schema upgrade tests kept intact because [RoomToEventStoreMigrator]
+ * opens historical `taskrx.db` files through Room before importing them into [EventStore].
  */
 @RunWith(RobolectricTestRunner::class)
 class MigrationTest {
@@ -73,14 +101,14 @@ class MigrationTest {
 
     @Test
     fun `upgrading from 1 keeps every Reminder and starts each one unpaused and unmoved`() {
-        val name = "migration-1-3.db"
+        val name = "migration-1-4.db"
         context.deleteDatabase(name)
 
         val before = open(name)
         runBlocking {
-            val repo = RemindersRepository(before, SyncQueueRepository(before.syncQueueDao()))
-            repo.create(CreateReminderInput(id = "m1", userId = USER, kind = ReminderKind.Medication, name = "Metformin", schedule = noneTimes()))
-            repo.create(CreateReminderInput(id = "t1", userId = USER, kind = ReminderKind.Task, name = "Call", schedule = noneTimes()))
+            before.reminderDao().insert(legacyReminderRow("m1", ReminderKind.Medication, "Metformin"))
+            before.reminderDao().insert(legacyReminderRow("t1", ReminderKind.Task, "Call"))
+            before.syncQueueDao().insert(SyncQueueEntity(entityType = "reminder", entityId = "m1", operation = "create", payload = "{}", attempts = 0, lastError = null, createdAt = 1_000L, deadLetter = false))
         }
         before.openHelper.writableDatabase.dropColumn("overrides", version = 2)
         before.openHelper.writableDatabase.dropColumn("pauses", version = 1)
@@ -90,15 +118,12 @@ class MigrationTest {
         val after = open(name)
         try {
             runBlocking {
-                val repo = RemindersRepository(after, SyncQueueRepository(after.syncQueueDao()))
-                assertEquals(setOf("Metformin", "Call"), repo.list(USER).map { it.name }.toSet())
-                assertEquals(emptyList(), repo.get("m1")!!.pauses)
-                assertEquals(emptyList(), repo.get("t1")!!.overrides)
-                assertEquals(1, after.syncQueueDao().let { SyncQueueRepository(it).pending() }.count { it.entityId == "m1" })
-
-                val paused = repo.pause("m1", from = 5, until = 9)
-                assertEquals(listOf(PauseWindow(5, 9)), paused.pauses)
-                assertNotNull(repo.get("t1"))
+                val listed = after.reminderDao().list(USER, null, includeInactive = false).map(Codecs::toReminder)
+                assertEquals(setOf("Metformin", "Call"), listed.map { it.name }.toSet())
+                assertEquals(emptyList(), Codecs.toReminder(after.reminderDao().get("m1")!!).pauses)
+                assertEquals(emptyList(), Codecs.toReminder(after.reminderDao().get("t1")!!).overrides)
+                assertEquals(1, after.syncQueueDao().pending().count { it.entityId == "m1" })
+                assertNotNull(after.reminderDao().get("t1"))
             }
         } finally {
             after.close()
@@ -108,15 +133,13 @@ class MigrationTest {
 
     @Test
     fun `upgrading from 2 keeps every Reminder and starts each one unmoved`() {
-        val name = "migration-2-3.db"
+        val name = "migration-2-4.db"
         context.deleteDatabase(name)
 
         val before = open(name)
         runBlocking {
-            val repo = RemindersRepository(before, SyncQueueRepository(before.syncQueueDao()))
-            repo.create(CreateReminderInput(id = "m1", userId = USER, kind = ReminderKind.Medication, name = "Metformin", schedule = noneTimes()))
-            repo.create(CreateReminderInput(id = "t1", userId = USER, kind = ReminderKind.Task, name = "Call", schedule = noneTimes()))
-            repo.pause("m1", from = 5, until = 9)
+            before.reminderDao().insert(legacyReminderRow("m1", ReminderKind.Medication, "Metformin", pauses = listOf(PauseWindow(5, 9))))
+            before.reminderDao().insert(legacyReminderRow("t1", ReminderKind.Task, "Call"))
         }
         before.openHelper.writableDatabase.dropColumn("overrides", version = 2)
         before.openHelper.writableDatabase.dropColumn("notice_rules", version = 2)
@@ -125,16 +148,12 @@ class MigrationTest {
         val after = open(name)
         try {
             runBlocking {
-                val repo = RemindersRepository(after, SyncQueueRepository(after.syncQueueDao()))
-                assertEquals(setOf("Metformin", "Call"), repo.list(USER).map { it.name }.toSet())
-                // The pause written before the upgrade survives it.
-                assertEquals(listOf(PauseWindow(5, 9)), repo.get("m1")!!.pauses)
-                assertEquals(emptyList(), repo.get("t1")!!.overrides)
+                assertEquals(listOf(PauseWindow(5, 9)), Codecs.toReminder(after.reminderDao().get("m1")!!).pauses)
+                assertEquals(emptyList(), Codecs.toReminder(after.reminderDao().get("t1")!!).overrides)
 
-                // And a move written after it round-trips through the new column.
-                val moved = repo.update("t1", UpdateReminderPatch(overrides = listOf(OccurrenceOverride(100, 200))))
-                assertEquals(listOf(OccurrenceOverride(100, 200)), moved.overrides)
-                assertEquals(listOf(OccurrenceOverride(100, 200)), repo.get("t1")!!.overrides)
+                val row = after.reminderDao().get("t1")!!
+                after.reminderDao().update(row.copy(overrides = Codecs.overridesToColumn(listOf(OccurrenceOverride(100, 200)))))
+                assertEquals(listOf(OccurrenceOverride(100, 200)), Codecs.toReminder(after.reminderDao().get("t1")!!).overrides)
             }
         } finally {
             after.close()
@@ -143,15 +162,13 @@ class MigrationTest {
     }
 
     @Test
-    fun `upgrading from 3 keeps every Reminder and adds an empty notices table`() {
+    fun `upgrading from 3 keeps every Reminder and adds notices and watch_sources tables`() {
         val name = "migration-3-4.db"
         context.deleteDatabase(name)
 
         val before = open(name)
         runBlocking {
-            val repo = RemindersRepository(before, SyncQueueRepository(before.syncQueueDao()))
-            repo.create(CreateReminderInput(id = "t1", userId = USER, kind = ReminderKind.Task, name = "Bins", schedule = noneTimes()))
-            repo.update("t1", UpdateReminderPatch(overrides = listOf(OccurrenceOverride(100, 200))))
+            before.reminderDao().insert(legacyReminderRow("t1", ReminderKind.Task, "Bins", overrides = listOf(OccurrenceOverride(100, 200))))
         }
         val db = before.openHelper.writableDatabase
         db.dropColumn("notice_rules", version = 3)
@@ -162,34 +179,45 @@ class MigrationTest {
         val after = open(name)
         try {
             runBlocking {
-                val repo = RemindersRepository(after, SyncQueueRepository(after.syncQueueDao()))
-                assertEquals(listOf("Bins"), repo.list(USER).map { it.name })
-                assertEquals(emptyList(), repo.get("t1")!!.noticeRules)
-                assertEquals(listOf(OccurrenceOverride(100, 200)), repo.get("t1")!!.overrides)
+                val t1 = Codecs.toReminder(after.reminderDao().get("t1")!!)
+                assertEquals("Bins", t1.name)
+                assertEquals(emptyList(), t1.noticeRules)
+                assertEquals(listOf(OccurrenceOverride(100, 200)), t1.overrides)
 
-                // Both new tables exist and take a row after the upgrade.
-                val notices = NoticesRepository(after, SyncQueueRepository(after.syncQueueDao()))
-                notices.create(
-                    CreateNoticeInput(
+                after.noticeDao().insert(
+                    NoticeEntity(
+                        id = "n1",
                         userId = USER,
-                        sourceKind = com.taskrx.core.domain.SourceKind.Share,
+                        convexId = null,
+                        sourceKind = SourceKind.Share.wire,
                         sourceValue = "share",
                         title = "Bins moved",
+                        sentence = null,
                         receivedAt = 10,
+                        externalId = null,
+                        resolution = "none",
+                        resolvedAt = null,
+                        createdAt = 10,
+                        updatedAt = 10,
+                        syncStatus = SyncStatus.PENDING,
                     ),
                 )
-                assertEquals(1, notices.list(USER).size)
+                assertEquals(1, after.noticeDao().list(USER, null).size)
 
-                val sources = WatchSourcesRepository(after, SyncQueueRepository(after.syncQueueDao()))
-                sources.create(
-                    CreateWatchedSourceInput(
+                after.watchedSourceDao().insert(
+                    WatchedSourceEntity(
+                        id = "w1",
                         userId = USER,
-                        kind = com.taskrx.core.domain.SourceKind.Email,
+                        convexId = null,
+                        kind = SourceKind.Email.wire,
                         value = "waste@city.example",
                         label = "Waste",
+                        createdAt = 10,
+                        updatedAt = 10,
+                        syncStatus = SyncStatus.PENDING,
                     ),
                 )
-                assertEquals(1, sources.list(USER).size)
+                assertEquals(1, after.watchedSourceDao().list(USER).size)
             }
         } finally {
             after.close()

@@ -5,12 +5,12 @@ import kotlinx.coroutines.flow.StateFlow
 
 /** Who is signed in, as far as the app can tell. */
 sealed interface AuthStatus {
-    /** The sign-in SDK has not finished starting; nothing can be said yet. */
+    /** Session state has not finished starting; nothing can be said yet. */
     data object Loading : AuthStatus
 
     data object SignedOut : AuthStatus
 
-    /** [userId] is the Clerk user id - the `subject` the server scopes every row by. */
+    /** [userId] is the Relay account id that scopes synced records. */
     data class SignedIn(val userId: String) : AuthStatus
 }
 
@@ -22,14 +22,12 @@ sealed interface AuthResult {
 }
 
 /**
- * Email-passcode sign-in and sign-up: the seam over the Clerk SDK, so the screens' logic is
- * tested against a fake. Each flow is two steps, the same as the Expo `(auth)` screens: ask
- * for a code to be sent, then submit it.
+ * Email-passcode sign-in and sign-up plus E2EE Master Recovery Key management.
  */
 interface AuthGateway {
     /**
-     * False when this build has no Clerk key: the app then runs local-only, with no sign-in
-     * screen, exactly as the Expo app did without `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY`.
+     * False when this build has no `RELAY_URL` configured: the app runs local-only with no
+     * sign-in prompt.
      */
     val configured: Boolean
 
@@ -39,9 +37,18 @@ interface AuthGateway {
 
     suspend fun completeSignIn(code: String): AuthResult
 
+    suspend fun completeSignIn(code: String, recoveryKey: String?): AuthResult = completeSignIn(code)
+
     suspend fun startSignUp(email: String): AuthResult
 
     suspend fun completeSignUp(code: String): AuthResult
+
+    suspend fun completeSignUp(code: String, recoveryKey: String?): AuthResult = completeSignUp(code)
+
+    fun recoveryKey(): String? = null
+
+    suspend fun importRecoveryKey(key: String): AuthResult =
+        AuthResult.Failed("Recovery key import is not configured in this build.")
 
     suspend fun signOut()
 }
