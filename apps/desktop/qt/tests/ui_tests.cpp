@@ -291,8 +291,8 @@ private slots:
 
         // Backlog inline timing scene renders timingEditor and switches variants
         QVERIFY(bridge.loadScene("backlog-time"));
-        auto *timingEditor = findItem(window->contentItem(), "timingEditor");
-        QVERIFY(timingEditor);
+        QQuickItem *timingEditor = nullptr;
+        QTRY_VERIFY((timingEditor = findItem(window->contentItem(), "timingEditor")) != nullptr);
         QTRY_VERIFY(timingEditor->isVisible());
         QQuickItem *monthlyBtn = nullptr;
         QTRY_VERIFY((monthlyBtn = findButtonByText(timingEditor, "Monthly")) != nullptr);
@@ -303,6 +303,7 @@ private slots:
         // Escape closes open Backlog timing editor
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!timingEditor->isVisible());
+        QTRY_VERIFY(bridge.state().value("backlog").toMap().value("timing").isNull());
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }

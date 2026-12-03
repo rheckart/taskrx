@@ -31,10 +31,12 @@ ColumnLayout {
     }
 
     Repeater {
-        model: root.backlog.items || []
+        model: (root.backlog && root.backlog.items) ? root.backlog.items.length : 0
         delegate: ColumnLayout {
-            required property var modelData
-            readonly property var entry: modelData
+            required property int index
+            readonly property var entry: (root.backlog && root.backlog.items && index < root.backlog.items.length)
+                                         ? root.backlog.items[index]
+                                         : ({})
             Layout.fillWidth: true
             spacing: 8
 
@@ -134,7 +136,7 @@ ColumnLayout {
             // Inline "Give it a time" editor
             CardRow {
                 id: timingEditor
-                objectName: "timingEditor"
+                objectName: (!!entry.timing_open && root.connected && !!root.backlog.timing) ? "timingEditor" : ""
                 visible: !!entry.timing_open && root.connected && !!root.backlog.timing
                 highlighted: true
                 Layout.fillWidth: true
@@ -175,15 +177,18 @@ ColumnLayout {
                     spacing: 8
 
                     Repeater {
-                        model: (root.backlog.timing && root.backlog.timing.offered_kinds) ? root.backlog.timing.offered_kinds : []
+                        model: (root.backlog.timing && root.backlog.timing.offered_kinds) ? root.backlog.timing.offered_kinds.length : 0
                         delegate: StyledButton {
-                            required property var modelData
-                            primary: root.backlog.timing && root.backlog.timing.kind === modelData.kind
+                            required property int index
+                            readonly property var kindOpt: (root.backlog.timing && root.backlog.timing.offered_kinds && index < root.backlog.timing.offered_kinds.length)
+                                                           ? root.backlog.timing.offered_kinds[index]
+                                                           : ({})
+                            primary: root.backlog.timing && root.backlog.timing.kind === kindOpt.kind
                             compact: true
-                            text: modelData.label || modelData.kind
+                            text: kindOpt.label || kindOpt.kind || ""
                             onClicked: bridge.dispatch({
                                 type: "set_timing_kind",
-                                kind: modelData.kind
+                                kind: kindOpt.kind
                             })
                         }
                     }

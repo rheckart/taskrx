@@ -43,17 +43,18 @@ ApplicationWindow {
     Shortcut { sequence: "6"; enabled: win.signedIn && !win.typing && !helpOverlay.opened; onActivated: bridge.switchScreen("add") }
     Shortcut {
         sequence: "Escape"
-        enabled: win.typing && !helpOverlay.opened && !rescheduleDialog.opened
-        onActivated: if (win.activeFocusItem) win.activeFocusItem.focus = false
-    }
-    Shortcut {
-        sequence: "Escape"
-        enabled: !win.typing && !helpOverlay.opened && !rescheduleDialog.opened && bridge.screen === "backlog"
-                 && !!(win.snap.backlog && win.snap.backlog.timing)
-        onActivated: bridge.dispatch({
-            type: "toggle_timing",
-            reminder_id: win.snap.backlog.timing.reminder_id
-        })
+        enabled: !helpOverlay.opened && !rescheduleDialog.opened
+                 && (win.typing || (bridge.screen === "backlog" && !!(win.snap.backlog && win.snap.backlog.timing)))
+        onActivated: {
+            if (win.typing && win.activeFocusItem) {
+                win.activeFocusItem.focus = false
+            } else if (bridge.screen === "backlog" && win.snap.backlog && win.snap.backlog.timing) {
+                bridge.dispatch({
+                    type: "toggle_timing",
+                    reminder_id: win.snap.backlog.timing.reminder_id
+                })
+            }
+        }
     }
 
     Item {
