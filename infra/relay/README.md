@@ -19,15 +19,15 @@ RELAY_DEV_ECHO_CODE=1 RELAY_DB_PATH=./data/relay.db cargo run -- serve
 
 ## Configuration
 
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `RELAY_LISTEN_ADDR` | `0.0.0.0:8080` | Bind host/port (`PORT` also supported) |
-| `RELAY_DB_PATH` | `./data/relay.db` | SQLite WAL file path |
-| `RELAY_ALLOWED_EMAILS` | *(empty)* | Optional comma-separated allowlist for `/v1/auth/start` |
-| `RELAY_DEV_ECHO_CODE` | `0` | Set `1` in dev only to return `"devCode"` in `/v1/auth/start` |
-| `AUTH_JMAP_TOKEN` | *(falls back to `JMAP_TOKEN`)* | Fastmail API token for login code emails |
-| `AUTH_FROM_EMAIL` | *(unset)* | Sender address for login codes (unset = log to stderr) |
-| `JMAP_TOKEN` | *(unset)* | Fastmail API token for 5-min mailbox poller (unset = no-op) |
+| Variable               | Default                        | Purpose                                                       |
+| ---------------------- | ------------------------------ | ------------------------------------------------------------- |
+| `RELAY_LISTEN_ADDR`    | `0.0.0.0:8080`                 | Bind host/port (`PORT` also supported)                        |
+| `RELAY_DB_PATH`        | `./data/relay.db`              | SQLite WAL file path                                          |
+| `RELAY_ALLOWED_EMAILS` | _(empty)_                      | Optional comma-separated allowlist for `/v1/auth/start`       |
+| `RELAY_DEV_ECHO_CODE`  | `0`                            | Set `1` in dev only to return `"devCode"` in `/v1/auth/start` |
+| `AUTH_JMAP_TOKEN`      | _(falls back to `JMAP_TOKEN`)_ | Fastmail API token for login code emails                      |
+| `AUTH_FROM_EMAIL`      | _(unset)_                      | Sender address for login codes (unset = log to stderr)        |
+| `JMAP_TOKEN`           | _(unset)_                      | Fastmail API token for 5-min mailbox poller (unset = no-op)   |
 
 ## Zero-Data-Loss VPS Migration Runbook (`Convex -> taskrx-relay`)
 
@@ -87,12 +87,13 @@ sqlite3 /tmp/taskrx-relay-data/relay.db "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA
    cd /docker/taskrx
    docker compose down
    ```
-3. Populate the `taskrx_data` volume with the migrated `relay.db` (owned by UID `10001`):
+3. Populate the `taskrx_relay_data` volume with the migrated `relay.db` (owned by UID `10001`), keeping the legacy `taskrx_data` volume intact for rollback:
    ```bash
-   docker volume create taskrx_data
-   docker run --rm -v taskrx_data:/data -v /tmp:/src alpine:3.21 \
+   docker volume create taskrx_relay_data
+   docker run --rm -v taskrx_relay_data:/data -v /tmp:/src alpine:3.21 \
      sh -c "cp /src/relay.db /data/relay.db && chown -R 10001:10001 /data && chmod 700 /data && chmod 600 /data/relay.db"
    ```
+   Also copy `infra/relay/vps/backup.sh` to `/docker/taskrx/backup.sh` so the VPS systemd S4 backup timers (`frequent`, `nightly`, `restore-check`) back up `relay.db` cleanly.
 4. Start the relay and verify health + Traefik route:
    ```bash
    cd /docker/taskrx
@@ -100,7 +101,7 @@ sqlite3 /tmp/taskrx-relay-data/relay.db "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA
    docker compose ps
    curl -fsS https://taskrx.caballus.tech/health
    ```
-   *(Reminder from `infra/convex/README.md`: if Traefik does not pick up the container after a Docker daemon restart, run `docker restart traefik-traefik-1`.)*
+   _(Reminder from `infra/convex/README.md`: if Traefik does not pick up the container after a Docker daemon restart, run `docker restart traefik-traefik-1`.)_
 
 ### 5. Verify clients before cleaning up legacy Convex/Postgres
 

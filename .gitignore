@@ -93,3 +93,6 @@ infra/relay/.env.*
 !infra/relay/.env.example
 infra/relay/backups/
 infra/relay/data/
+
+# Legacy Convex env secrets & offline migration archives kept locally
+infra/convex/

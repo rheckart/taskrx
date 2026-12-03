@@ -11,7 +11,7 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    mem_limit: 128m
+    mem_limit: 256m
     pids_limit: 64
     # No published ports: ufw is off on the VPS and Traefik routes over taskrx_default.
     environment:
@@ -24,9 +24,9 @@ services:
       AUTH_FROM_EMAIL: ${AUTH_FROM_EMAIL:-}
       TMPDIR: /tmp
     volumes:
-      - data:/data
+      - relay_data:/data
     tmpfs:
-      - /tmp:rw,noexec,nosuid,size=16m
+      - /tmp:rw,noexec,nosuid,size=64m
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/health || exit 1"]
       interval: 10s
@@ -47,4 +47,4 @@ networks:
   default:
 
 volumes:
-  data:
+  relay_data:
