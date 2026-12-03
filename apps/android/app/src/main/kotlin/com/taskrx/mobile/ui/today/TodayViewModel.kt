@@ -409,10 +409,13 @@ class TodayViewModel(
         return refresh()
     }
 
-    /** Re-reads the day. Called on every resume, which also picks up rows a background pull merged. */
+    /** Re-reads the day. Called on every resume, and on pull-to-refresh also syncs with Relay first. */
     fun refresh(pulled: Boolean = false): Job =
         viewModelScope.launch {
-            if (pulled) mutable.update { it.copy(refreshing = true) }
+            if (pulled) {
+                mutable.update { it.copy(refreshing = true) }
+                app.sync?.syncNow()
+            }
             loads.withLock { load() }
         }
 

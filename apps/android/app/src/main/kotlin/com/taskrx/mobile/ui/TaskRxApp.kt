@@ -230,6 +230,7 @@ private fun AppShell(
 @Composable
 private fun AppNavHost(container: AppContainer, navController: NavController) {
     val host = navController as androidx.navigation.NavHostController
+    val syncVersion = container.sync?.syncVersion?.collectAsState()?.value ?: 0L
 
     /** Back to the day, wherever the person came from: the timeline is where both Kinds live. */
     fun backToToday() {
@@ -238,7 +239,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
 
     NavHost(host, startDestination = Routes.TODAY) {
         composable(Routes.TODAY) {
-            val vm = viewModel<TodayViewModel>(factory = viewModelFactory { initializer { TodayViewModel(container) } })
+            val vm = screenViewModel { TodayViewModel(container) }
             val state by vm.state.collectAsState()
             val permission by container.notifications.permissions.state.collectAsState()
 
@@ -246,6 +247,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             // Instance and comes back, and a first-composition read would show the row
             // still pending. This also picks up rows a background pull merged meanwhile.
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+            RefreshOnSync(syncVersion) { vm.refresh() }
 
             TodayContent(
                 state = state,
@@ -323,6 +325,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             val state by vm.state.collectAsState()
             val snoozeMinutes by container.settings.snoozeMinutes.collectAsState()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+            RefreshOnSync(syncVersion) { vm.refresh() }
             SettingsContent(
                 snoozeMinutes = snoozeMinutes,
                 onSnoozeMinutes = container.settings::setSnoozeMinutes,
@@ -363,6 +366,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             val vm = screenViewModel { NoticesViewModel(container) }
             val state by vm.state.collectAsState()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+            RefreshOnSync(syncVersion) { vm.refresh() }
             NoticesContent(
                 state = state,
                 onRefresh = { vm.refresh(pulled = true) },
@@ -454,6 +458,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             val vm = screenViewModel { BacklogViewModel(container) }
             val state by vm.state.collectAsState()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+            RefreshOnSync(syncVersion) { vm.refresh() }
             BacklogContent(
                 state,
                 BacklogActions(
@@ -469,6 +474,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             val vm = screenViewModel { CatchUpViewModel(container) }
             val state by vm.state.collectAsState()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+            RefreshOnSync(syncVersion) { vm.refresh() }
             CatchUpContent(
                 state = state,
                 onRefresh = { vm.refresh(pulled = true) },
@@ -481,6 +487,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             val vm = screenViewModel { HistoryViewModel(container) }
             val state by vm.state.collectAsState()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+            RefreshOnSync(syncVersion) { vm.refresh() }
             HistoryContent(state, onRefresh = { vm.refresh(pulled = true) }, now = container.clock())
         }
 
@@ -495,6 +502,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             val vm = screenViewModel { RemindersViewModel(container) }
             val state by vm.state.collectAsState()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+            RefreshOnSync(syncVersion) { vm.refresh() }
             RemindersContent(
                 state,
                 RemindersActions(
@@ -527,6 +535,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             val vm = screenViewModel { AdherenceViewModel(container) }
             val state by vm.state.collectAsState()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+            RefreshOnSync(syncVersion) { vm.refresh() }
             AdherenceContent(state, onRefresh = { vm.refresh(pulled = true) })
         }
 
@@ -547,6 +556,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             val vm = screenViewModel { SuppliesViewModel(container) }
             val state by vm.state.collectAsState()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+            RefreshOnSync(syncVersion) { vm.refresh() }
             SuppliesContent(
                 state,
                 SuppliesActions(
@@ -591,6 +601,16 @@ private fun NewReminder(
     NewReminderContent(state, vm, now = container.clock::invoke)
 }
 
+
+@Composable
+private fun RefreshOnSync(
+    syncVersion: Long,
+    onRefresh: () -> Unit,
+) {
+    LaunchedEffect(syncVersion) {
+        if (syncVersion > 0L) onRefresh()
+    }
+}
 
 /** A ViewModel scoped to the destination it is created in, built by [create]. */
 @Composable

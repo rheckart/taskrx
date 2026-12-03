@@ -174,4 +174,40 @@ class FireTimeCheckTest {
             assertEquals(FireCheck.Open, second)
             assertEquals(1, pullCalls.size)
         }
+
+    @Test
+    fun `multi-page fire-time pull uses pageMaxSeq even when global latestSeq exceeds page 1`() =
+        withFixture(AT) {
+            peerAnswer(reminderId = "other", status = InstanceStatus.Pending, seq = 1L)
+            peerAnswer(reminderId = "med", status = InstanceStatus.Completed, seq = 2L)
+            container.reminders.create(CreateReminderInput(id = "med", userId = USER, kind = ReminderKind.Medication, name = "Metformin", schedule = onceTimes(AT)))
+
+            val verdict =
+                FireTimeCheck(
+                    auth = FakeAuth(initial = AuthStatus.SignedIn(USER), userId = USER),
+                    eventStoreProvider = { container.eventStore },
+                    instancesProvider = { container.instances },
+                    pullLatestEvents = { after ->
+                        pullCalls += after
+                        val match =
+                            serverEvents.filter {
+                                val seq = Json.parseToJsonElement(it).jsonObject["serverSeq"].toString().toLong()
+                                seq > after
+                            }
+                        val page = match.take(1)
+                        val pageMax = page.maxOfOrNull { Json.parseToJsonElement(it).jsonObject["serverSeq"].toString().toLong() }
+                        PullEventsResponse(
+                            eventsJson = "[${page.joinToString(",")}]",
+                            eventCount = page.size,
+                            latestSeq = 2L,
+                            hasMore = match.size > 1,
+                            pageMaxSeq = pageMax,
+                        )
+                    },
+                ).check("med", AT)
+
+            assertEquals(listOf(0L, 1L), pullCalls)
+            assertEquals(FireCheck.Answered, verdict)
+            assertEquals(2L, container.eventStore.lastServerSeq())
+        }
 }

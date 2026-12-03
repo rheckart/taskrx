@@ -241,6 +241,168 @@ pub fn assemble_tasks_tab(input: &TasksTabInput) -> TaskSections {
         })
         .collect();
 
-    let all: Vec<TimelineRow> = projected.into_iter().chain(older).chain(invented).collect();
+    let keep_row = |row: &TimelineRow| {
+        let is_inactive = by_id
+            .get(row.reminder_id.as_str())
+            .is_some_and(|r| !r.active);
+        !is_inactive || matches!(row.status, InstanceStatus::Completed | InstanceStatus::Skipped)
+    };
+
+    let all: Vec<TimelineRow> = projected
+        .into_iter()
+        .filter(keep_row)
+        .chain(older.into_iter().filter(keep_row))
+        .chain(invented)
+        .collect();
     section_tasks(&all, input.now, input.zone)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{Priority, ScheduleTimes};
+
+    fn task(id: &str, active: bool, scheduled_at: i64) -> Reminder {
+        Reminder {
+            id: id.to_string(),
+            user_id: "u1".to_string(),
+            kind: ReminderKind::Task,
+            name: id.to_string(),
+            dosage: None,
+            instructions: None,
+            schedule: ScheduleTimes::Once { at: scheduled_at },
+            priority: Priority::Normal,
+            tags: Vec::new(),
+            pills_remaining: None,
+            pills_per_dose: None,
+            refill_reminder_days: None,
+            caregiver_ids: Vec::new(),
+            active,
+            created_at: scheduled_at - 86_400_000,
+            updated_at: scheduled_at,
+            pauses: Vec::new(),
+            overrides: Vec::new(),
+            notice_rules: Vec::new(),
+        }
+    }
+
+    fn inst(
+        id: &str,
+        reminder_id: &str,
+        scheduled_time: i64,
+        status: InstanceStatus,
+        snoozed_until: Option<i64>,
+    ) -> ReminderInstance {
+        ReminderInstance {
+            id: id.to_string(),
+            reminder_id: reminder_id.to_string(),
+            user_id: "u1".to_string(),
+            reminder_kind: ReminderKind::Task,
+            scheduled_time,
+            status,
+            completed_at: (status == InstanceStatus::Completed).then_some(scheduled_time + 1_000),
+            snoozed_until,
+            snooze_count: i32::from(status == InstanceStatus::Snoozed),
+            notes: None,
+            created_at: scheduled_time,
+            updated_at: scheduled_time + 1_000,
+        }
+    }
+
+    #[test]
+    fn inactive_tasks_drop_open_instances_across_older_and_in_window() {
+        let tz = TimeZone::UTC;
+        let day = 1_787_140_800_000_i64; // 2026-08-20T12:00:00Z
+        let old = day - 30 * 86_400_000;
+        let today_morn = day - 3_600_000;
+        let today_eve = day + 3_600_000;
+        let tomorrow = day + 86_400_000;
+
+        let reminders = vec![
+            task("del-old-pending", false, old),
+            task("del-old-snoozed", false, old),
+            task("del-old-missed", false, old),
+            task("del-win-pending", false, today_morn),
+            task("del-win-snoozed", false, tomorrow),
+        ];
+        let older = vec![
+            inst("i1", "del-old-pending", old, InstanceStatus::Pending, None),
+            inst(
+                "i2",
+                "del-old-snoozed",
+                old,
+                InstanceStatus::Snoozed,
+                Some(today_eve),
+            ),
+            inst("i3", "del-old-missed", old, InstanceStatus::Missed, None),
+        ];
+        let inside = vec![
+            inst(
+                "i4",
+                "del-win-pending",
+                today_morn,
+                InstanceStatus::Pending,
+                None,
+            ),
+            inst(
+                "i5",
+                "del-win-snoozed",
+                today_morn,
+                InstanceStatus::Snoozed,
+                Some(tomorrow),
+            ),
+        ];
+
+        let sections = assemble_tasks_tab(&TasksTabInput {
+            reminders: &reminders,
+            instances: &inside,
+            older_instances: &older,
+            now: day,
+            zone: &tz,
+        });
+
+        assert!(sections.overdue.is_empty());
+        assert!(sections.due_today.is_empty());
+        assert!(sections.upcoming.is_empty());
+    }
+
+    #[test]
+    fn inactive_tasks_preserve_completed_and_skipped_history() {
+        let tz = TimeZone::UTC;
+        let day = 1_787_140_800_000_i64;
+        let today_morn = day - 3_600_000;
+        let today_noon = day;
+
+        let reminders = vec![
+            task("del-done", false, today_morn),
+            task("del-skip", false, today_noon),
+        ];
+        let inside = vec![
+            inst(
+                "i1",
+                "del-done",
+                today_morn,
+                InstanceStatus::Completed,
+                None,
+            ),
+            inst("i2", "del-skip", today_noon, InstanceStatus::Skipped, None),
+        ];
+
+        let sections = assemble_tasks_tab(&TasksTabInput {
+            reminders: &reminders,
+            instances: &inside,
+            older_instances: &[],
+            now: day,
+            zone: &tz,
+        });
+
+        assert!(sections.overdue.is_empty());
+        assert!(sections.upcoming.is_empty());
+        let ids: Vec<&str> = sections
+            .due_today
+            .iter()
+            .map(|r| r.reminder_id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["del-done", "del-skip"]);
+    }
 }

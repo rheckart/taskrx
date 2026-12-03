@@ -114,7 +114,7 @@ class RelayHttpClientTest {
             handlers["GET /v1/events"] = { _, query, auth, _ ->
                 assertEquals("Bearer tok-9", auth)
                 assertEquals("after=4&limit=50", query)
-                200 to """{"events":[{"eventId":"e2","serverSeq":5}],"latestSeq":5,"hasMore":true}"""
+                200 to """{"events":[{"eventId":"e2","serverSeq":5}],"latestSeq":12,"hasMore":true}"""
             }
             handlers["PUT /v1/mailbox/config"] = { _, _, auth, body ->
                 assertEquals("Bearer tok-9", auth)
@@ -139,7 +139,8 @@ class RelayHttpClientTest {
 
             val pulled = client.pullEvents("tok-9", after = 4L, limit = 50)
             assertEquals(1, pulled.eventCount)
-            assertEquals(5L, pulled.latestSeq)
+            assertEquals(12L, pulled.latestSeq)
+            assertEquals(5L, pulled.pageMaxSeq)
             assertEquals(true, pulled.hasMore)
 
             client.putMailboxConfig("tok-9", "pub-b64", listOf("rx@example.com"))

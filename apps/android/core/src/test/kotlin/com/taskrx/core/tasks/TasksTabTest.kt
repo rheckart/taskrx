@@ -193,4 +193,54 @@ class TasksTabTest {
         assertEquals(emptyList(), result.dueToday)
         assertEquals(utc(8, 21, 9), result.upcoming.first().rows.single().scheduledTime)
     }
+
+    @Test
+    fun `a stopped or deleted task hides open instances while preserving completed and skipped history`() {
+        val old = utc(7, 1, 9)
+        val todayMorn = utc(8, 20, 9)
+        val todayEve = utc(8, 20, 18)
+        val tomorrow = utc(8, 21, 9)
+
+        val inactiveOpen =
+            listOf(
+                task("del-old-pending", onceTimes(old), active = false),
+                task("del-old-snoozed", onceTimes(old), active = false),
+                task("del-old-missed", onceTimes(old), active = false),
+                task("del-win-pending", onceTimes(todayMorn), active = false),
+                task("del-win-snoozed", onceTimes(tomorrow), active = false),
+            )
+        val olderOpen =
+            listOf(
+                stored("del-old-pending", old, InstanceStatus.Pending),
+                stored("del-old-snoozed", old, InstanceStatus.Snoozed, snoozedUntil = todayEve),
+                stored("del-old-missed", old, InstanceStatus.Missed),
+            )
+        val insideOpen =
+            listOf(
+                stored("del-win-pending", todayMorn, InstanceStatus.Pending),
+                stored("del-win-snoozed", todayMorn, InstanceStatus.Snoozed, snoozedUntil = tomorrow),
+            )
+        val hidden = tab(inactiveOpen, older = olderOpen, inside = insideOpen)
+        assertEquals(emptyList(), hidden.overdue)
+        assertEquals(emptyList(), hidden.dueToday)
+        assertEquals(emptyList(), hidden.upcoming)
+
+        val inactiveDone =
+            listOf(
+                task("del-done", onceTimes(todayMorn), active = false),
+                task("del-skip", onceTimes(todayEve), active = false),
+            )
+        val history =
+            tab(
+                inactiveDone,
+                inside =
+                    listOf(
+                        stored("del-done", todayMorn, InstanceStatus.Completed),
+                        stored("del-skip", todayEve, InstanceStatus.Skipped),
+                    ),
+            )
+        assertEquals(emptyList(), history.overdue)
+        assertEquals(emptyList(), history.upcoming)
+        assertEquals(listOf("del-done", "del-skip"), history.dueToday.map { it.reminderId })
+    }
 }

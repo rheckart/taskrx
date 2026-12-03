@@ -67,6 +67,9 @@ class RelaySyncCoordinator(
     private val mutableBadge = MutableStateFlow(computeBadge())
     val badge: StateFlow<SyncBadge> = mutableBadge
 
+    private val mutableSyncVersion = MutableStateFlow(0L)
+    val syncVersion: StateFlow<Long> = mutableSyncVersion
+
     fun start() {
         if (started) return
         started = true
@@ -233,15 +236,36 @@ class RelaySyncCoordinator(
 
         pushPendingLocked(token)
 
-        var cursor = eventStoreProvider().lastServerSeq() ?: 0L
+        val store = eventStoreProvider()
+        val needsBackfill = store.metaGet(META_SYNC_CURSOR_BACKFILL_V1) != "1"
+        if (needsBackfill && (store.lastServerSeq() ?: 0L) > 0L) {
+            // Self-heal devices upgraded from v0.15.0 whose pull cursor skipped events on push or multi-page pull.
+            store.setLastServerSeq(0L)
+        }
+
+        var cursor = store.lastServerSeq() ?: 0L
         var pages = 0
-        do {
+        var completedAllPages = false
+        while (pages < MAX_PULL_PAGES) {
             val page = relay.pullEvents(token, after = cursor, limit = RelayTransport.DEFAULT_PULL_LIMIT)
-            val seqCandidate = maxOf(cursor, page.latestSeq)
-            ingestAndDiffLocked(userId, page.eventsJson, seqCandidate)
-            cursor = eventStoreProvider().lastServerSeq() ?: seqCandidate
+            val pageSeq =
+                page.pageMaxSeq
+                    ?: if (!page.hasMore && page.eventCount == 0) page.latestSeq else null
+            ingestAndDiffLocked(userId, page.eventsJson, pageSeq)
+            val nextCursor = eventStoreProvider().lastServerSeq() ?: cursor
             pages += 1
-        } while (page.hasMore && pages < MAX_PULL_PAGES)
+            if (!page.hasMore) {
+                completedAllPages = true
+                break
+            }
+            if (nextCursor <= cursor) {
+                break
+            }
+            cursor = nextCursor
+        }
+        if (needsBackfill && completedAllPages) {
+            eventStoreProvider().metaSet(META_SYNC_CURSOR_BACKFILL_V1, "1")
+        }
 
         syncMailboxConfigLocked(userId, token)
 
@@ -256,12 +280,6 @@ class RelaySyncCoordinator(
         if (pendingJson == "[]" || pendingJson.isBlank()) return
         val pushed = relay.pushEvents(token, pendingJson)
         store.markPushedJson(pushed.acksJson)
-        pushed.latestSeq?.let { latest ->
-            val current = store.lastServerSeq() ?: 0L
-            if (latest > current) {
-                store.setLastServerSeq(latest)
-            }
-        }
     }
 
     private suspend fun syncMailboxConfigLocked(userId: String, token: String) {
@@ -293,6 +311,8 @@ class RelaySyncCoordinator(
         }
 
         if (report.accepted <= 0) return
+
+        mutableSyncVersion.value = mutableSyncVersion.value + 1L
 
         val afterReminders = store.listReminders(userId, kind = null, includeInactive = true).associateBy { it.id }
         val afterInstances =
@@ -344,5 +364,6 @@ class RelaySyncCoordinator(
 
     companion object {
         private const val MAX_PULL_PAGES = 50
+        internal const val META_SYNC_CURSOR_BACKFILL_V1 = "sync_cursor_backfill_v1"
     }
 }

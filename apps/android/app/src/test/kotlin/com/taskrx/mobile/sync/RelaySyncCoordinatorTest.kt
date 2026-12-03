@@ -212,6 +212,7 @@ class RelaySyncCoordinatorTest {
                 assertEquals(InstanceStatus.Completed, phoneStore.getInstance(inst.id)?.status)
                 assertEquals(2L, phoneStore.lastServerSeq())
                 assertFalse(appliedAnswers.isEmpty())
+                assertTrue(sync.syncVersion.value >= 1L)
                 sync.stop()
             } finally {
                 scope.cancel()
@@ -219,4 +220,172 @@ class RelaySyncCoordinatorTest {
                 desktopStore.close()
             }
         }
+
+    @Test
+    fun `pushPending before pullOnce does not advance lastServerSeq past unpulled remote events`() =
+        runBlocking {
+            val recoveryKey = RecoveryKeys.generate()
+            val phoneStore = EventStore.openInMemory(recoveryKey, "android-push-skip")
+            val desktopStore = EventStore.openInMemory(recoveryKey, "desktop-push-skip")
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            try {
+                val relay = FakeRelayTransport()
+                val auth = FakeAuth(initial = AuthStatus.SignedIn(SYNC_USER))
+                val watchSources = WatchSourcesRepository(phoneStore, clock = { SYNC_T0 })
+                val phoneReminders = RemindersRepository(phoneStore, clock = { SYNC_T0 })
+                val sync =
+                    RelaySyncCoordinator(
+                        scope = scope,
+                        auth = auth,
+                        tokenProvider = { "tok-phone" },
+                        eventStoreProvider = { phoneStore },
+                        watchSourcesProvider = { watchSources },
+                        relay = relay,
+                        connectivity = FakeConnectivity(true),
+                    )
+
+                // Desktop creates a task and snoozes an instance first -> server seqs 1..3.
+                val desktopReminders = RemindersRepository(desktopStore, clock = { SYNC_T0 })
+                val desktopInstances = ReminderInstancesRepository(desktopStore, clock = { SYNC_T0 + 1_000 })
+                desktopReminders.create(
+                    CreateReminderInput(
+                        id = "task-desktop",
+                        userId = SYNC_USER,
+                        kind = ReminderKind.Task,
+                        name = "From desktop",
+                        schedule = dailyTimes(listOf("10:00")),
+                    ),
+                )
+                val inst = desktopInstances.create(CreateReminderInstanceInput(SYNC_USER, "task-desktop", ReminderKind.Task, SYNC_T0))
+                desktopInstances.markSnoozed(inst.id, SYNC_T0 + 900_000)
+                relay.pushEvents("tok-desktop", desktopStore.pendingEventsJson())
+                assertEquals(3L, relay.nextSeq - 1L)
+
+                // Phone writes a local reminder before ever pulling, then runs pullOnce (push -> seq 4).
+                phoneReminders.create(
+                    CreateReminderInput(
+                        id = "task-phone",
+                        userId = SYNC_USER,
+                        kind = ReminderKind.Medication,
+                        name = "From phone",
+                        schedule = dailyTimes(listOf("08:00")),
+                    ),
+                )
+
+                assertEquals(BackgroundPull.Done, sync.pullOnce())
+                assertEquals(InstanceStatus.Snoozed, phoneInstancesGet(phoneStore, inst.id)?.status)
+                assertEquals("From desktop", phoneStore.getReminder("task-desktop")?.name)
+                assertEquals(4L, phoneStore.lastServerSeq())
+                assertTrue(sync.syncVersion.value >= 1L)
+            } finally {
+                scope.cancel()
+                phoneStore.close()
+                desktopStore.close()
+            }
+        }
+
+    @Test
+    fun `multi-page pull walks every page even when global latestSeq exceeds pageMaxSeq`() =
+        runBlocking {
+            val recoveryKey = RecoveryKeys.generate()
+            val phoneStore = EventStore.openInMemory(recoveryKey, "android-paging")
+            val desktopStore = EventStore.openInMemory(recoveryKey, "desktop-paging")
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            try {
+                val relay = FakeRelayTransport().apply { pullLimitOverride = 2 }
+                val auth = FakeAuth(initial = AuthStatus.SignedIn(SYNC_USER))
+                val watchSources = WatchSourcesRepository(phoneStore, clock = { SYNC_T0 })
+                val sync =
+                    RelaySyncCoordinator(
+                        scope = scope,
+                        auth = auth,
+                        tokenProvider = { "tok-phone" },
+                        eventStoreProvider = { phoneStore },
+                        watchSourcesProvider = { watchSources },
+                        relay = relay,
+                        connectivity = FakeConnectivity(true),
+                    )
+
+                val desktopReminders = RemindersRepository(desktopStore, clock = { SYNC_T0 })
+                repeat(5) { idx ->
+                    desktopReminders.create(
+                        CreateReminderInput(
+                            id = "rem-$idx",
+                            userId = SYNC_USER,
+                            kind = ReminderKind.Task,
+                            name = "Task $idx",
+                            schedule = dailyTimes(listOf("09:00")),
+                        ),
+                    )
+                }
+                relay.pushEvents("tok-desktop", desktopStore.pendingEventsJson())
+
+                assertEquals(BackgroundPull.Done, sync.pullOnce())
+                val pullRequests = relay.calls.filter { it.startsWith("pullEvents:") }
+                assertEquals(listOf("pullEvents:0:200", "pullEvents:2:200", "pullEvents:4:200"), pullRequests)
+                assertEquals(5, phoneStore.listReminders(SYNC_USER, kind = null, includeInactive = true).size)
+                assertEquals(5L, phoneStore.lastServerSeq())
+            } finally {
+                scope.cancel()
+                phoneStore.close()
+                desktopStore.close()
+            }
+        }
+
+    @Test
+    fun `upgrade from skipped cursor self-heals once with sync_cursor_backfill_v1`() =
+        runBlocking {
+            val recoveryKey = RecoveryKeys.generate()
+            val phoneStore = EventStore.openInMemory(recoveryKey, "android-backfill")
+            val desktopStore = EventStore.openInMemory(recoveryKey, "desktop-backfill")
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            try {
+                val relay = FakeRelayTransport()
+                val auth = FakeAuth(initial = AuthStatus.SignedIn(SYNC_USER))
+                val watchSources = WatchSourcesRepository(phoneStore, clock = { SYNC_T0 })
+                val sync =
+                    RelaySyncCoordinator(
+                        scope = scope,
+                        auth = auth,
+                        tokenProvider = { "tok-phone" },
+                        eventStoreProvider = { phoneStore },
+                        watchSourcesProvider = { watchSources },
+                        relay = relay,
+                        connectivity = FakeConnectivity(true),
+                    )
+
+                val desktopReminders = RemindersRepository(desktopStore, clock = { SYNC_T0 })
+                repeat(5) { idx ->
+                    desktopReminders.create(
+                        CreateReminderInput(
+                            id = "bf-$idx",
+                            userId = SYNC_USER,
+                            kind = ReminderKind.Medication,
+                            name = "Med $idx",
+                            schedule = dailyTimes(listOf("08:00")),
+                        ),
+                    )
+                }
+                relay.pushEvents("tok-desktop", desktopStore.pendingEventsJson())
+
+                // Simulate a v0.15.0 device whose cursor jumped to 5 without ingesting 1..5.
+                phoneStore.setLastServerSeq(5L)
+                assertNull(phoneStore.metaGet(RelaySyncCoordinator.META_SYNC_CURSOR_BACKFILL_V1))
+
+                assertEquals(BackgroundPull.Done, sync.pullOnce())
+                assertEquals(5, phoneStore.listReminders(SYNC_USER, kind = null, includeInactive = true).size)
+                assertEquals(5L, phoneStore.lastServerSeq())
+                assertEquals("1", phoneStore.metaGet(RelaySyncCoordinator.META_SYNC_CURSOR_BACKFILL_V1))
+
+                relay.calls.clear()
+                assertEquals(BackgroundPull.Done, sync.pullOnce())
+                assertEquals(listOf("pullEvents:5:200"), relay.calls.filter { it.startsWith("pullEvents:") })
+            } finally {
+                scope.cancel()
+                phoneStore.close()
+                desktopStore.close()
+            }
+        }
+
+    private fun phoneInstancesGet(store: EventStore, id: String) = store.getInstance(id)
 }

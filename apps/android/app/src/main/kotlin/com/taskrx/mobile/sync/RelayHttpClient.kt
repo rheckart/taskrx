@@ -52,6 +52,7 @@ data class PullEventsResponse(
     val eventCount: Int,
     val latestSeq: Long,
     val hasMore: Boolean,
+    val pageMaxSeq: Long? = null,
 )
 
 /**
@@ -147,11 +148,13 @@ class RelayHttpClient(
         val events = obj["events"] as? JsonArray ?: JsonArray(emptyList())
         val latestSeq = obj["latestSeq"]?.jsonPrimitive?.longOrNull ?: after
         val hasMore = obj["hasMore"]?.jsonPrimitive?.booleanOrNull ?: false
+        val pageMaxSeq = events.mapNotNull { (it as? JsonObject)?.get("serverSeq")?.jsonPrimitive?.longOrNull }.maxOrNull()
         return PullEventsResponse(
             eventsJson = events.toString(),
             eventCount = events.size,
             latestSeq = latestSeq,
             hasMore = hasMore,
+            pageMaxSeq = pageMaxSeq,
         )
     }
 

@@ -18,6 +18,7 @@ class FakeRelayTransport : RelayTransport {
     val calls = mutableListOf<String>()
     val serverEvents = mutableListOf<JsonObject>()
     var nextSeq = 1L
+    var pullLimitOverride: Int? = null
     var mailboxConfig: Pair<String, List<String>>? = null
     var rxnormResults: List<DrugMatch> = emptyList()
     var failStartAuth: Exception? = null
@@ -77,16 +78,21 @@ class FakeRelayTransport : RelayTransport {
     override suspend fun pullEvents(token: String, after: Long, limit: Int): PullEventsResponse {
         calls += "pullEvents:$after:$limit"
         failPull?.let { throw it }
+        val effectiveLimit = minOf(limit, pullLimitOverride ?: limit)
         val matching =
             serverEvents.filter { (it["serverSeq"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L) > after }
-        val page = matching.take(limit)
-        val hasMore = matching.size > limit
-        val latest = page.maxOfOrNull { it["serverSeq"]!!.jsonPrimitive.content.toLong() } ?: after
+        val page = matching.take(effectiveLimit)
+        val hasMore = matching.size > effectiveLimit
+        // Match apps/relay/src/db.rs: latestSeq is the global max sequence for the user, while pageMaxSeq is the page's max.
+        val globalLatest =
+            serverEvents.maxOfOrNull { it["serverSeq"]!!.jsonPrimitive.content.toLong() } ?: after
+        val pageMax = page.maxOfOrNull { it["serverSeq"]!!.jsonPrimitive.content.toLong() }
         return PullEventsResponse(
             eventsJson = JsonArray(page).toString(),
             eventCount = page.size,
-            latestSeq = latest,
+            latestSeq = globalLatest,
             hasMore = hasMore,
+            pageMaxSeq = pageMax,
         )
     }
 

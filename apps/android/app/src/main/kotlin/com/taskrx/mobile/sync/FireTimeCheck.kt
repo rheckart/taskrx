@@ -79,16 +79,21 @@ internal class FireTimeCheck(
             val store = eventStoreProvider()
             var after = store.lastServerSeq() ?: 0L
             var pages = 0
-            do {
+            while (pages < MAX_PAGES) {
                 val page = pullLatestEvents(after)
                 val report = store.ingestRemoteEventsJson(page.eventsJson)
-                val nextSeq = maxOf(after, page.latestSeq, report.highestServerSeq ?: 0L)
+                val pageSeq =
+                    page.pageMaxSeq
+                        ?: report.highestServerSeq
+                        ?: if (!page.hasMore && page.eventCount == 0) page.latestSeq else null
+                val nextSeq = maxOf(after, pageSeq ?: 0L)
                 if (nextSeq > after) {
                     store.setLastServerSeq(nextSeq)
                 }
-                after = nextSeq
                 pages += 1
-            } while (page.hasMore && pages < MAX_PAGES)
+                if (!page.hasMore || nextSeq <= after) break
+                after = nextSeq
+            }
         }
         val rows = instancesProvider().allForOccurrence(status.userId, reminderId, scheduledTime)
         return if (rows.isNotEmpty() && isMomentAnswered(rows.map { it.status })) {
