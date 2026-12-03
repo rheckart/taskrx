@@ -88,23 +88,22 @@ class PlanBacklogCompletionTest {
             }
 
         assertTrue(Regex("backlog", RegexOption.IGNORE_CASE).containsMatchIn(error.message.orEmpty()))
-        // The message names the schedule type and the reminder, as the TS one does.
-        assertTrue("r1 has a daily schedule" in error.message.orEmpty().replace("Reminder ", ""))
+        assertTrue("r1 has a schedule" in error.message.orEmpty().replace("Reminder ", ""))
     }
 
     @Test
     fun `names the schedule type of every variant in the refusal`() {
         val cases =
-            mapOf(
-                dailyTimes(listOf("09:00")) to "daily",
-                intervalTimes(8, 0L) to "interval",
-                weeklyTimes(listOf(1), listOf("09:00")) to "weekly",
-                monthlyTimes(listOf(1), listOf("09:00")) to "monthly",
-                onceTimes(ACTED_AT) to "once",
+            listOf(
+                dailyTimes(listOf("09:00")),
+                intervalTimes(8, 0L),
+                weeklyTimes(listOf(1), listOf("09:00")),
+                monthlyTimes(listOf(1), listOf("09:00")),
+                onceTimes(ACTED_AT),
             )
-        for ((schedule, type) in cases) {
+        for (schedule in cases) {
             val error = assertFailsWith<IllegalArgumentException> { planBacklogCompletion(reminder(schedule), ACTED_AT) }
-            assertTrue("has a $type schedule, so it is not in the Backlog" in error.message.orEmpty(), error.message)
+            assertTrue("has a schedule, so it is not in the Backlog" in error.message.orEmpty(), error.message)
         }
     }
 

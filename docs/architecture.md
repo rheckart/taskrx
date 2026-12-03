@@ -1,6 +1,9 @@
 # TaskRx Architecture
 
-TaskRx is a native Kotlin Android app that keeps its data in SQLite on the device and syncs it to a self-hosted Convex backend. Sign-in is Clerk. The reasons for this stack are in `docs/specs/kotlin-and-self-hosted-convex.md`. The earlier React Native + Expo app is preserved on the `archive/expo-rn` branch (with the TypeScript domain package `packages/shared` that `apps/android/core` was ported from).
+TaskRx has two native clients sharing one Rust domain core (`packages/core`, crate `taskrx_core`, ADR 0019), backed by a self-hosted Convex deployment on Postgres with Clerk for sign-in:
+
+- **Android (`apps/android`)**: offline-first Kotlin app (Jetpack Compose, Room, AlarmManager, WorkManager) that calls `packages/core` through a pure-JVM UniFFI 0.29 Kotlin facade (`:core`). The reasons for the move from Expo/React Native (`archive/expo-rn`) are in `docs/specs/kotlin-and-self-hosted-convex.md`.
+- **Desktop Companion (`apps/desktop`)**: Linux/Omarchy desktop client built in C++20 and Qt6 Quick (`apps/desktop/qt/`), wired via `taskrx-desktop-ffi` and `taskrx-desktop-service` directly to `packages/core` (ADR 0016, 0019). It shows and answers in memory; the phone stays the sole notification deliverer.
 
 ## High-level diagram
 
@@ -20,14 +23,16 @@ TaskRx is a native Kotlin Android app that keeps its data in SQLite on the devic
 │           │                        │         │  - reminders.{list,create..} │
 │           ▼                        │         │  - reminderInstances.{...}   │
 │  ┌──────────────────────────────┐  │         │  - notices / watchSources    │
-│  │ :core (pure Kotlin/JVM)      │  │         │  - rxnorm.search (Action)    │
-│  │  - schedule + horizons       │  │         │  - mailbox.poll (cron, JMAP) │
-│  │    (64 doses, 32 tasks)      │  │         │                              │
-│  │  - timeline, sweep planner   │  │         │ Clerk JWT verifier:          │
-│  │  - adherence, refill, parser │  │         │  - enforces userId on all    │
-│  │  - conflict rules, retry     │  │         │    reads/writes              │
-│  │  - permission-state          │  │         └──────────────┬───────────────┘
-│  │  - notice dates + proposals  │  │                        │
+│  │ :core (JVM Kotlin facade)    │  │         │  - rxnorm.search (Action)    │
+│  │   └─ UniFFI 0.29 ──────────┐ │  │         │  - mailbox.poll (cron, JMAP) │
+│  │      packages/core (Rust)  │ │  │         │                              │
+│  │  - schedule + horizons     │ │  │         │ Clerk JWT verifier:          │
+│  │    (64 doses, 32 tasks)    │ │  │         │  - enforces userId on all    │
+│  │  - timeline, sweep planner │ │  │         │    reads/writes              │
+│  │  - adherence, refill,      │ │  │         └──────────────┬───────────────┘
+│  │    parser, conflict, retry │ │  │                        │
+│  │  - permission-state,       │ │  │                        │
+│  │    notice dates + proposals│ │  │                        │
 │  └──────────────────────────────┘  │                        │
 │           │                        │                        │
 │           ▼                        │                        │
@@ -61,7 +66,7 @@ TaskRx is a native Kotlin Android app that keeps its data in SQLite on the devic
                                                  Fastmail (api.fastmail.com)
 ```
 
-The app is split into two Gradle modules. `:core` is pure Kotlin/JVM with no Android imports and holds every domain rule; Kover gates it at 100% line and branch coverage. `:app` is the Android application: Room storage, notifications, Compose screens, sign-in and sync. A rule never lives in `:app`.
+Shared pure domain rules live in `packages/core` (`taskrx_core`, Rust, no clock and no I/O). The Android project is split into two Gradle modules: `:core` is pure JVM with no Android imports and acts as a thin Kotlin facade calling generated `uniffi.taskrx_core` bindings over JNA (`libtaskrx_core.so`), with Kover gating the Kotlin facade at 100% line and branch coverage (`uniffi.*` generated glue and `@Serializable` wire-DTO constructors excluded). `:app` is the Android application: Room storage, notifications, Compose screens, sign-in, sync, and packaged ABI libraries in `app/src/main/jniLibs/`. A domain rule never lives in `:app`, and the desktop Companion consumes `packages/core` directly through `apps/desktop/crates/taskrx-desktop-service` and `apps/desktop/crates/taskrx-desktop-ffi` into the C++20/Qt6 Quick UI (`apps/desktop/qt/`).
 
 ## Data-flow rules
 
@@ -360,8 +365,10 @@ Neither half is allowed to be silent. A `blocking` gap (POST_NOTIFICATIONS refus
 
 ## Testing
 
-- `apps/android/core`: JUnit 5 tests run at `TZ=UTC`, with Kover enforcing 100% line and branch coverage on the gated classes (`./gradlew :core:test :core:koverVerify`). They include the DST cases for `core/time/LocalDay.kt`.
-- `apps/android/app`: JVM unit tests with Robolectric and in-memory Room (`./gradlew :app:testDebugUnitTest`). They cover the reschedule diff and which Tier each Kind is armed through, the push worker, the missed sweep's persistence pass, the Adherence and Refill reads, and the permission gate. They never load the Convex native library.
+- `packages/core`: pure Rust domain and contract unit tests (`cd packages/core && cargo test`), including DST edge cases (`time/local_day.rs`).
+- `apps/android/core`: JUnit 5 facade tests run at `TZ=UTC` against the host-built `libtaskrx_core.so` (`:core:buildHostRustCore` + `jna.library.path`), with Kover enforcing 100% line and branch coverage on the Kotlin facade (`./gradlew :core:test :core:koverVerify`, excluding `uniffi.*` generated glue and `@Serializable` wire-DTO classes).
+- `apps/android/app`: JVM unit tests with Robolectric and in-memory Room (`./gradlew :app:testDebugUnitTest`). They load the host `libtaskrx_core.so` (sharing `uniffi.` and `com.sun.jna.` in the parent JVM classloader via `org.robolectric.packagesToNotAcquire`), verify zero-data-loss v1→v4 Room migrations (`SafeMigrationNoDataLossTest`), reschedule diff and Tier arming, push worker retry/dead-letter, missed sweep persistence, Adherence/Refill reads, and permission gates. They never load the Convex native library.
+- `apps/desktop`: Rust workspace tests + clippy (`cd apps/desktop && cargo test && cargo clippy --all-targets -- -D warnings`) and Qt6 offscreen `ctest` suite (`apps/desktop/qt/bin/test`, plus `qmllint`).
 - `packages/convex`: `convex-test` cases run against an in-memory deployment (`npm test`), including the schedule validator's variants and the malformed payloads it must reject, and the mailbox poll end to end against a stubbed JMAP endpoint (watched sender stored, unwatched dropped, replayed poll not stored twice, sentence spans chosen without parsing).
 - `apps/android/scripts/notification-harness.sh`: an adb-driven bash script. `--all` runs the nine local-only cases (killed-app, `setAlarmClock` primitive in use, Doze, exact-alarm-denied fallback, boot reschedule, 30-med stress, weekly schedule, task-Tier delivery, task flood vs dose), `--auth` the signed-in ones, and case 12 is signed-in and excluded from `--all` because it revokes the POST_NOTIFICATIONS grant every other delivery case depends on. Case 14 (`notice_intake`) is signed-in and drives a notice through the real intake: stored, then a duplicate, then a different one stored. It emits JSON to `.omo/evidence/`. See `docs/poc-results.md` for the verdicts and the rig preconditions (the app must be signed out, and cases 3 and 5 need separate invocations because each leaves the keyguard up).
 - The harness deep link `taskrx:///harness/<action>/<id>/<delayMs>/<nonce>` and the code behind it exist only in debug builds (`app/src/debug`). Notifications are local, so the harness works on a fresh install without signing in.
@@ -378,20 +385,15 @@ The gate commands are in the README.
 - **Notification access is a broad permission.** The listener receives every notification; it stores a package name from each, and reads text only from an app the person approved. The Settings copy says so.
 - **The mailbox token** (`JMAP_TOKEN`) is a deployment-wide environment variable, never in the database, and the poll is a no-op without it. One mailbox serves the whole deployment (D15), which the UI states.
 
-## Deferred
+## Implemented companion & deferred items
 
-- iOS. `:core` has no Android imports so Kotlin Multiplatform stays possible.
-- The desktop Companion (`apps/desktop`, Rust on Rune) is decided but not built: it shows and
-  answers, never delivers, and keeps data in memory only (ADR 0016); its rules are a Rust port
-  held to `:core` by golden fixtures (ADR 0017); and two writers need an Instance id derived
-  from its Occurrence (ADR 0018), which changes the phone first. The phone also gains a
-  periodic background pull and a fail-open check at alarm time, so a desktop answer or edit
-  reaches its alarms (ADR 0016).
-- A web client.
-- Drug interaction checking.
-- Push notifications (currently local-only; caregiver alerts via FCM deferred).
-- A forward-to-TaskRx email address for notices; the three intake roads cover where notices
-  arrive (ADR 0014). A per-user mailbox, too — this deployment has one mailbox (D15).
+- **Desktop Companion (`apps/desktop`)**: built on `packages/core` (ADR 0016, 0018, 0019) using `taskrx-desktop-service`, `taskrx-desktop-ffi`, and C++20/Qt6 Quick (`apps/desktop/qt/`). Shows and answers in memory, never delivers notifications, derives occurrence Instance IDs identically (UUIDv5), and syncs alongside the phone's background pull and alarm fire-time check.
+- **Deferred**:
+  - iOS. Shared domain rules live in `packages/core` with UniFFI bindings, keeping a future Swift client straightforward.
+  - A web client.
+  - Drug interaction checking.
+  - Push notifications (currently local-only; caregiver alerts via FCM deferred).
+  - A forward-to-TaskRx email address for notices; the three intake roads cover where notices arrive (ADR 0014). A per-user mailbox, too — this deployment has one mailbox (D15).
 
 ### Taking a medication as needed
 

@@ -1,0 +1,289 @@
+package com.taskrx.core.internal
+
+import com.taskrx.core.notices.DEFAULT_NOTICE_TIME
+import com.taskrx.core.notices.Proposal
+import com.taskrx.core.notices.ProposalRefusal
+import com.taskrx.core.notices.UnreadReason
+import com.taskrx.core.notifications.ArmedNotification
+import com.taskrx.core.notifications.ChannelImportance
+import com.taskrx.core.notifications.Mechanism
+import com.taskrx.core.notifications.NotificationSpec
+import com.taskrx.core.notifications.PermissionGap
+import com.taskrx.core.notifications.PermissionGateInput
+import com.taskrx.core.notifications.PermissionRemedy
+import com.taskrx.core.notifications.PermissionSeverity
+import com.taskrx.core.notifications.PermissionSnapshot
+import com.taskrx.core.notifications.PermissionSnapshotInput
+import com.taskrx.core.notifications.PermissionStatus
+import com.taskrx.core.notifications.RearmCause
+import com.taskrx.core.notifications.TapOutcome
+import com.taskrx.core.notifications.TapTarget
+import com.taskrx.core.notifications.Tier
+import com.taskrx.core.parser.ReminderDraft
+import com.taskrx.core.schedule.ScheduledOccurrence
+import com.taskrx.core.timeline.TimelineRow
+import java.time.LocalDate
+import java.time.LocalTime
+import uniffi.taskrx_core.ArmedNotification as FfiArmedNotification
+import uniffi.taskrx_core.ChannelImportance as FfiChannelImportance
+import uniffi.taskrx_core.FfiLocalDate
+import uniffi.taskrx_core.FfiLocalTime
+import uniffi.taskrx_core.FfiProposal
+import uniffi.taskrx_core.FfiProposalRefusal
+import uniffi.taskrx_core.Mechanism as FfiMechanism
+import uniffi.taskrx_core.NotificationSpec as FfiNotificationSpec
+import uniffi.taskrx_core.PermissionGap as FfiPermissionGap
+import uniffi.taskrx_core.PermissionGateInput as FfiPermissionGateInput
+import uniffi.taskrx_core.PermissionRemedy as FfiPermissionRemedy
+import uniffi.taskrx_core.PermissionSeverity as FfiPermissionSeverity
+import uniffi.taskrx_core.PermissionSnapshot as FfiPermissionSnapshot
+import uniffi.taskrx_core.PermissionSnapshotInput as FfiPermissionSnapshotInput
+import uniffi.taskrx_core.PermissionStatus as FfiPermissionStatus
+import uniffi.taskrx_core.RearmCause as FfiRearmCause
+import uniffi.taskrx_core.Reminder as FfiReminder
+import uniffi.taskrx_core.ReminderDraft as FfiReminderDraft
+import uniffi.taskrx_core.ScheduledOccurrence as FfiScheduledOccurrence
+import uniffi.taskrx_core.TapOutcome as FfiTapOutcome
+import uniffi.taskrx_core.TapTarget as FfiTapTarget
+import uniffi.taskrx_core.Tier as FfiTier
+import uniffi.taskrx_core.TimelineRow as FfiTimelineRow
+import uniffi.taskrx_core.UnreadReason as FfiUnreadReason
+
+internal fun FfiLocalDate.toDomain(): LocalDate = LocalDate.of(year, month, day)
+
+internal fun LocalDate.toFfi(): FfiLocalDate = FfiLocalDate(year, monthValue, dayOfMonth)
+
+internal fun FfiLocalTime.toDomain(): LocalTime = LocalTime.of(hour, minute)
+
+internal fun LocalTime.toFfi(): FfiLocalTime = FfiLocalTime(hour, minute)
+
+internal fun FfiScheduledOccurrence.toDomain(): ScheduledOccurrence =
+    ScheduledOccurrence(
+        occurrenceId = occurrenceId,
+        reminderId = reminderId,
+        name = name,
+        dosage = dosage,
+        fireAt = fireAt,
+    )
+
+internal fun TimelineRow.toFfi(): FfiTimelineRow =
+    FfiTimelineRow(
+        reminderId = reminderId,
+        instanceId = instanceId,
+        name = name,
+        dosage = dosage,
+        kind = kind.toFfi(),
+        scheduledTime = scheduledTime,
+        status = status.toFfi(),
+        snoozedUntil = snoozedUntil,
+        isNext = isNext,
+        completedAt = completedAt,
+    )
+
+internal fun FfiTimelineRow.toDomain(): TimelineRow =
+    TimelineRow(
+        reminderId = reminderId,
+        instanceId = instanceId,
+        name = name,
+        dosage = dosage,
+        kind = kind.toDomain(),
+        scheduledTime = scheduledTime,
+        status = status.toDomain(),
+        snoozedUntil = snoozedUntil,
+        isNext = isNext,
+        completedAt = completedAt,
+    )
+
+internal fun Tier.toFfi(): FfiTier =
+    when (this) {
+        Tier.Medication -> FfiTier.MEDICATION
+        Tier.Task -> FfiTier.TASK
+    }
+
+internal fun FfiTier.toDomain(): Tier =
+    when (this) {
+        FfiTier.MEDICATION -> Tier.Medication
+        FfiTier.TASK -> Tier.Task
+    }
+
+internal fun FfiChannelImportance.toDomain(): ChannelImportance =
+    when (this) {
+        FfiChannelImportance.HIGH -> ChannelImportance.High
+        FfiChannelImportance.DEFAULT -> ChannelImportance.Default
+    }
+
+internal fun FfiMechanism.toDomain(): Mechanism =
+    when (this) {
+        FfiMechanism.ALARM_CLOCK -> Mechanism.AlarmClock
+        FfiMechanism.WORK_REQUEST -> Mechanism.WorkRequest
+    }
+
+internal fun FfiNotificationSpec.toDomain(): NotificationSpec =
+    NotificationSpec(
+        id = id,
+        tier = tier.toDomain(),
+        fireAt = fireAt,
+        title = title,
+        body = body,
+        reminderId = reminderId,
+        scheduledTime = scheduledTime,
+        snoozed = snoozed,
+        asNeeded = asNeeded,
+    )
+
+internal fun NotificationSpec.toFfi(): FfiNotificationSpec =
+    FfiNotificationSpec(
+        id = id,
+        tier = tier.toFfi(),
+        fireAt = fireAt,
+        title = title,
+        body = body,
+        reminderId = reminderId,
+        scheduledTime = scheduledTime,
+        snoozed = snoozed,
+        asNeeded = asNeeded,
+    )
+
+internal fun ArmedNotification.toFfi(): FfiArmedNotification =
+    FfiArmedNotification(id = id, tier = tier.toFfi(), degraded = degraded)
+
+internal fun RearmCause.toFfi(): FfiRearmCause =
+    when (this) {
+        RearmCause.Boot -> FfiRearmCause.BOOT
+        RearmCause.PackageReplaced -> FfiRearmCause.PACKAGE_REPLACED
+        RearmCause.TimeChanged -> FfiRearmCause.TIME_CHANGED
+        RearmCause.ExactAlarmPermissionChanged -> FfiRearmCause.EXACT_ALARM_PERMISSION_CHANGED
+    }
+
+internal fun FfiRearmCause.toDomain(): RearmCause =
+    when (this) {
+        FfiRearmCause.BOOT -> RearmCause.Boot
+        FfiRearmCause.PACKAGE_REPLACED -> RearmCause.PackageReplaced
+        FfiRearmCause.TIME_CHANGED -> RearmCause.TimeChanged
+        FfiRearmCause.EXACT_ALARM_PERMISSION_CHANGED -> RearmCause.ExactAlarmPermissionChanged
+    }
+
+internal fun TapTarget.toFfi(): FfiTapTarget = FfiTapTarget(reminderId, scheduledTime)
+
+internal fun FfiTapTarget.toDomain(): TapTarget = TapTarget(reminderId, scheduledTime)
+
+internal fun TapOutcome.toFfi(): FfiTapOutcome =
+    when (this) {
+        is TapOutcome.Ignored -> FfiTapOutcome.Ignored(action)
+        TapOutcome.NoUsableData -> FfiTapOutcome.NoUsableData
+        is TapOutcome.Navigate -> FfiTapOutcome.Navigate(target.toFfi(), route)
+        is TapOutcome.Open -> FfiTapOutcome.Open(route)
+    }
+
+internal fun FfiTapOutcome.toDomain(): TapOutcome =
+    when (this) {
+        is FfiTapOutcome.Ignored -> TapOutcome.Ignored(action)
+        FfiTapOutcome.NoUsableData -> TapOutcome.NoUsableData
+        is FfiTapOutcome.Navigate -> TapOutcome.Navigate(target.toDomain(), route)
+        is FfiTapOutcome.Open -> TapOutcome.Open(route)
+    }
+
+internal fun PermissionStatus.toFfi(): FfiPermissionStatus =
+    when (this) {
+        PermissionStatus.Authorized -> FfiPermissionStatus.AUTHORIZED
+        PermissionStatus.Denied -> FfiPermissionStatus.DENIED
+        PermissionStatus.Partial -> FfiPermissionStatus.PARTIAL
+        PermissionStatus.Undetermined -> FfiPermissionStatus.UNDETERMINED
+    }
+
+internal fun FfiPermissionStatus.toDomain(): PermissionStatus =
+    when (this) {
+        FfiPermissionStatus.AUTHORIZED -> PermissionStatus.Authorized
+        FfiPermissionStatus.DENIED -> PermissionStatus.Denied
+        FfiPermissionStatus.PARTIAL -> PermissionStatus.Partial
+        FfiPermissionStatus.UNDETERMINED -> PermissionStatus.Undetermined
+    }
+
+internal fun PermissionSnapshotInput.toFfi(): FfiPermissionSnapshotInput =
+    FfiPermissionSnapshotInput(notificationAuthorization, androidAlarm)
+
+internal fun PermissionSnapshot.toFfi(): FfiPermissionSnapshot =
+    FfiPermissionSnapshot(status.toFfi(), notificationGranted, exactAlarmGranted)
+
+internal fun FfiPermissionSnapshot.toDomain(): PermissionSnapshot =
+    PermissionSnapshot(status.toDomain(), notificationGranted, exactAlarmGranted)
+
+internal fun PermissionGateInput.toFfi(): FfiPermissionGateInput =
+    FfiPermissionGateInput(snapshot.toFfi(), asked)
+
+internal fun FfiPermissionSeverity.toDomain(): PermissionSeverity =
+    when (this) {
+        FfiPermissionSeverity.BLOCKING -> PermissionSeverity.Blocking
+        FfiPermissionSeverity.DEGRADED -> PermissionSeverity.Degraded
+    }
+
+internal fun FfiPermissionRemedy.toDomain(): PermissionRemedy =
+    when (this) {
+        FfiPermissionRemedy.REQUEST -> PermissionRemedy.Request
+        FfiPermissionRemedy.NOTIFICATION_SETTINGS -> PermissionRemedy.NotificationSettings
+        FfiPermissionRemedy.ALARM_SETTINGS -> PermissionRemedy.AlarmSettings
+    }
+
+internal fun FfiPermissionGap.toDomain(): PermissionGap =
+    PermissionGap(
+        severity = severity.toDomain(),
+        title = title,
+        body = body,
+        remedy = remedy.toDomain(),
+        remedyLabel = remedyLabel,
+    )
+
+internal fun FfiUnreadReason.toDomain(): UnreadReason =
+    when (this) {
+        FfiUnreadReason.NO_DATE -> UnreadReason.NoDate
+        FfiUnreadReason.AMBIGUOUS -> UnreadReason.Ambiguous
+        FfiUnreadReason.COMPETING -> UnreadReason.Competing
+        FfiUnreadReason.IMPOSSIBLE -> UnreadReason.Impossible
+    }
+
+internal fun FfiProposalRefusal.toDomain(): ProposalRefusal =
+    when (this) {
+        FfiProposalRefusal.NoOccurrence -> ProposalRefusal.NoOccurrence
+        is FfiProposalRefusal.Move -> ProposalRefusal.Move(reason.toDomain())
+    }
+
+internal fun FfiProposal.toDomain(reminder: com.taskrx.core.domain.Reminder): Proposal =
+    Proposal(
+        reminder = reminder,
+        from = from,
+        to = to,
+        date = date.toDomain(),
+        time = time?.toDomain(),
+        matchedText = matchedText,
+        refusal = refusal?.toDomain(),
+    )
+
+internal fun ReminderDraft.toFfi(): FfiReminderDraft =
+    FfiReminderDraft(
+        kind = kind.toFfi(),
+        name = name,
+        schedule = schedule.toFfi(),
+        priority = priority.toFfi(),
+        dosage = dosage,
+        instructions = instructions,
+        pillsRemaining = pillsRemaining,
+        pillsPerDose = pillsPerDose,
+        refillReminderDays = refillReminderDays,
+        rxcui = rxcui,
+        unparsedTokens = unparsedTokens,
+    )
+
+internal fun FfiReminderDraft.toDomain(): ReminderDraft =
+    ReminderDraft(
+        kind = kind.toDomain(),
+        name = name,
+        schedule = schedule.toDomain(),
+        priority = priority.toDomain(),
+        dosage = dosage,
+        instructions = instructions,
+        pillsRemaining = pillsRemaining,
+        pillsPerDose = pillsPerDose,
+        refillReminderDays = refillReminderDays,
+        rxcui = rxcui,
+        unparsedTokens = unparsedTokens,
+    )

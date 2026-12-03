@@ -5,6 +5,7 @@
 # JNA, which reads Structure fields, Callback methods and Library interface methods by name via
 # reflection and calls back into Kotlin from native code, so none of it may be renamed or removed.
 -keep class dev.convex.android.** { *; }
+-keep class uniffi.taskrx_core.** { *; }
 
 # JNA's AAR ships no consumer rules; its native dispatch library (libjnidispatch.so) looks up these
 # classes and their fields and methods by name through JNI.

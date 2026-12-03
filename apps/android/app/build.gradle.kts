@@ -80,6 +80,17 @@ android {
                 // The same zone :core's suite pins, so day-bucketed reads mean the
                 // same thing under test as they do in the shared rules' tests.
                 it.jvmArgs("-Duser.timezone=UTC")
+                it.systemProperty(
+                    "jna.library.path",
+                    project(":core").layout.buildDirectory.dir("rust-host").get().asFile.absolutePath,
+                )
+                // Keep UniFFI/JNA bindings in the parent classloader so multiple
+                // Robolectric sandboxes (e.g. @Config(application = ...)) share the
+                // single registered native callback vtable and handle map.
+                it.systemProperty(
+                    "org.robolectric.packagesToNotAcquire",
+                    "uniffi.,com.sun.jna.",
+                )
             }
         }
     }
@@ -88,6 +99,10 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+}
+
+tasks.withType<Test>().configureEach {
+    dependsOn(":core:buildHostRustCore")
 }
 
 dependencies {
@@ -111,6 +126,7 @@ dependencies {
     ksp(libs.room.compiler)
 
     testImplementation(libs.junit4)
+    testImplementation(libs.jna)
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test.junit4)
     debugImplementation(platform(libs.compose.bom))

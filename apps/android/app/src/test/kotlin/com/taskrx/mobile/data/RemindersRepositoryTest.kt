@@ -22,6 +22,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
@@ -134,8 +135,8 @@ class RemindersRepositoryTest {
             reminder("r1", schedule = monthlyTimes(listOf(1, 15), listOf("09:00")))
 
             assertEquals(
-                """{"type":"monthly","daysOfMonth":[1,15],"times":["09:00"]}""",
-                queuePayloads().single()["schedule"].toString(),
+                Json.parseToJsonElement("""{"type":"monthly","daysOfMonth":[1,15],"times":["09:00"]}"""),
+                queuePayloads().single()["schedule"],
             )
         }
 
@@ -227,7 +228,7 @@ class RemindersRepositoryTest {
                 )
             }
 
-            assertEquals(shapes.values.toList(), payloads().map { it["schedule"].toString() })
+            assertEquals(shapes.values.map(Json::parseToJsonElement), payloads().map { it["schedule"] })
         }
 
     @Test

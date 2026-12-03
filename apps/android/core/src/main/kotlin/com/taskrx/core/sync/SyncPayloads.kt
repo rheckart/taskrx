@@ -1,44 +1,32 @@
 package com.taskrx.core.sync
 
+import com.taskrx.core.domain.InstanceStatus
 import com.taskrx.core.domain.NoticeResolution
 import com.taskrx.core.domain.NoticeRule
 import com.taskrx.core.domain.OccurrenceOverride
 import com.taskrx.core.domain.PauseWindow
 import com.taskrx.core.domain.Priority
 import com.taskrx.core.domain.ReminderKind
-import com.taskrx.core.domain.InstanceStatus
 import com.taskrx.core.domain.ScheduleTimes
 import com.taskrx.core.domain.SourceKind
-import com.taskrx.core.domain.noticeRulesToJson
-import com.taskrx.core.domain.overridesToJson
-import com.taskrx.core.domain.pausesToJson
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonNull
+import com.taskrx.core.internal.ffiCall
+import com.taskrx.core.internal.parseJsonObject
+import com.taskrx.core.internal.toFfi
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
+import uniffi.taskrx_core.SyncInstancePayloadInput
+import uniffi.taskrx_core.SyncNoticePayloadInput
+import uniffi.taskrx_core.SyncReminderPayloadInput
+import uniffi.taskrx_core.SyncWatchSourcePayloadInput
+import uniffi.taskrx_core.instancePayload as ffiInstancePayload
+import uniffi.taskrx_core.noticeDeletePayload as ffiNoticeDeletePayload
+import uniffi.taskrx_core.noticePayload as ffiNoticePayload
+import uniffi.taskrx_core.reminderDeletePayload as ffiReminderDeletePayload
+import uniffi.taskrx_core.reminderPayload as ffiReminderPayload
+import uniffi.taskrx_core.watchSourceDeletePayload as ffiWatchSourceDeletePayload
+import uniffi.taskrx_core.watchSourcePayload as ffiWatchSourcePayload
 
-/**
- * The JSON a `sync_queue` row carries, shaped for what the sync worker pushes into
- * `api.reminders.create/update/delete` and `api.reminderInstances.create/update`
- * (archive/expo-rn:apps/mobile/src/sync/worker.ts `ReminderPayload` / `ReminderInstancePayload`).
- *
- * Every field is always present; "no value to offer" is an explicit JSON `null`, because the worker
- * tests `!== null` before spreading a field into the mutation. For the three
- * server-owned fields (priority, tags, caregiverIds) a null means "leave the
- * server's copy alone", which is why callers pass them only when the caller chose
- * a value.
- *
- * Shared with the desktop Companion (ADR 0017), and pinned with the calls `Push.kt` makes of them
- * by the `push` golden fixtures.
- *
- * `schedule` is the Convex `scheduleTimesValidator` shape (`{ type: "daily", ... }`),
- * not the PascalCase wire JSON the `schedule` column holds: the column is :core's
- * format, this is the server's.
- */
+/** Payload shapes written into `sync_queue`, delegated to `taskrx_core`. */
 object SyncPayloads {
-    /** The Convex shape; the rule is `:core`'s, shared with the desktop Companion. */
     fun scheduleForServer(schedule: ScheduleTimes): JsonObject = scheduleToServer(schedule)
 
     @Suppress("LongParameterList")
@@ -64,40 +52,38 @@ object SyncPayloads {
         overrides: List<OccurrenceOverride>? = null,
         noticeRules: List<NoticeRule>? = null,
     ): JsonObject =
-        buildJsonObject {
-            put("localId", localId)
-            put("userId", userId)
-            put("kind", kind.wire)
-            put("name", name)
-            put("rxcui", rxcui)
-            put("dosage", dosage)
-            put("instructions", instructions)
-            put("schedule", scheduleForServer(schedule))
-            put("priority", priority?.wire)
-            put("tags", if (tags == null) JsonNull else strings(tags))
-            put("pillsRemaining", pillsRemaining)
-            put("pillsPerDose", pillsPerDose)
-            put("refillReminderDays", refillReminderDays)
-            put("caregiverIds", if (caregiverIds == null) JsonNull else strings(caregiverIds))
-            put("active", active)
-            put("createdAt", createdAt)
-            put("updatedAt", updatedAt)
-            // Null leaves the server's windows alone; an empty list clears them.
-            put("pauses", if (pauses == null) JsonNull else pausesToJson(pauses))
-            // Same rule for moved occurrences.
-            put("overrides", if (overrides == null) JsonNull else overridesToJson(overrides))
-            // And for the rules that let a notice be proposed against this Reminder.
-            put("noticeRules", if (noticeRules == null) JsonNull else noticeRulesToJson(noticeRules))
-        }
+        parseJsonObject(
+            ffiCall {
+                ffiReminderPayload(
+                    SyncReminderPayloadInput(
+                        localId = localId,
+                        userId = userId,
+                        kind = kind.toFfi(),
+                        name = name,
+                        rxcui = rxcui,
+                        dosage = dosage,
+                        instructions = instructions,
+                        schedule = schedule.toFfi(),
+                        priority = priority?.toFfi(),
+                        tags = tags,
+                        pillsRemaining = pillsRemaining,
+                        pillsPerDose = pillsPerDose,
+                        refillReminderDays = refillReminderDays,
+                        caregiverIds = caregiverIds,
+                        active = active,
+                        createdAt = createdAt,
+                        updatedAt = updatedAt,
+                        pauses = pauses?.map(PauseWindow::toFfi),
+                        overrides = overrides?.map(OccurrenceOverride::toFfi),
+                        noticeRules = noticeRules?.map(NoticeRule::toFfi),
+                    ),
+                )
+            },
+        )
 
     fun reminderDelete(localId: String, userId: String, deletedAt: Long): JsonObject =
-        buildJsonObject {
-            put("localId", localId)
-            put("userId", userId)
-            put("deletedAt", deletedAt)
-        }
+        parseJsonObject(ffiCall { ffiReminderDeletePayload(localId, userId, deletedAt) })
 
-    /** One notice, as `notices.create` takes it. */
     fun notice(
         localId: String,
         userId: String,
@@ -112,22 +98,27 @@ object SyncPayloads {
         createdAt: Long,
         updatedAt: Long,
     ): JsonObject =
-        buildJsonObject {
-            put("localId", localId)
-            put("userId", userId)
-            put("sourceKind", sourceKind.wire)
-            put("sourceValue", sourceValue)
-            put("title", title)
-            put("sentence", sentence)
-            put("receivedAt", receivedAt)
-            put("externalId", externalId)
-            put("resolution", resolution.wire)
-            put("resolvedAt", resolvedAt)
-            put("createdAt", createdAt)
-            put("updatedAt", updatedAt)
-        }
+        parseJsonObject(
+            ffiCall {
+                ffiNoticePayload(
+                    SyncNoticePayloadInput(
+                        localId = localId,
+                        userId = userId,
+                        sourceKind = sourceKind.toFfi(),
+                        sourceValue = sourceValue,
+                        title = title,
+                        sentence = sentence,
+                        receivedAt = receivedAt,
+                        externalId = externalId,
+                        resolution = resolution.toFfi(),
+                        resolvedAt = resolvedAt,
+                        createdAt = createdAt,
+                        updatedAt = updatedAt,
+                    ),
+                )
+            },
+        )
 
-    /** One watched source, as `watchSources.create` takes it. */
     fun watchSource(
         localId: String,
         userId: String,
@@ -137,31 +128,27 @@ object SyncPayloads {
         createdAt: Long,
         updatedAt: Long,
     ): JsonObject =
-        buildJsonObject {
-            put("localId", localId)
-            put("userId", userId)
-            put("kind", kind.wire)
-            put("value", value)
-            put("label", label)
-            put("createdAt", createdAt)
-            put("updatedAt", updatedAt)
-        }
+        parseJsonObject(
+            ffiCall {
+                ffiWatchSourcePayload(
+                    SyncWatchSourcePayloadInput(
+                        localId = localId,
+                        userId = userId,
+                        kind = kind.toFfi(),
+                        value = value,
+                        label = label,
+                        createdAt = createdAt,
+                        updatedAt = updatedAt,
+                    ),
+                )
+            },
+        )
 
-    /** A notice removal, as `notices.remove` takes it. [convexId] is carried because the local row is gone by then. */
     fun noticeDelete(userId: String, deletedAt: Long, convexId: String? = null): JsonObject =
-        buildJsonObject {
-            put("userId", userId)
-            put("deletedAt", deletedAt)
-            convexId?.let { put("convexId", it) }
-        }
+        parseJsonObject(ffiCall { ffiNoticeDeletePayload(userId, deletedAt, convexId) })
 
-    /** A watched-source removal, as `watchSources.remove` takes it. */
     fun watchSourceDelete(userId: String, deletedAt: Long, convexId: String? = null): JsonObject =
-        buildJsonObject {
-            put("userId", userId)
-            put("deletedAt", deletedAt)
-            convexId?.let { put("convexId", it) }
-        }
+        parseJsonObject(ffiCall { ffiWatchSourceDeletePayload(userId, deletedAt, convexId) })
 
     @Suppress("LongParameterList")
     fun instance(
@@ -178,20 +165,24 @@ object SyncPayloads {
         createdAt: Long,
         updatedAt: Long,
     ): JsonObject =
-        buildJsonObject {
-            put("localId", localId)
-            put("userId", userId)
-            put("reminderId", reminderId)
-            put("reminderKind", reminderKind.wire)
-            put("scheduledTime", scheduledTime)
-            put("status", status.wire)
-            put("completedAt", completedAt)
-            put("snoozedUntil", snoozedUntil)
-            put("snoozeCount", snoozeCount)
-            put("notes", notes)
-            put("createdAt", createdAt)
-            put("updatedAt", updatedAt)
-        }
-
-    private fun strings(values: List<String>): JsonArray = JsonArray(values.map(::JsonPrimitive))
+        parseJsonObject(
+            ffiCall {
+                ffiInstancePayload(
+                    SyncInstancePayloadInput(
+                        localId = localId,
+                        userId = userId,
+                        reminderId = reminderId,
+                        reminderKind = reminderKind.toFfi(),
+                        scheduledTime = scheduledTime,
+                        status = status.toFfi(),
+                        completedAt = completedAt,
+                        snoozedUntil = snoozedUntil,
+                        snoozeCount = snoozeCount,
+                        notes = notes,
+                        createdAt = createdAt,
+                        updatedAt = updatedAt,
+                    ),
+                )
+            },
+        )
 }
