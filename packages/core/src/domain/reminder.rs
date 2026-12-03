@@ -1,36 +1,49 @@
 //! Reminders, Instances, Notices and the lists a Reminder carries, with their JSON shapes.
 //! Kotlin: `core/domain/Reminder.kt`, `Pause.kt`, `OccurrenceOverride.kt`, `Notice.kt`.
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use super::enums::{InstanceStatus, NoticeResolution, Priority, ReminderKind, SourceKind};
 use super::schedule::ScheduleTimes;
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct Reminder {
     pub id: String,
     pub user_id: String,
     pub kind: ReminderKind,
     pub name: String,
+    #[serde(default)]
     pub dosage: Option<String>,
+    #[serde(default)]
     pub instructions: Option<String>,
     pub schedule: ScheduleTimes,
     pub priority: Priority,
+    #[serde(default)]
     pub tags: Vec<String>,
+    #[serde(default)]
     pub pills_remaining: Option<f64>,
+    #[serde(default)]
     pub pills_per_dose: Option<f64>,
+    #[serde(default)]
     pub refill_reminder_days: Option<i32>,
+    #[serde(default)]
     pub caregiver_ids: Vec<String>,
     pub active: bool,
     pub created_at: i64,
     pub updated_at: i64,
+    #[serde(default)]
     pub pauses: Vec<PauseWindow>,
+    #[serde(default)]
     pub overrides: Vec<OccurrenceOverride>,
+    #[serde(default)]
     pub notice_rules: Vec<NoticeRule>,
 }
 
 /// The record of what became of one Occurrence. `reminder_id` is the parent's LOCAL id.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct ReminderInstance {
     pub id: String,
     pub reminder_id: String,
@@ -38,67 +51,86 @@ pub struct ReminderInstance {
     pub reminder_kind: ReminderKind,
     pub scheduled_time: i64,
     pub status: InstanceStatus,
+    #[serde(default)]
     pub completed_at: Option<i64>,
+    #[serde(default)]
     pub snoozed_until: Option<i64>,
+    #[serde(default)]
     pub snooze_count: i32,
+    #[serde(default)]
     pub notes: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct Caregiver {
     pub id: String,
     pub user_id: String,
     pub caregiver_user_id: String,
+    #[serde(default)]
     pub relationship: Option<String>,
     pub notify_for_missed_medication: bool,
     pub notify_for_missed_task: bool,
+    #[serde(default)]
     pub channels: Vec<String>,
+    #[serde(default)]
     pub device_tokens: Vec<String>,
     pub created_at: i64,
 }
 
 /// A span in which a Reminder produces nothing. `until` absent is "until resumed".
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct PauseWindow {
     pub from: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<i64>,
 }
 
 /// One Occurrence moved off its scheduled moment.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct OccurrenceOverride {
     pub from: i64,
     pub to: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice_id: Option<String>,
 }
 
 /// A watched source a notice may be proposed against this Reminder from. Empty `terms`: any notice.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct NoticeRule {
     pub source_kind: SourceKind,
     pub source_value: String,
+    #[serde(default)]
     pub terms: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct Notice {
     pub id: String,
     pub user_id: String,
     pub source_kind: SourceKind,
     pub source_value: String,
     pub title: String,
+    #[serde(default)]
     pub sentence: Option<String>,
     pub received_at: i64,
+    #[serde(default)]
     pub external_id: Option<String>,
     pub resolution: NoticeResolution,
+    #[serde(default)]
     pub resolved_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct WatchedSource {
     pub id: String,
     pub user_id: String,

@@ -21,6 +21,21 @@ macro_rules! wire_enum {
                 match wire { $($wire => Some($name::$variant),)+ _ => None }
             }
         }
+
+        impl serde::Serialize for $name {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_str(self.wire())
+            }
+        }
+
+        impl<'de> serde::Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let raw = String::deserialize(deserializer)?;
+                Self::from_wire(&raw).ok_or_else(|| {
+                    serde::de::Error::custom(format!("Unknown {} value: {raw}", stringify!($name)))
+                })
+            }
+        }
     };
 }
 

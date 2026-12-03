@@ -355,6 +355,17 @@ internal fun FfiNotice.toDomain(): Notice =
         updatedAt = updatedAt,
     )
 
+internal fun WatchedSource.toFfi(): FfiWatchedSource =
+    FfiWatchedSource(
+        id = id,
+        userId = userId,
+        kind = kind.toFfi(),
+        value = value,
+        label = label,
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+    )
+
 internal fun FfiWatchedSource.toDomain(): WatchedSource =
     WatchedSource(
         id = id,

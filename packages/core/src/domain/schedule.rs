@@ -9,19 +9,26 @@ use serde_json::{Map, Value, json};
 use super::reminder::whole;
 
 /// When a Reminder comes due. Times are local `"HH:MM"`; instants are Unix milliseconds.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
 pub enum ScheduleTimes {
     /// Fixed local times every day.
     Daily { times: Vec<String> },
     /// Every `hours` hours from `start_at`.
-    Interval { hours: i32, start_at: i64 },
+    Interval {
+        hours: i32,
+        #[serde(rename = "startAt")]
+        start_at: i64,
+    },
     /// Selected weekdays (Sunday = 0 … Saturday = 6) at fixed local times.
     Weekly {
+        #[serde(rename = "daysOfWeek")]
         days_of_week: Vec<i32>,
         times: Vec<String>,
     },
     /// Selected dates (1..31; a date the month lacks lands on its last day) at fixed local times.
     Monthly {
+        #[serde(rename = "daysOfMonth")]
         days_of_month: Vec<i32>,
         times: Vec<String>,
     },
@@ -31,7 +38,9 @@ pub enum ScheduleTimes {
     None,
     /// Taken when needed: no Occurrences, only how soon the next dose is allowed.
     AsNeeded {
+        #[serde(rename = "minGapMinutes")]
         min_gap_minutes: i32,
+        #[serde(rename = "maxPer24h", default, skip_serializing_if = "Option::is_none")]
         max_per_24h: Option<i32>,
     },
 }

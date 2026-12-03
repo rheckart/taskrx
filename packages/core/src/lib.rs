@@ -11,6 +11,7 @@ pub mod backlog;
 pub mod batch;
 pub mod catchup;
 pub mod domain;
+pub mod events;
 pub mod ffi;
 pub mod notices;
 pub mod notifications;

@@ -2,9 +2,11 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::sync::Arc;
 
 use jiff::civil::{Date, Time};
 use jiff::tz::{Offset, TimeZone};
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::adherence::{ADHERENCE_PERIOD_DAYS, AdherencePeriod, AdherenceStats};
@@ -17,7 +19,12 @@ use crate::domain::{
     DAYS_OF_MONTH, InstanceAction, InstanceStatus, MAX_MOMENT_MS, MoveRefusal, Notice,
     NoticeResolution, NoticeRule, NotificationType, OccurrenceOverride, PauseWindow, Priority,
     Reminder, ReminderAction, ReminderInstance, ReminderKind, ReminderPhase, ScheduleTimes,
-    SourceKind,
+    SourceKind, WatchedSource,
+};
+use crate::events::store::AnswerOccurrenceInput;
+use crate::events::{
+    DomainEvent, EventError, EventStore, Hlc, ImportReport, IngestReport, LegacySnapshot,
+    MasterKey, PushAck, ReminderEventPatch, WireEvent,
 };
 use crate::notices::{
     DEFAULT_NOTICE_HOUR, DEFAULT_NOTICE_MINUTE, MAX_NOTICE_SENTENCES, Proposal, ProposalRefusal,
@@ -2228,4 +2235,596 @@ pub fn undoable_instance_ids(
     Ok(crate::undo::undoable_instance_ids(&rows, &reminders, &tz)
         .into_iter()
         .collect())
+}
+
+// ---- events (E2EE HLC SQLite store) ---------------------------------------------------------
+
+fn event_err_to_ffi(err: EventError) -> TaskRxCoreError {
+    match err {
+        EventError::InvalidArgument(detail) | EventError::InvalidRecoveryKey(detail) => {
+            TaskRxCoreError::InvalidArgument { detail }
+        }
+        EventError::Json(detail) => TaskRxCoreError::InvalidJson { detail },
+        EventError::Crypto(detail)
+        | EventError::Sqlite(detail)
+        | EventError::NotFound(detail)
+        | EventError::InvalidState(detail) => TaskRxCoreError::Rejected { detail },
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiAnswerOccurrenceInput {
+    pub instance_id: String,
+    pub reminder_id: String,
+    pub user_id: String,
+    pub reminder_kind: ReminderKind,
+    pub scheduled_time: i64,
+    pub status: InstanceStatus,
+    pub completed_at: Option<i64>,
+    pub snoozed_until: Option<i64>,
+    pub snooze_count_delta: i32,
+    pub notes: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum FfiPushAckInput {
+    Ack(PushAck),
+    Id(String),
+}
+
+#[uniffi::export]
+pub fn generate_recovery_key() -> String {
+    crate::events::generate_recovery_key()
+}
+
+#[uniffi::export]
+pub fn validate_recovery_key(recovery_key: String) -> bool {
+    crate::events::validate_recovery_key(&recovery_key)
+}
+
+#[uniffi::export]
+pub fn mailbox_pubkey_for_recovery_key(recovery_key: String) -> Result<String, TaskRxCoreError> {
+    crate::events::mailbox_pubkey_for_recovery_key(&recovery_key).map_err(event_err_to_ffi)
+}
+
+#[uniffi::export]
+pub fn seal_notice_envelope_json(
+    recipient_pubkey_b64: String,
+    event_id: String,
+    hlc_wall_ms: i64,
+    hlc_counter: i64,
+    device_id: String,
+    domain_event_json: String,
+) -> Result<String, TaskRxCoreError> {
+    let counter = u32::try_from(hlc_counter).map_err(|_| TaskRxCoreError::InvalidArgument {
+        detail: format!("HLC counter out of range: {hlc_counter}"),
+    })?;
+    let event: DomainEvent = serde_json::from_str(&domain_event_json).map_err(|e| {
+        TaskRxCoreError::InvalidJson {
+            detail: e.to_string(),
+        }
+    })?;
+    let hlc = Hlc {
+        wall_ms: hlc_wall_ms,
+        counter,
+        device_id,
+    };
+    let wire = crate::events::seal_notice_envelope(&recipient_pubkey_b64, &event_id, &hlc, &event)
+        .map_err(event_err_to_ffi)?;
+    serde_json::to_string(&wire).map_err(|e| TaskRxCoreError::InvalidJson {
+        detail: e.to_string(),
+    })
+}
+
+#[derive(uniffi::Object)]
+pub struct FfiEventStore {
+    inner: EventStore,
+}
+
+#[uniffi::export]
+impl FfiEventStore {
+    #[uniffi::constructor]
+    pub fn open(
+        path: String,
+        recovery_key: String,
+        device_id: String,
+    ) -> Result<Arc<Self>, TaskRxCoreError> {
+        let key = MasterKey::from_recovery_key(&recovery_key).map_err(event_err_to_ffi)?;
+        let store = EventStore::open(path, key, device_id).map_err(event_err_to_ffi)?;
+        Ok(Arc::new(Self { inner: store }))
+    }
+
+    #[uniffi::constructor]
+    pub fn open_in_memory(
+        recovery_key: String,
+        device_id: String,
+    ) -> Result<Arc<Self>, TaskRxCoreError> {
+        let key = MasterKey::from_recovery_key(&recovery_key).map_err(event_err_to_ffi)?;
+        let store = EventStore::open_in_memory(key, device_id).map_err(event_err_to_ffi)?;
+        Ok(Arc::new(Self { inner: store }))
+    }
+
+    pub fn mailbox_pubkey_base64(&self) -> Result<String, TaskRxCoreError> {
+        self.inner.mailbox_pubkey_base64().map_err(event_err_to_ffi)
+    }
+
+    pub fn append_events_json(
+        &self,
+        events_json: String,
+        now_ms: i64,
+    ) -> Result<String, TaskRxCoreError> {
+        let events: Vec<DomainEvent> = serde_json::from_str(&events_json).map_err(|e| {
+            TaskRxCoreError::InvalidJson {
+                detail: e.to_string(),
+            }
+        })?;
+        let wires = self
+            .inner
+            .append_local_batch(events, now_ms)
+            .map_err(event_err_to_ffi)?;
+        serde_json::to_string(&wires).map_err(|e| TaskRxCoreError::InvalidJson {
+            detail: e.to_string(),
+        })
+    }
+
+    pub fn create_reminder(
+        &self,
+        reminder: Reminder,
+        rxcui: Option<String>,
+        now_ms: i64,
+    ) -> Result<String, TaskRxCoreError> {
+        let wire = self
+            .inner
+            .append_local(
+                DomainEvent::ReminderCreated {
+                    reminder_id: reminder.id,
+                    user_id: reminder.user_id,
+                    kind: reminder.kind,
+                    name: reminder.name,
+                    rxcui,
+                    dosage: reminder.dosage,
+                    instructions: reminder.instructions,
+                    schedule: reminder.schedule,
+                    priority: reminder.priority,
+                    tags: reminder.tags,
+                    pills_remaining: reminder.pills_remaining,
+                    pills_per_dose: reminder.pills_per_dose,
+                    refill_reminder_days: reminder.refill_reminder_days,
+                    caregiver_ids: reminder.caregiver_ids,
+                    active: reminder.active,
+                    pauses: reminder.pauses,
+                    overrides: reminder.overrides,
+                    notice_rules: reminder.notice_rules,
+                    created_at: reminder.created_at,
+                    updated_at: reminder.updated_at,
+                },
+                now_ms,
+            )
+            .map_err(event_err_to_ffi)?;
+        Ok(wire.event_id)
+    }
+
+    pub fn update_reminder_patch_json(
+        &self,
+        reminder_id: String,
+        patch_json: String,
+        updated_at: i64,
+        now_ms: i64,
+    ) -> Result<String, TaskRxCoreError> {
+        let patch: ReminderEventPatch = serde_json::from_str(&patch_json).map_err(|e| {
+            TaskRxCoreError::InvalidJson {
+                detail: e.to_string(),
+            }
+        })?;
+        let wire = self
+            .inner
+            .append_local(
+                DomainEvent::ReminderFieldUpdated {
+                    reminder_id,
+                    patch,
+                    updated_at,
+                },
+                now_ms,
+            )
+            .map_err(event_err_to_ffi)?;
+        Ok(wire.event_id)
+    }
+
+    pub fn set_supply(
+        &self,
+        reminder_id: String,
+        pills_remaining: Option<f64>,
+        updated_at: i64,
+        now_ms: i64,
+    ) -> Result<String, TaskRxCoreError> {
+        let wire = self
+            .inner
+            .append_local(
+                DomainEvent::SupplySet {
+                    reminder_id,
+                    pills_remaining,
+                    updated_at,
+                },
+                now_ms,
+            )
+            .map_err(event_err_to_ffi)?;
+        Ok(wire.event_id)
+    }
+
+    pub fn answer_occurrence(
+        &self,
+        input: FfiAnswerOccurrenceInput,
+        now_ms: i64,
+    ) -> Result<String, TaskRxCoreError> {
+        let wire = self
+            .inner
+            .answer_occurrence(
+                AnswerOccurrenceInput {
+                    instance_id: input.instance_id,
+                    reminder_id: input.reminder_id,
+                    user_id: input.user_id,
+                    reminder_kind: input.reminder_kind,
+                    scheduled_time: input.scheduled_time,
+                    status: input.status,
+                    completed_at: input.completed_at,
+                    snoozed_until: input.snoozed_until,
+                    snooze_count_delta: input.snooze_count_delta,
+                    notes: input.notes,
+                    created_at: input.created_at,
+                    updated_at: input.updated_at,
+                },
+                now_ms,
+            )
+            .map_err(event_err_to_ffi)?;
+        Ok(wire.event_id)
+    }
+
+    pub fn reopen_occurrence(
+        &self,
+        instance_id: String,
+        updated_at: i64,
+        now_ms: i64,
+    ) -> Result<String, TaskRxCoreError> {
+        let wire = self
+            .inner
+            .reopen_occurrence(&instance_id, updated_at, now_ms)
+            .map_err(event_err_to_ffi)?;
+        Ok(wire.event_id)
+    }
+
+    pub fn record_notice(
+        &self,
+        notice: Notice,
+        now_ms: i64,
+    ) -> Result<String, TaskRxCoreError> {
+        let wire = self
+            .inner
+            .append_local(
+                DomainEvent::NoticeRecorded {
+                    notice_id: notice.id,
+                    user_id: notice.user_id,
+                    source_kind: notice.source_kind,
+                    source_value: notice.source_value,
+                    title: notice.title,
+                    sentence: notice.sentence,
+                    received_at: notice.received_at,
+                    external_id: notice.external_id,
+                    resolution: notice.resolution,
+                    resolved_at: notice.resolved_at,
+                    created_at: notice.created_at,
+                    updated_at: notice.updated_at,
+                },
+                now_ms,
+            )
+            .map_err(event_err_to_ffi)?;
+        Ok(wire.event_id)
+    }
+
+    pub fn resolve_notice(
+        &self,
+        notice_id: String,
+        resolution: NoticeResolution,
+        resolved_at: Option<i64>,
+        updated_at: i64,
+        now_ms: i64,
+    ) -> Result<String, TaskRxCoreError> {
+        let wire = self
+            .inner
+            .append_local(
+                DomainEvent::NoticeResolved {
+                    notice_id,
+                    resolution,
+                    resolved_at,
+                    updated_at,
+                },
+                now_ms,
+            )
+            .map_err(event_err_to_ffi)?;
+        Ok(wire.event_id)
+    }
+
+    pub fn delete_notice(
+        &self,
+        notice_id: String,
+        deleted_at: i64,
+        now_ms: i64,
+    ) -> Result<String, TaskRxCoreError> {
+        let wire = self
+            .inner
+            .append_local(
+                DomainEvent::NoticeDeleted {
+                    notice_id,
+                    deleted_at,
+                },
+                now_ms,
+            )
+            .map_err(event_err_to_ffi)?;
+        Ok(wire.event_id)
+    }
+
+    pub fn upsert_watch_source(
+        &self,
+        source: WatchedSource,
+        now_ms: i64,
+    ) -> Result<String, TaskRxCoreError> {
+        let wire = self
+            .inner
+            .append_local(
+                DomainEvent::WatchedSourceUpserted {
+                    source_id: source.id,
+                    user_id: source.user_id,
+                    kind: source.kind,
+                    value: source.value,
+                    label: source.label,
+                    created_at: source.created_at,
+                    updated_at: source.updated_at,
+                },
+                now_ms,
+            )
+            .map_err(event_err_to_ffi)?;
+        Ok(wire.event_id)
+    }
+
+    pub fn delete_watch_source(
+        &self,
+        source_id: String,
+        deleted_at: i64,
+        now_ms: i64,
+    ) -> Result<String, TaskRxCoreError> {
+        let wire = self
+            .inner
+            .append_local(
+                DomainEvent::WatchedSourceDeleted {
+                    source_id,
+                    deleted_at,
+                },
+                now_ms,
+            )
+            .map_err(event_err_to_ffi)?;
+        Ok(wire.event_id)
+    }
+
+    pub fn adopt_local_user(
+        &self,
+        from_user_id: String,
+        to_user_id: String,
+        now_ms: i64,
+    ) -> Result<String, TaskRxCoreError> {
+        let wire = self
+            .inner
+            .append_local(
+                DomainEvent::LocalUserAdopted {
+                    from_user_id,
+                    to_user_id,
+                },
+                now_ms,
+            )
+            .map_err(event_err_to_ffi)?;
+        Ok(wire.event_id)
+    }
+
+    pub fn ingest_remote_events_json(
+        &self,
+        wire_events_json: String,
+    ) -> Result<IngestReport, TaskRxCoreError> {
+        let wire_events: Vec<WireEvent> = serde_json::from_str(&wire_events_json).map_err(|e| {
+            TaskRxCoreError::InvalidJson {
+                detail: e.to_string(),
+            }
+        })?;
+        self.inner
+            .ingest_remote(&wire_events)
+            .map_err(event_err_to_ffi)
+    }
+
+    pub fn pending_events_json(&self) -> Result<String, TaskRxCoreError> {
+        let pending = self.inner.pending_events().map_err(event_err_to_ffi)?;
+        serde_json::to_string(&pending).map_err(|e| TaskRxCoreError::InvalidJson {
+            detail: e.to_string(),
+        })
+    }
+
+    pub fn pending_count(&self) -> Result<i64, TaskRxCoreError> {
+        let count = self.inner.pending_count().map_err(event_err_to_ffi)?;
+        Ok(i64::try_from(count).unwrap_or(i64::MAX))
+    }
+
+    pub fn mark_pushed_json(&self, acks_json: String) -> Result<i64, TaskRxCoreError> {
+        let inputs: Vec<FfiPushAckInput> = serde_json::from_str(&acks_json).map_err(|e| {
+            TaskRxCoreError::InvalidJson {
+                detail: e.to_string(),
+            }
+        })?;
+        let acks: Vec<PushAck> = inputs
+            .into_iter()
+            .map(|item| match item {
+                FfiPushAckInput::Ack(ack) => ack,
+                FfiPushAckInput::Id(event_id) => PushAck {
+                    event_id,
+                    server_seq: None,
+                },
+            })
+            .collect();
+        let updated = self.inner.mark_pushed(&acks).map_err(event_err_to_ffi)?;
+        Ok(i64::try_from(updated).unwrap_or(i64::MAX))
+    }
+
+    pub fn last_server_seq(&self) -> Result<Option<i64>, TaskRxCoreError> {
+        self.inner.last_server_seq().map_err(event_err_to_ffi)
+    }
+
+    pub fn set_last_server_seq(&self, seq: i64) -> Result<(), TaskRxCoreError> {
+        self.inner.set_last_server_seq(seq).map_err(event_err_to_ffi)
+    }
+
+    pub fn meta_get(&self, key: String) -> Result<Option<String>, TaskRxCoreError> {
+        self.inner.meta_get(&key).map_err(event_err_to_ffi)
+    }
+
+    pub fn meta_set(&self, key: String, value: String) -> Result<(), TaskRxCoreError> {
+        self.inner.meta_set(&key, &value).map_err(event_err_to_ffi)
+    }
+
+    pub fn import_legacy_snapshot_json(
+        &self,
+        snapshot_json: String,
+        now_ms: i64,
+    ) -> Result<ImportReport, TaskRxCoreError> {
+        let snapshot: LegacySnapshot = serde_json::from_str(&snapshot_json).map_err(|e| {
+            TaskRxCoreError::InvalidJson {
+                detail: e.to_string(),
+            }
+        })?;
+        self.inner
+            .import_legacy_snapshot(&snapshot, now_ms)
+            .map_err(event_err_to_ffi)
+    }
+
+    pub fn list_reminders(
+        &self,
+        user_id: String,
+        kind: Option<ReminderKind>,
+        include_inactive: bool,
+    ) -> Result<Vec<Reminder>, TaskRxCoreError> {
+        self.inner
+            .list_reminders(&user_id, kind, include_inactive)
+            .map_err(event_err_to_ffi)
+    }
+
+    pub fn get_reminder(&self, id: String) -> Result<Option<Reminder>, TaskRxCoreError> {
+        self.inner.get_reminder(&id).map_err(event_err_to_ffi)
+    }
+
+    pub fn get_reminder_rxcui(&self, id: String) -> Result<Option<String>, TaskRxCoreError> {
+        self.inner.get_reminder_rxcui(&id).map_err(event_err_to_ffi)
+    }
+
+    pub fn list_instances(
+        &self,
+        user_id: String,
+        reminder_id: Option<String>,
+        reminder_kind: Option<ReminderKind>,
+        since: Option<i64>,
+        until: Option<i64>,
+        status: Option<InstanceStatus>,
+    ) -> Result<Vec<ReminderInstance>, TaskRxCoreError> {
+        self.inner
+            .list_instances(
+                &user_id,
+                reminder_id.as_deref(),
+                reminder_kind,
+                since,
+                until,
+                status,
+            )
+            .map_err(event_err_to_ffi)
+    }
+
+    pub fn get_instance(&self, id: String) -> Result<Option<ReminderInstance>, TaskRxCoreError> {
+        self.inner.get_instance(&id).map_err(event_err_to_ffi)
+    }
+
+    pub fn all_instances_for_occurrence(
+        &self,
+        user_id: String,
+        reminder_id: String,
+        scheduled_time: i64,
+    ) -> Result<Vec<ReminderInstance>, TaskRxCoreError> {
+        self.inner
+            .all_instances_for_occurrence(&user_id, &reminder_id, scheduled_time)
+            .map_err(event_err_to_ffi)
+    }
+
+    pub fn pending_instances_through(
+        &self,
+        user_id: String,
+        through: i64,
+    ) -> Result<Vec<ReminderInstance>, TaskRxCoreError> {
+        self.inner
+            .pending_instances_through(&user_id, through)
+            .map_err(event_err_to_ffi)
+    }
+
+    pub fn last_completed_for(
+        &self,
+        user_id: String,
+        reminder_id: String,
+    ) -> Result<Option<ReminderInstance>, TaskRxCoreError> {
+        self.inner
+            .last_completed_for(&user_id, &reminder_id)
+            .map_err(event_err_to_ffi)
+    }
+
+    pub fn active_answer_event_ids(
+        &self,
+        instance_id: String,
+    ) -> Result<Vec<String>, TaskRxCoreError> {
+        self.inner
+            .active_answer_event_ids(&instance_id)
+            .map_err(event_err_to_ffi)
+    }
+
+    pub fn list_notices(
+        &self,
+        user_id: String,
+        resolution: Option<NoticeResolution>,
+    ) -> Result<Vec<Notice>, TaskRxCoreError> {
+        self.inner
+            .list_notices(&user_id, resolution)
+            .map_err(event_err_to_ffi)
+    }
+
+    pub fn get_notice(&self, id: String) -> Result<Option<Notice>, TaskRxCoreError> {
+        self.inner.get_notice(&id).map_err(event_err_to_ffi)
+    }
+
+    pub fn find_notice_by_external_id(
+        &self,
+        user_id: String,
+        external_id: String,
+    ) -> Result<Option<Notice>, TaskRxCoreError> {
+        self.inner
+            .find_notice_by_external_id(&user_id, &external_id)
+            .map_err(event_err_to_ffi)
+    }
+
+    pub fn list_watch_sources(
+        &self,
+        user_id: String,
+    ) -> Result<Vec<WatchedSource>, TaskRxCoreError> {
+        self.inner
+            .list_watch_sources(&user_id)
+            .map_err(event_err_to_ffi)
+    }
+
+    pub fn get_watch_source(&self, id: String) -> Result<Option<WatchedSource>, TaskRxCoreError> {
+        self.inner.get_watch_source(&id).map_err(event_err_to_ffi)
+    }
+
+    pub fn watched_emails(&self, user_id: String) -> Result<Vec<String>, TaskRxCoreError> {
+        self.inner.watched_emails(&user_id).map_err(event_err_to_ffi)
+    }
 }
