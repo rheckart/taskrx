@@ -1,11 +1,13 @@
 node_modules
 dist
-.expo
-.convex
+build
+target
+.gradle
+.kotlin
 *.log
 .DS_Store
 coverage
 .omo/
 docs/
-# Golden fixtures are compared byte for byte by :core:test; never reformat them.
-apps/android/core/golden/
+# Golden fixtures are compared by tests; never reformat them.
+packages/core/tests/fixtures/

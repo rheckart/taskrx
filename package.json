@@ -3,25 +3,19 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Combined task and medication reminder app: Convex functions (packages/convex), a self-hosted Convex deployment (infra/convex), and the Kotlin Android app (apps/android, built with Gradle)",
+  "description": "Offline-first medication and task reminders: unified Rust domain core (packages/core), self-hosted E2EE relay (apps/relay, infra/relay), Android app (apps/android), and Qt6 desktop Companion (apps/desktop)",
   "license": "MIT",
-  "workspaces": [
-    "packages/*"
-  ],
   "engines": {
     "node": ">=18.0.0"
   },
   "scripts": {
-    "build": "npm run --workspaces --if-present build",
-    "typecheck": "npm run --workspaces --if-present typecheck",
-    "test": "npm run --workspaces --if-present test",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
-    "format": "prettier --write .",
-    "format:check": "prettier --check .",
+    "format": "prettier --write README.md AGENTS.md CLAUDE.md CONTEXT.md package.json tsconfig.base.json *.config.js",
+    "format:check": "prettier --check README.md AGENTS.md CLAUDE.md CONTEXT.md package.json tsconfig.base.json *.config.js",
     "prepare": "husky",
     "verify:harness": "apps/android/scripts/verify-harness-guards.sh",
-    "verify": "npm run typecheck && npm run lint && npm test && npm run verify:harness"
+    "verify": "npm run verify:harness && { [ ! -x node_modules/.bin/prettier ] || npm run format:check; } && { [ ! -x node_modules/.bin/eslint ] || npm run lint; }"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",

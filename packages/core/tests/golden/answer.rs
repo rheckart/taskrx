@@ -9,9 +9,8 @@ use taskrx_core::snooze::{
     DEFAULT_SNOOZE_MINUTES, SNOOZE_CHOICES_MINUTES, can_pick_a_time_today, reschedule_instant,
     snooze_minutes_or_default, snooze_until,
 };
-use taskrx_core::sync::server_schedule::{schedule_from_server, schedule_to_server};
-
 use super::domain::instances;
+use super::fixture_docs::{schedule_from_fixture, schedule_to_fixture};
 use super::schedule::reminder;
 use super::{Outcome, field, int, text, unknown_call, zone};
 
@@ -21,7 +20,7 @@ pub fn case(input: &Value) -> Outcome {
             let Some(ScheduleTimes::AsNeeded {
                 min_gap_minutes,
                 max_per_24h,
-            }) = schedule_from_server(Some(field(input, "schedule")?))
+            }) = schedule_from_fixture(Some(field(input, "schedule")?))
             else {
                 return Err("not an as-needed schedule".into());
             };
@@ -47,7 +46,7 @@ pub fn case(input: &Value) -> Outcome {
         "asNeededOf" => Ok(as_needed_of(&reminder(field(input, "reminder")?)?).map_or(
             Value::Null,
             |(min_gap_minutes, max_per_24h)| {
-                schedule_to_server(&ScheduleTimes::AsNeeded {
+                schedule_to_fixture(&ScheduleTimes::AsNeeded {
                     min_gap_minutes,
                     max_per_24h,
                 })

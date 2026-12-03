@@ -1,14 +1,15 @@
 # TaskRx for Android (Kotlin)
 
-The Kotlin app. It replaced the Expo app, which is preserved on the `archive/expo-rn` branch. Plan: `docs/specs/kotlin-and-self-hosted-convex.md`.
+The Kotlin app. It replaced the Expo app, which is preserved on the `archive/expo-rn` branch.
 Two Gradle modules:
 
 - `:core` - pure JVM Kotlin facade delegating every domain rule (parser, schedule, adherence,
-  refill, sweep, notification delivery, sync conflict, retry policy, the Convex call shapes) to
-  `packages/core` (`libtaskrx_core.so`) via UniFFI 0.29 (`uniffi.taskrx_core`). Gated at 100% line
-  and branch coverage on the Kotlin facade by Kover (excluding generated `uniffi.*` glue and
-  `@Serializable` wire-DTO classes). A rule never lives in `:app`.
-- `:app` - the Android application: Room storage, notifications, Compose screens, sign-in, sync, and
+  refill, sweep, notification delivery, sync conflict, retry policy, E2EE `EventStore` and
+  `RecoveryKeys`) to `packages/core` (`libtaskrx_core.so`) via UniFFI 0.29 (`uniffi.taskrx_core`).
+  Gated at 100% line and branch coverage on the Kotlin facade by Kover (excluding generated
+  `uniffi.*` glue). A rule never lives in `:app`.
+- `:app` - the Android application: `EventStore` repositories, non-destructive Room v4 migrator,
+  `MasterKeyStore`, notifications, Compose screens, passwordless Relay sign-in, HTTP/SSE sync, and
   packaged `libtaskrx_core.so` ABI libraries (`arm64-v8a`, `armeabi-v7a`, `x86_64`) in
   `app/src/main/jniLibs/`.
 
@@ -16,9 +17,7 @@ Requirements: JDK 17, the Android SDK (`sdk.dir` in `local.properties`), `compil
 (Android 13), and Cargo/rustc (used by `:core:buildHostRustCore` to build the host `.so` for JVM and
 Robolectric tests). Regenerating UniFFI bindings and Android `jniLibs/` via
 `packages/core/scripts/build-uniffi.sh` also requires the Android NDK (`27.2.12479018`) and Rust
-Android targets (`aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android`). The
-Convex client library needs 26; 33 was chosen so every device has the notification permission prompt
-and the exact-alarm permission, and the app carries no code for older releases.
+Android targets (`aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android`).
 
 ## Build
 
@@ -37,31 +36,24 @@ channels (`medication_reminders`, `task_reminders`) and their per-user overrides
 
     ./gradlew :core:test :core:koverVerify :app:testDebugUnitTest :app:assembleDebug
 
-This is the gate. `:app` tests are JVM unit tests (Robolectric, in-memory Room); nothing needs a
-device or emulator. They never load the Convex native library: Robolectric runs
-`TestTaskRxApplication`, which builds a local-only graph whatever `local.properties` says.
+This is the gate. `:app` tests are JVM unit tests (Robolectric, in-memory `EventStore` + Room v1–v4
+migration tests); nothing needs a device or emulator. Robolectric runs `TestTaskRxApplication`, which
+builds a local-only graph whatever `local.properties` says.
 
 ## Configuration
 
-Two values, read at build time from `apps/android/local.properties` (gitignored) or, failing that,
-from environment variables of the same name, into `BuildConfig`:
+Read at build time from `apps/android/local.properties` (gitignored) or, failing that, from an
+environment variable of the same name, into `BuildConfig`:
 
-    CONVEX_URL=http://10.0.2.2:3220
-    CLERK_PUBLISHABLE_KEY=pk_test_...
+    RELAY_URL=http://10.0.2.2:8080
 
-- `CONVEX_URL` - the Convex deployment. `http://10.0.2.2:3220` is the host machine's self-hosted
-  backend (`infra/convex`, port 3220) as seen from the Android emulator. For a physical phone use the
-  machine's LAN IP and see "Point the app at it" in `infra/convex/README.md` (it applies here
-  too), or `adb reverse tcp:3220 tcp:3220` and `http://127.0.0.1:3220`. Release builds refuse
-  cleartext HTTP; only the debug manifest allows it, so a release build needs an `https://` URL.
-- `CLERK_PUBLISHABLE_KEY` - the same Clerk application the Expo app used
-  (it was `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY` in the old app). Its instance needs a JWT template
-  named `convex` (the deployment's `auth.config.ts` expects `applicationID: "convex"`) and email
-  code as a sign-in strategy.
+- `RELAY_URL` - the self-hosted `taskrx-relay` endpoint (`infra/relay`, port 8080). `http://10.0.2.2:8080`
+  reaches the host machine from the Android emulator; for a physical phone use the machine's LAN IP
+  or `adb reverse tcp:8080 tcp:8080` with `http://127.0.0.1:8080`. Release builds refuse cleartext
+  HTTP; only the debug manifest allows it, so a release build needs an `https://` URL.
 
-If either is empty the build is **local-only**: no sign-in screen, no sync, one fixed local user,
-drug search says it needs a connection. Both must be set for sign-in and sync. Changing them needs a
-rebuild; a stale build is the usual cause of "it is still offline".
+If `RELAY_URL` is empty the build is **local-only**: no sign-in screen, no sync, one fixed local
+user (`local-user`), drug search uses offline mode. Changing `RELAY_URL` requires a rebuild.
 
 ## Release build
 
@@ -77,12 +69,10 @@ The keep rules the libraries do not ship themselves are in `app/proguard-rules.p
 - The upload keystore is `~/.taskrx-keys/taskrx-upload.jks` (alias `taskrx-upload`), outside the repo.
   **Back it up** (and its password) somewhere safe. If it is lost, Play will not accept updates to
   the app. Check the signature with `apksigner verify --print-certs <apk>`.
-- Release builds refuse cleartext HTTP (only the debug manifest allows it), so `CONVEX_URL` must be
+- Release builds refuse cleartext HTTP (only the debug manifest allows it), so `RELAY_URL` must be
   an `https://` URL for a release build to sync.
-- A passing `assembleRelease` does not prove R8 kept what the reflection-heavy libraries need
-  (convex-mobile over JNA, Clerk, Room, kotlinx.serialization). A missing keep rule shows up as a
-  crash at run time. Install the release APK and exercise sign-in, sync and a reminder before
-  trusting it.
+- A passing `assembleRelease` does not prove R8 kept what UniFFI/JNA and `kotlinx.serialization`
+  need. Install the release APK and exercise sign-in, sync, and a reminder before trusting it.
 
 ## Releasing to a phone (Obtainium)
 
@@ -97,23 +87,17 @@ debug build installed must uninstall it once: the debug and upload keys differ.
 
 ## Sign-in and sync
 
-- Email passcode sign-in and sign-up (`ui/auth`), over the Clerk Android SDK (`auth/ClerkAuthGateway`).
-  Signed out with a key configured, the only screen is sign-in; signed in, the day. The header carries
-  the sync badge (synced / pending / syncing / offline / error) and the Today screen a Sign out.
-- The Clerk user id is the local `userId` and the Convex `subject`; local rows written signed out
-  (user `local-user`) are not pushed.
-- Convex is given the Clerk `convex` JWT template token (`auth/ConvexAuth.kt`). The published
-  `com.clerk:clerk-convex-kotlin` was not used: it requests the default session token, which has no
-  `aud: convex` claim.
-- Push (`sync/PushWorker`): drains `sync_queue` oldest first, on foreground and when connectivity
-  returns; one drain at a time; backoff 1s to 30s; dead-letter on the fifth failure.
-- Pull (`sync/PullSync`): live subscriptions to `reminders.list` and `reminderInstances.list`,
-  merged by `:core`'s conflict rules (the local row wins ties; a local Completed is never overwritten).
-- Drug search calls the server's `rxnorm.search` action (`sync/ConvexDrugSearch`).
-- Everything the sync code needs from the Convex library goes through `sync/ConvexGateway`, which the
-  tests fake.
-
-Real sign-in needs a person with an inbox for the emailed code; it is checked by hand.
+- Passwordless email OTP sign-in and Recovery Key (`TRXK-...`) import (`auth/RelayAuthGateway`,
+  `ui/auth`). Signed out with `RELAY_URL` configured, the user can sign in or continue offline;
+  signed in, `LocalAdoption` adopts pre-sign-in `local-user` rows and the header carries the sync
+  badge (`synced` / `pending` / `syncing` / `offline` / `error`).
+- Secrets (`deviceId`, `TRXK-...` Master Recovery Key, Bearer session `{ token, userId, email }`)
+  live in `MasterKeyStore`, sealed with a non-exportable AES-256-GCM key in `AndroidKeyStore`.
+- Sync (`sync/RelaySyncCoordinator`): pushes unpushed encrypted `WireEvent`s (`POST /v1/events`),
+  pulls missed deltas (`GET /v1/events`), keeps an SSE delta stream (`GET /v1/stream`), publishes
+  the X25519 `mailbox_pubkey` + watched email senders (`PUT /v1/mailbox/config`), and runs a
+  periodic 15-minute `BackgroundPullWorker`.
+- Drug search queries the Relay's RxNorm proxy (`GET /v1/rxnorm/search`, `sync/RelayDrugSearch`).
 
 ## Device harness (debug builds only)
 
@@ -126,9 +110,7 @@ one. The harness works signed out against the local user. Its signed-in cases (8
 
 Cases 15-19 (`--fire`) check the fire-time check (ADR 0016): answered elsewhere stays quiet,
 offline posts, a slow server posts at the bound, a process killed mid-check is posted by the
-backup alarm, and two doses at one minute offline both post within one bound. They run on an **emulator only** (they refuse anything else) against the local
-deployment: start `npx convex dev` in `packages/convex`, build with
-`./gradlew :app:assembleDebug -PCONVEX_URL=http://127.0.0.1:3210` (the property wins over
-`local.properties` for that build only), install, and sign in. A development Clerk instance
-accepts `+clerk_test` addresses with the code `424242`; when sign-ups are restricted, create the
-user through Clerk's Backend API first.
+backup alarm, and two doses at one minute offline both post within one bound. They run on an
+**emulator only** against a local `taskrx-relay` instance: start `taskrx-relay` in `apps/relay` (or
+`infra/relay`), build with `./gradlew :app:assembleDebug -PRELAY_URL=http://127.0.0.1:8080`,
+install, and sign in.

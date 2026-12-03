@@ -62,16 +62,7 @@ kover {
                 classes("com.taskrx.core.*")
             }
             excludes {
-                classes(
-                    "uniffi.*",
-                    // Convex wire-JSON DTOs annotated @Serializable carry compiler-generated
-                    // SerializationConstructorMarker bitmask branches; their decoders and
-                    // converters live on ServerDocs / ServerDocsKt and remain 100% gated.
-                    "com.taskrx.core.sync.ServerReminder*",
-                    "com.taskrx.core.sync.ServerInstance*",
-                    "com.taskrx.core.sync.ServerNotice*",
-                    "com.taskrx.core.sync.ServerWatchedSource*",
-                )
+                classes("uniffi.*")
             }
         }
 

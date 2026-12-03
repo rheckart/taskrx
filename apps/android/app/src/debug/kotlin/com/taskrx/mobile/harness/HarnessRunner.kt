@@ -8,6 +8,7 @@ import com.taskrx.core.domain.ScheduleTimes
 import com.taskrx.core.domain.SourceKind
 import com.taskrx.core.domain.dailyTimes
 import com.taskrx.core.domain.onceTimes
+import com.taskrx.core.domain.scheduleToEventJson
 import com.taskrx.core.domain.weeklyTimes
 import com.taskrx.core.events.EventStore
 import com.taskrx.core.notifications.MAX_MEDICATION_TRIGGERS
@@ -15,7 +16,6 @@ import com.taskrx.core.notifications.MAX_TASK_TRIGGERS
 import com.taskrx.core.notifications.PermissionSnapshotInput
 import com.taskrx.core.notifications.derivePermissionStatus
 import com.taskrx.core.notifications.taskIdPrefixFor
-import com.taskrx.core.sync.SyncPayloads
 import com.taskrx.mobile.data.Clock
 import com.taskrx.mobile.data.CreateReminderInput
 import com.taskrx.mobile.data.CreateWatchedSourceInput
@@ -224,7 +224,7 @@ class HarnessRunner(private val deps: HarnessDeps) {
                                 put("value", RIG_TAG)
                             },
                         )
-                        put("schedule", SyncPayloads.scheduleForServer(schedule))
+                        put("schedule", scheduleToEventJson(schedule))
                         put("active", true)
                     }.toString()
                 store.updateReminderPatchJson(id, patchJson, createdAt, createdAt)

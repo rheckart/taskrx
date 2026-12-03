@@ -9,8 +9,8 @@ import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.ScheduleTimes
 import com.taskrx.core.domain.addPause
 import com.taskrx.core.domain.resumePause
+import com.taskrx.core.domain.scheduleToEventJson
 import com.taskrx.core.events.EventStore
-import com.taskrx.core.sync.SyncPayloads
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -162,7 +162,7 @@ class RemindersRepository(
             putPatchString("rxcui", patch.rxcui)
             putPatchString("dosage", patch.dosage)
             putPatchString("instructions", patch.instructions)
-            patch.schedule?.let { put("schedule", SyncPayloads.scheduleForServer(it)) }
+            patch.schedule?.let { put("schedule", scheduleToEventJson(it)) }
             patch.priority?.let { put("priority", it.wire) }
             patch.tags?.let { tags -> put("tags", stringsArray(tags)) }
             putPatchDouble("pillsPerDose", patch.pillsPerDose)

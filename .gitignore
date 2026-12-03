@@ -8,11 +8,6 @@ dist/
 build/
 *.tsbuildinfo
 
-
-# Convex
-.convex/
-# packages/convex/convex/_generated is committed (see api.d.ts header)
-
 # OMO planning workspace (evidence artifacts only — plans and drafts are tracked)
 # Must exclude the CONTENTS, not the directory: git does not descend into an
 # excluded directory, so `.omo/evidence/` would make the negation below
@@ -92,8 +87,9 @@ local.properties
 *.aab
 .kotlin/
 
-# Self-hosted Convex secrets and database dumps
-infra/convex/.env
-infra/convex/backups/
-infra/convex/.env.*
-!infra/convex/.env.example
+# Self-hosted E2EE Relay secrets, local data, and database backups
+infra/relay/.env
+infra/relay/.env.*
+!infra/relay/.env.example
+infra/relay/backups/
+infra/relay/data/

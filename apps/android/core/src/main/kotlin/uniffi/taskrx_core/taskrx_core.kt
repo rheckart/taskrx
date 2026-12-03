@@ -1219,66 +1219,6 @@ internal open class UniffiVTableCallbackInterfaceFfiIdGenerator(
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 // For large crates we prevent `MethodTooLargeException` (see #2340)
 // N.B. the name of the extension is very misleading, since it is 
 // rather `InterfaceTooLargeException`, caused by too many methods 
@@ -1364,8 +1304,6 @@ fun uniffi_taskrx_core_checksum_func_catch_up_window_ms(
 ): Short
 fun uniffi_taskrx_core_checksum_func_compute_adherence(
 ): Short
-fun uniffi_taskrx_core_checksum_func_convex_function_name(
-): Short
 fun uniffi_taskrx_core_checksum_func_days_of_month_max(
 ): Short
 fun uniffi_taskrx_core_checksum_func_days_of_month_min(
@@ -1406,25 +1344,15 @@ fun uniffi_taskrx_core_checksum_func_instance_action_from_wire(
 ): Short
 fun uniffi_taskrx_core_checksum_func_instance_action_wire(
 ): Short
-fun uniffi_taskrx_core_checksum_func_instance_create_call(
-): Short
 fun uniffi_taskrx_core_checksum_func_instance_id_for(
 ): Short
 fun uniffi_taskrx_core_checksum_func_instance_id_namespace(
-): Short
-fun uniffi_taskrx_core_checksum_func_instance_payload(
 ): Short
 fun uniffi_taskrx_core_checksum_func_instance_status_from_wire(
 ): Short
 fun uniffi_taskrx_core_checksum_func_instance_status_wire(
 ): Short
-fun uniffi_taskrx_core_checksum_func_instance_to_pulled(
-): Short
-fun uniffi_taskrx_core_checksum_func_instance_to_pulled_with(
-): Short
 fun uniffi_taskrx_core_checksum_func_instance_transition_problem(
-): Short
-fun uniffi_taskrx_core_checksum_func_instance_update_call(
 ): Short
 fun uniffi_taskrx_core_checksum_func_instant_at_parts(
 ): Short
@@ -1500,14 +1428,6 @@ fun uniffi_taskrx_core_checksum_func_next_occurrences(
 ): Short
 fun uniffi_taskrx_core_checksum_func_normalize_source_value(
 ): Short
-fun uniffi_taskrx_core_checksum_func_notice_create_call(
-): Short
-fun uniffi_taskrx_core_checksum_func_notice_delete_call(
-): Short
-fun uniffi_taskrx_core_checksum_func_notice_delete_payload(
-): Short
-fun uniffi_taskrx_core_checksum_func_notice_payload(
-): Short
 fun uniffi_taskrx_core_checksum_func_notice_resolution_from_wire(
 ): Short
 fun uniffi_taskrx_core_checksum_func_notice_resolution_wire(
@@ -1519,10 +1439,6 @@ fun uniffi_taskrx_core_checksum_func_notice_rules_to_json(
 fun uniffi_taskrx_core_checksum_func_notice_sentences(
 ): Short
 fun uniffi_taskrx_core_checksum_func_notice_text(
-): Short
-fun uniffi_taskrx_core_checksum_func_notice_to_pulled(
-): Short
-fun uniffi_taskrx_core_checksum_func_notice_update_call(
 ): Short
 fun uniffi_taskrx_core_checksum_func_notification_auth_authorized(
 ): Short
@@ -1543,8 +1459,6 @@ fun uniffi_taskrx_core_checksum_func_occurrence_options_around(
 fun uniffi_taskrx_core_checksum_func_overrides_from_json(
 ): Short
 fun uniffi_taskrx_core_checksum_func_overrides_to_json(
-): Short
-fun uniffi_taskrx_core_checksum_func_parent_local_ids(
 ): Short
 fun uniffi_taskrx_core_checksum_func_parse_notice_terms(
 ): Short
@@ -1614,21 +1528,11 @@ fun uniffi_taskrx_core_checksum_func_reminder_action_wire(
 ): Short
 fun uniffi_taskrx_core_checksum_func_reminder_actions(
 ): Short
-fun uniffi_taskrx_core_checksum_func_reminder_create_call(
-): Short
-fun uniffi_taskrx_core_checksum_func_reminder_delete_call(
-): Short
-fun uniffi_taskrx_core_checksum_func_reminder_delete_payload(
-): Short
 fun uniffi_taskrx_core_checksum_func_reminder_kind_from_wire(
 ): Short
 fun uniffi_taskrx_core_checksum_func_reminder_kind_wire(
 ): Short
-fun uniffi_taskrx_core_checksum_func_reminder_payload(
-): Short
 fun uniffi_taskrx_core_checksum_func_reminder_phase(
-): Short
-fun uniffi_taskrx_core_checksum_func_reminder_update_call(
 ): Short
 fun uniffi_taskrx_core_checksum_func_reschedule_instant(
 ): Short
@@ -1638,9 +1542,7 @@ fun uniffi_taskrx_core_checksum_func_resume_pause(
 ): Short
 fun uniffi_taskrx_core_checksum_func_rule_matches(
 ): Short
-fun uniffi_taskrx_core_checksum_func_schedule_from_server(
-): Short
-fun uniffi_taskrx_core_checksum_func_schedule_to_server(
+fun uniffi_taskrx_core_checksum_func_schedule_to_event_json(
 ): Short
 fun uniffi_taskrx_core_checksum_func_seal_notice_envelope_json(
 ): Short
@@ -1651,16 +1553,6 @@ fun uniffi_taskrx_core_checksum_func_select_medication_horizon(
 fun uniffi_taskrx_core_checksum_func_select_task_horizon(
 ): Short
 fun uniffi_taskrx_core_checksum_func_serialize_schedule_times(
-): Short
-fun uniffi_taskrx_core_checksum_func_server_instances_to_pulled(
-): Short
-fun uniffi_taskrx_core_checksum_func_server_notices_to_pulled(
-): Short
-fun uniffi_taskrx_core_checksum_func_server_reminder_to_pulled(
-): Short
-fun uniffi_taskrx_core_checksum_func_server_reminders_to_pulled(
-): Short
-fun uniffi_taskrx_core_checksum_func_server_watched_sources_to_pulled(
 ): Short
 fun uniffi_taskrx_core_checksum_func_should_apply_remote_reminder_instance(
 ): Short
@@ -1739,18 +1631,6 @@ fun uniffi_taskrx_core_checksum_func_unprojectable_reason_wire(
 fun uniffi_taskrx_core_checksum_func_unread_reason_wire(
 ): Short
 fun uniffi_taskrx_core_checksum_func_validate_recovery_key(
-): Short
-fun uniffi_taskrx_core_checksum_func_watch_source_create_call(
-): Short
-fun uniffi_taskrx_core_checksum_func_watch_source_delete_call(
-): Short
-fun uniffi_taskrx_core_checksum_func_watch_source_delete_payload(
-): Short
-fun uniffi_taskrx_core_checksum_func_watch_source_payload(
-): Short
-fun uniffi_taskrx_core_checksum_func_watch_source_update_call(
-): Short
-fun uniffi_taskrx_core_checksum_func_watched_source_to_pulled(
 ): Short
 fun uniffi_taskrx_core_checksum_func_with_kind(
 ): Short
@@ -2044,8 +1924,6 @@ fun uniffi_taskrx_core_fn_func_catch_up_window_ms(uniffi_out_err: UniffiRustCall
 ): Long
 fun uniffi_taskrx_core_fn_func_compute_adherence(`instances`: RustBuffer.ByValue,`fromMs`: Long,`toMs`: Long,`zoneId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
-fun uniffi_taskrx_core_fn_func_convex_function_name(`func`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_days_of_month_max(uniffi_out_err: UniffiRustCallStatus, 
 ): Int
 fun uniffi_taskrx_core_fn_func_days_of_month_min(uniffi_out_err: UniffiRustCallStatus, 
@@ -2086,25 +1964,15 @@ fun uniffi_taskrx_core_fn_func_instance_action_from_wire(`wire`: RustBuffer.ByVa
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_instance_action_wire(`action`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
-fun uniffi_taskrx_core_fn_func_instance_create_call(`payloadJson`: RustBuffer.ByValue,`parentConvexId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_instance_id_for(`reminderId`: RustBuffer.ByValue,`scheduledTime`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_instance_id_namespace(uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-fun uniffi_taskrx_core_fn_func_instance_payload(`input`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_instance_status_from_wire(`wire`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_instance_status_wire(`status`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
-fun uniffi_taskrx_core_fn_func_instance_to_pulled(`doc`: RustBuffer.ByValue,`localReminderId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-fun uniffi_taskrx_core_fn_func_instance_to_pulled_with(`doc`: RustBuffer.ByValue,`parents`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_instance_transition_problem(`from`: RustBuffer.ByValue,`to`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-fun uniffi_taskrx_core_fn_func_instance_update_call(`payloadJson`: RustBuffer.ByValue,`convexId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_instant_at_parts(`date`: RustBuffer.ByValue,`hour`: Int,`minute`: Int,`second`: Int,`millisecond`: Int,`zoneId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Long
@@ -2180,14 +2048,6 @@ fun uniffi_taskrx_core_fn_func_next_occurrences(`reminder`: RustBuffer.ByValue,`
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_normalize_source_value(`kind`: RustBuffer.ByValue,`raw`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
-fun uniffi_taskrx_core_fn_func_notice_create_call(`payloadJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-fun uniffi_taskrx_core_fn_func_notice_delete_call(`convexId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-fun uniffi_taskrx_core_fn_func_notice_delete_payload(`userId`: RustBuffer.ByValue,`deletedAt`: Long,`convexId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-fun uniffi_taskrx_core_fn_func_notice_payload(`input`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_notice_resolution_from_wire(`wire`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_notice_resolution_wire(`resolution`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -2199,10 +2059,6 @@ fun uniffi_taskrx_core_fn_func_notice_rules_to_json(`rules`: RustBuffer.ByValue,
 fun uniffi_taskrx_core_fn_func_notice_sentences(`body`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_notice_text(`notice`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-fun uniffi_taskrx_core_fn_func_notice_to_pulled(`doc`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-fun uniffi_taskrx_core_fn_func_notice_update_call(`payloadJson`: RustBuffer.ByValue,`convexId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_notification_auth_authorized(uniffi_out_err: UniffiRustCallStatus, 
 ): Int
@@ -2223,8 +2079,6 @@ fun uniffi_taskrx_core_fn_func_occurrence_options_around(`reminder`: RustBuffer.
 fun uniffi_taskrx_core_fn_func_overrides_from_json(`json`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_overrides_to_json(`overrides`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-fun uniffi_taskrx_core_fn_func_parent_local_ids(`listJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_parse_notice_terms(`text`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -2294,21 +2148,11 @@ fun uniffi_taskrx_core_fn_func_reminder_action_wire(`action`: RustBuffer.ByValue
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_reminder_actions(`reminder`: RustBuffer.ByValue,`phase`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
-fun uniffi_taskrx_core_fn_func_reminder_create_call(`payloadJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-fun uniffi_taskrx_core_fn_func_reminder_delete_call(`convexId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-fun uniffi_taskrx_core_fn_func_reminder_delete_payload(`localId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,`deletedAt`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_reminder_kind_from_wire(`wire`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_reminder_kind_wire(`kind`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
-fun uniffi_taskrx_core_fn_func_reminder_payload(`input`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_reminder_phase(`reminder`: RustBuffer.ByValue,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-fun uniffi_taskrx_core_fn_func_reminder_update_call(`payloadJson`: RustBuffer.ByValue,`convexId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_reschedule_instant(`now`: Long,`hour`: Long,`minute`: Long,`zoneId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -2318,9 +2162,7 @@ fun uniffi_taskrx_core_fn_func_resume_pause(`windows`: RustBuffer.ByValue,`now`:
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_rule_matches(`rule`: RustBuffer.ByValue,`notice`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
-fun uniffi_taskrx_core_fn_func_schedule_from_server(`json`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-fun uniffi_taskrx_core_fn_func_schedule_to_server(`schedule`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_taskrx_core_fn_func_schedule_to_event_json(`schedule`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_seal_notice_envelope_json(`recipientPubkeyB64`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`hlcWallMs`: Long,`hlcCounter`: Long,`deviceId`: RustBuffer.ByValue,`domainEventJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -2331,16 +2173,6 @@ fun uniffi_taskrx_core_fn_func_select_medication_horizon(`reminders`: RustBuffer
 fun uniffi_taskrx_core_fn_func_select_task_horizon(`reminders`: RustBuffer.ByValue,`fromMs`: Long,`maxTotal`: Long,`zoneId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_serialize_schedule_times(`schedule`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-fun uniffi_taskrx_core_fn_func_server_instances_to_pulled(`listJson`: RustBuffer.ByValue,`parents`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-fun uniffi_taskrx_core_fn_func_server_notices_to_pulled(`listJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-fun uniffi_taskrx_core_fn_func_server_reminder_to_pulled(`docJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-fun uniffi_taskrx_core_fn_func_server_reminders_to_pulled(`listJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-fun uniffi_taskrx_core_fn_func_server_watched_sources_to_pulled(`listJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_should_apply_remote_reminder_instance(`local`: RustBuffer.ByValue,`remote`: RustBuffer.ByValue,`localHasUnpushedChange`: Byte,uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
@@ -2420,18 +2252,6 @@ fun uniffi_taskrx_core_fn_func_unread_reason_wire(`reason`: RustBuffer.ByValue,u
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_validate_recovery_key(`recoveryKey`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
-fun uniffi_taskrx_core_fn_func_watch_source_create_call(`payloadJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-fun uniffi_taskrx_core_fn_func_watch_source_delete_call(`convexId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-fun uniffi_taskrx_core_fn_func_watch_source_delete_payload(`userId`: RustBuffer.ByValue,`deletedAt`: Long,`convexId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-fun uniffi_taskrx_core_fn_func_watch_source_payload(`input`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-fun uniffi_taskrx_core_fn_func_watch_source_update_call(`payloadJson`: RustBuffer.ByValue,`convexId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-fun uniffi_taskrx_core_fn_func_watched_source_to_pulled(`doc`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_with_kind(`draft`: RustBuffer.ByValue,`kind`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_with_name(`draft`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -2671,9 +2491,6 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_taskrx_core_checksum_func_compute_adherence() != 9012.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_taskrx_core_checksum_func_convex_function_name() != 61375.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
     if (lib.uniffi_taskrx_core_checksum_func_days_of_month_max() != 16498.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2734,16 +2551,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_taskrx_core_checksum_func_instance_action_wire() != 37011.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_taskrx_core_checksum_func_instance_create_call() != 58673.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
     if (lib.uniffi_taskrx_core_checksum_func_instance_id_for() != 25783.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_func_instance_id_namespace() != 49422.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_taskrx_core_checksum_func_instance_payload() != 57361.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_func_instance_status_from_wire() != 37821.toShort()) {
@@ -2752,16 +2563,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_taskrx_core_checksum_func_instance_status_wire() != 18226.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_taskrx_core_checksum_func_instance_to_pulled() != 54708.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_taskrx_core_checksum_func_instance_to_pulled_with() != 35984.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
     if (lib.uniffi_taskrx_core_checksum_func_instance_transition_problem() != 5606.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_taskrx_core_checksum_func_instance_update_call() != 44627.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_func_instant_at_parts() != 12949.toShort()) {
@@ -2875,18 +2677,6 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_taskrx_core_checksum_func_normalize_source_value() != 50676.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_taskrx_core_checksum_func_notice_create_call() != 62036.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_taskrx_core_checksum_func_notice_delete_call() != 41912.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_taskrx_core_checksum_func_notice_delete_payload() != 19011.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_taskrx_core_checksum_func_notice_payload() != 29289.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
     if (lib.uniffi_taskrx_core_checksum_func_notice_resolution_from_wire() != 24851.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2903,12 +2693,6 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_func_notice_text() != 24937.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_taskrx_core_checksum_func_notice_to_pulled() != 20024.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_taskrx_core_checksum_func_notice_update_call() != 7154.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_func_notification_auth_authorized() != 46377.toShort()) {
@@ -2939,9 +2723,6 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_func_overrides_to_json() != 56406.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_taskrx_core_checksum_func_parent_local_ids() != 6534.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_func_parse_notice_terms() != 29565.toShort()) {
@@ -3046,28 +2827,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_taskrx_core_checksum_func_reminder_actions() != 54674.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_taskrx_core_checksum_func_reminder_create_call() != 61012.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_taskrx_core_checksum_func_reminder_delete_call() != 20053.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_taskrx_core_checksum_func_reminder_delete_payload() != 34332.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
     if (lib.uniffi_taskrx_core_checksum_func_reminder_kind_from_wire() != 65192.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_func_reminder_kind_wire() != 39010.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_taskrx_core_checksum_func_reminder_payload() != 63388.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
     if (lib.uniffi_taskrx_core_checksum_func_reminder_phase() != 10077.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_taskrx_core_checksum_func_reminder_update_call() != 4538.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_func_reschedule_instant() != 57780.toShort()) {
@@ -3082,10 +2848,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_taskrx_core_checksum_func_rule_matches() != 59320.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_taskrx_core_checksum_func_schedule_from_server() != 24716.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_taskrx_core_checksum_func_schedule_to_server() != 63437.toShort()) {
+    if (lib.uniffi_taskrx_core_checksum_func_schedule_to_event_json() != 36455.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_func_seal_notice_envelope_json() != 30432.toShort()) {
@@ -3101,21 +2864,6 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_func_serialize_schedule_times() != 48473.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_taskrx_core_checksum_func_server_instances_to_pulled() != 55500.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_taskrx_core_checksum_func_server_notices_to_pulled() != 13974.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_taskrx_core_checksum_func_server_reminder_to_pulled() != 21952.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_taskrx_core_checksum_func_server_reminders_to_pulled() != 30676.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_taskrx_core_checksum_func_server_watched_sources_to_pulled() != 16895.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_func_should_apply_remote_reminder_instance() != 39426.toShort()) {
@@ -3233,24 +2981,6 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_func_validate_recovery_key() != 17883.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_taskrx_core_checksum_func_watch_source_create_call() != 32726.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_taskrx_core_checksum_func_watch_source_delete_call() != 58084.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_taskrx_core_checksum_func_watch_source_delete_payload() != 54984.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_taskrx_core_checksum_func_watch_source_payload() != 33461.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_taskrx_core_checksum_func_watch_source_update_call() != 17231.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_taskrx_core_checksum_func_watched_source_to_pulled() != 33341.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_func_with_kind() != 64514.toShort()) {
@@ -5208,38 +4938,6 @@ public object FfiConverterTypeFfiProposal: FfiConverterRustBuffer<FfiProposal> {
 
 
 
-data class FfiPushCall (
-    val `function`: kotlin.String, 
-    val `argsJson`: kotlin.String
-) {
-    
-    companion object
-}
-
-/**
- * @suppress
- */
-public object FfiConverterTypeFfiPushCall: FfiConverterRustBuffer<FfiPushCall> {
-    override fun read(buf: ByteBuffer): FfiPushCall {
-        return FfiPushCall(
-            FfiConverterString.read(buf),
-            FfiConverterString.read(buf),
-        )
-    }
-
-    override fun allocationSize(value: FfiPushCall) = (
-            FfiConverterString.allocationSize(value.`function`) +
-            FfiConverterString.allocationSize(value.`argsJson`)
-    )
-
-    override fun write(value: FfiPushCall, buf: ByteBuffer) {
-            FfiConverterString.write(value.`function`, buf)
-            FfiConverterString.write(value.`argsJson`, buf)
-    }
-}
-
-
-
 data class FfiTimelineSlot (
     val `scheduledTime`: kotlin.Long, 
     val `rows`: List<TimelineRow>
@@ -5908,138 +5606,6 @@ public object FfiConverterTypePhraseReading: FfiConverterRustBuffer<PhraseReadin
 
 
 
-data class PulledNotice (
-    val `notice`: Notice, 
-    val `convexId`: kotlin.String
-) {
-    
-    companion object
-}
-
-/**
- * @suppress
- */
-public object FfiConverterTypePulledNotice: FfiConverterRustBuffer<PulledNotice> {
-    override fun read(buf: ByteBuffer): PulledNotice {
-        return PulledNotice(
-            FfiConverterTypeNotice.read(buf),
-            FfiConverterString.read(buf),
-        )
-    }
-
-    override fun allocationSize(value: PulledNotice) = (
-            FfiConverterTypeNotice.allocationSize(value.`notice`) +
-            FfiConverterString.allocationSize(value.`convexId`)
-    )
-
-    override fun write(value: PulledNotice, buf: ByteBuffer) {
-            FfiConverterTypeNotice.write(value.`notice`, buf)
-            FfiConverterString.write(value.`convexId`, buf)
-    }
-}
-
-
-
-data class PulledReminder (
-    val `reminder`: Reminder, 
-    val `convexId`: kotlin.String, 
-    val `rxcui`: kotlin.String?
-) {
-    
-    companion object
-}
-
-/**
- * @suppress
- */
-public object FfiConverterTypePulledReminder: FfiConverterRustBuffer<PulledReminder> {
-    override fun read(buf: ByteBuffer): PulledReminder {
-        return PulledReminder(
-            FfiConverterTypeReminder.read(buf),
-            FfiConverterString.read(buf),
-            FfiConverterOptionalString.read(buf),
-        )
-    }
-
-    override fun allocationSize(value: PulledReminder) = (
-            FfiConverterTypeReminder.allocationSize(value.`reminder`) +
-            FfiConverterString.allocationSize(value.`convexId`) +
-            FfiConverterOptionalString.allocationSize(value.`rxcui`)
-    )
-
-    override fun write(value: PulledReminder, buf: ByteBuffer) {
-            FfiConverterTypeReminder.write(value.`reminder`, buf)
-            FfiConverterString.write(value.`convexId`, buf)
-            FfiConverterOptionalString.write(value.`rxcui`, buf)
-    }
-}
-
-
-
-data class PulledReminderInstance (
-    val `instance`: ReminderInstance, 
-    val `convexId`: kotlin.String
-) {
-    
-    companion object
-}
-
-/**
- * @suppress
- */
-public object FfiConverterTypePulledReminderInstance: FfiConverterRustBuffer<PulledReminderInstance> {
-    override fun read(buf: ByteBuffer): PulledReminderInstance {
-        return PulledReminderInstance(
-            FfiConverterTypeReminderInstance.read(buf),
-            FfiConverterString.read(buf),
-        )
-    }
-
-    override fun allocationSize(value: PulledReminderInstance) = (
-            FfiConverterTypeReminderInstance.allocationSize(value.`instance`) +
-            FfiConverterString.allocationSize(value.`convexId`)
-    )
-
-    override fun write(value: PulledReminderInstance, buf: ByteBuffer) {
-            FfiConverterTypeReminderInstance.write(value.`instance`, buf)
-            FfiConverterString.write(value.`convexId`, buf)
-    }
-}
-
-
-
-data class PulledWatchedSource (
-    val `source`: WatchedSource, 
-    val `convexId`: kotlin.String
-) {
-    
-    companion object
-}
-
-/**
- * @suppress
- */
-public object FfiConverterTypePulledWatchedSource: FfiConverterRustBuffer<PulledWatchedSource> {
-    override fun read(buf: ByteBuffer): PulledWatchedSource {
-        return PulledWatchedSource(
-            FfiConverterTypeWatchedSource.read(buf),
-            FfiConverterString.read(buf),
-        )
-    }
-
-    override fun allocationSize(value: PulledWatchedSource) = (
-            FfiConverterTypeWatchedSource.allocationSize(value.`source`) +
-            FfiConverterString.allocationSize(value.`convexId`)
-    )
-
-    override fun write(value: PulledWatchedSource, buf: ByteBuffer) {
-            FfiConverterTypeWatchedSource.write(value.`source`, buf)
-            FfiConverterString.write(value.`convexId`, buf)
-    }
-}
-
-
-
 data class RefillReconciliation (
     val `raise`: List<Reminder>, 
     val `retire`: List<Reminder>
@@ -6433,217 +5999,6 @@ public object FfiConverterTypeScheduledOccurrence: FfiConverterRustBuffer<Schedu
 
 
 
-data class ServerInstance (
-    val `id`: kotlin.String, 
-    val `localId`: kotlin.String, 
-    val `userId`: kotlin.String, 
-    /**
-     * The PARENT's server id, not its local id.
-     */
-    val `reminderId`: kotlin.String, 
-    val `reminderKind`: kotlin.String, 
-    val `scheduledTime`: kotlin.Double, 
-    val `status`: kotlin.String, 
-    val `completedAt`: kotlin.Double?, 
-    val `snoozedUntil`: kotlin.Double?, 
-    val `snoozeCount`: kotlin.Double, 
-    val `notes`: kotlin.String?, 
-    val `createdAt`: kotlin.Double, 
-    val `updatedAt`: kotlin.Double
-) {
-    
-    companion object
-}
-
-/**
- * @suppress
- */
-public object FfiConverterTypeServerInstance: FfiConverterRustBuffer<ServerInstance> {
-    override fun read(buf: ByteBuffer): ServerInstance {
-        return ServerInstance(
-            FfiConverterString.read(buf),
-            FfiConverterString.read(buf),
-            FfiConverterString.read(buf),
-            FfiConverterString.read(buf),
-            FfiConverterString.read(buf),
-            FfiConverterDouble.read(buf),
-            FfiConverterString.read(buf),
-            FfiConverterOptionalDouble.read(buf),
-            FfiConverterOptionalDouble.read(buf),
-            FfiConverterDouble.read(buf),
-            FfiConverterOptionalString.read(buf),
-            FfiConverterDouble.read(buf),
-            FfiConverterDouble.read(buf),
-        )
-    }
-
-    override fun allocationSize(value: ServerInstance) = (
-            FfiConverterString.allocationSize(value.`id`) +
-            FfiConverterString.allocationSize(value.`localId`) +
-            FfiConverterString.allocationSize(value.`userId`) +
-            FfiConverterString.allocationSize(value.`reminderId`) +
-            FfiConverterString.allocationSize(value.`reminderKind`) +
-            FfiConverterDouble.allocationSize(value.`scheduledTime`) +
-            FfiConverterString.allocationSize(value.`status`) +
-            FfiConverterOptionalDouble.allocationSize(value.`completedAt`) +
-            FfiConverterOptionalDouble.allocationSize(value.`snoozedUntil`) +
-            FfiConverterDouble.allocationSize(value.`snoozeCount`) +
-            FfiConverterOptionalString.allocationSize(value.`notes`) +
-            FfiConverterDouble.allocationSize(value.`createdAt`) +
-            FfiConverterDouble.allocationSize(value.`updatedAt`)
-    )
-
-    override fun write(value: ServerInstance, buf: ByteBuffer) {
-            FfiConverterString.write(value.`id`, buf)
-            FfiConverterString.write(value.`localId`, buf)
-            FfiConverterString.write(value.`userId`, buf)
-            FfiConverterString.write(value.`reminderId`, buf)
-            FfiConverterString.write(value.`reminderKind`, buf)
-            FfiConverterDouble.write(value.`scheduledTime`, buf)
-            FfiConverterString.write(value.`status`, buf)
-            FfiConverterOptionalDouble.write(value.`completedAt`, buf)
-            FfiConverterOptionalDouble.write(value.`snoozedUntil`, buf)
-            FfiConverterDouble.write(value.`snoozeCount`, buf)
-            FfiConverterOptionalString.write(value.`notes`, buf)
-            FfiConverterDouble.write(value.`createdAt`, buf)
-            FfiConverterDouble.write(value.`updatedAt`, buf)
-    }
-}
-
-
-
-data class ServerNotice (
-    val `id`: kotlin.String, 
-    val `localId`: kotlin.String, 
-    val `userId`: kotlin.String, 
-    val `sourceKind`: kotlin.String, 
-    val `sourceValue`: kotlin.String, 
-    val `title`: kotlin.String, 
-    val `sentence`: kotlin.String?, 
-    val `receivedAt`: kotlin.Double, 
-    val `externalId`: kotlin.String?, 
-    val `resolution`: kotlin.String, 
-    val `resolvedAt`: kotlin.Double?, 
-    val `createdAt`: kotlin.Double, 
-    val `updatedAt`: kotlin.Double
-) {
-    
-    companion object
-}
-
-/**
- * @suppress
- */
-public object FfiConverterTypeServerNotice: FfiConverterRustBuffer<ServerNotice> {
-    override fun read(buf: ByteBuffer): ServerNotice {
-        return ServerNotice(
-            FfiConverterString.read(buf),
-            FfiConverterString.read(buf),
-            FfiConverterString.read(buf),
-            FfiConverterString.read(buf),
-            FfiConverterString.read(buf),
-            FfiConverterString.read(buf),
-            FfiConverterOptionalString.read(buf),
-            FfiConverterDouble.read(buf),
-            FfiConverterOptionalString.read(buf),
-            FfiConverterString.read(buf),
-            FfiConverterOptionalDouble.read(buf),
-            FfiConverterDouble.read(buf),
-            FfiConverterDouble.read(buf),
-        )
-    }
-
-    override fun allocationSize(value: ServerNotice) = (
-            FfiConverterString.allocationSize(value.`id`) +
-            FfiConverterString.allocationSize(value.`localId`) +
-            FfiConverterString.allocationSize(value.`userId`) +
-            FfiConverterString.allocationSize(value.`sourceKind`) +
-            FfiConverterString.allocationSize(value.`sourceValue`) +
-            FfiConverterString.allocationSize(value.`title`) +
-            FfiConverterOptionalString.allocationSize(value.`sentence`) +
-            FfiConverterDouble.allocationSize(value.`receivedAt`) +
-            FfiConverterOptionalString.allocationSize(value.`externalId`) +
-            FfiConverterString.allocationSize(value.`resolution`) +
-            FfiConverterOptionalDouble.allocationSize(value.`resolvedAt`) +
-            FfiConverterDouble.allocationSize(value.`createdAt`) +
-            FfiConverterDouble.allocationSize(value.`updatedAt`)
-    )
-
-    override fun write(value: ServerNotice, buf: ByteBuffer) {
-            FfiConverterString.write(value.`id`, buf)
-            FfiConverterString.write(value.`localId`, buf)
-            FfiConverterString.write(value.`userId`, buf)
-            FfiConverterString.write(value.`sourceKind`, buf)
-            FfiConverterString.write(value.`sourceValue`, buf)
-            FfiConverterString.write(value.`title`, buf)
-            FfiConverterOptionalString.write(value.`sentence`, buf)
-            FfiConverterDouble.write(value.`receivedAt`, buf)
-            FfiConverterOptionalString.write(value.`externalId`, buf)
-            FfiConverterString.write(value.`resolution`, buf)
-            FfiConverterOptionalDouble.write(value.`resolvedAt`, buf)
-            FfiConverterDouble.write(value.`createdAt`, buf)
-            FfiConverterDouble.write(value.`updatedAt`, buf)
-    }
-}
-
-
-
-data class ServerWatchedSource (
-    val `id`: kotlin.String, 
-    val `localId`: kotlin.String, 
-    val `userId`: kotlin.String, 
-    val `kind`: kotlin.String, 
-    val `value`: kotlin.String, 
-    val `label`: kotlin.String, 
-    val `createdAt`: kotlin.Double, 
-    val `updatedAt`: kotlin.Double
-) {
-    
-    companion object
-}
-
-/**
- * @suppress
- */
-public object FfiConverterTypeServerWatchedSource: FfiConverterRustBuffer<ServerWatchedSource> {
-    override fun read(buf: ByteBuffer): ServerWatchedSource {
-        return ServerWatchedSource(
-            FfiConverterString.read(buf),
-            FfiConverterString.read(buf),
-            FfiConverterString.read(buf),
-            FfiConverterString.read(buf),
-            FfiConverterString.read(buf),
-            FfiConverterString.read(buf),
-            FfiConverterDouble.read(buf),
-            FfiConverterDouble.read(buf),
-        )
-    }
-
-    override fun allocationSize(value: ServerWatchedSource) = (
-            FfiConverterString.allocationSize(value.`id`) +
-            FfiConverterString.allocationSize(value.`localId`) +
-            FfiConverterString.allocationSize(value.`userId`) +
-            FfiConverterString.allocationSize(value.`kind`) +
-            FfiConverterString.allocationSize(value.`value`) +
-            FfiConverterString.allocationSize(value.`label`) +
-            FfiConverterDouble.allocationSize(value.`createdAt`) +
-            FfiConverterDouble.allocationSize(value.`updatedAt`)
-    )
-
-    override fun write(value: ServerWatchedSource, buf: ByteBuffer) {
-            FfiConverterString.write(value.`id`, buf)
-            FfiConverterString.write(value.`localId`, buf)
-            FfiConverterString.write(value.`userId`, buf)
-            FfiConverterString.write(value.`kind`, buf)
-            FfiConverterString.write(value.`value`, buf)
-            FfiConverterString.write(value.`label`, buf)
-            FfiConverterDouble.write(value.`createdAt`, buf)
-            FfiConverterDouble.write(value.`updatedAt`, buf)
-    }
-}
-
-
-
 /**
  * A suggested moment read out of shared text, for pre-filling the "Once" schedule picker.
  */
@@ -6674,306 +6029,6 @@ public object FfiConverterTypeSharedMoment: FfiConverterRustBuffer<SharedMoment>
     override fun write(value: SharedMoment, buf: ByteBuffer) {
             FfiConverterLong.write(value.`at`, buf)
             FfiConverterString.write(value.`matchedText`, buf)
-    }
-}
-
-
-
-data class SyncInstancePayloadInput (
-    val `localId`: kotlin.String, 
-    val `userId`: kotlin.String, 
-    val `reminderId`: kotlin.String, 
-    val `reminderKind`: ReminderKind, 
-    val `scheduledTime`: kotlin.Long, 
-    val `status`: InstanceStatus, 
-    val `completedAt`: kotlin.Long?, 
-    val `snoozedUntil`: kotlin.Long?, 
-    val `snoozeCount`: kotlin.Int, 
-    val `notes`: kotlin.String?, 
-    val `createdAt`: kotlin.Long, 
-    val `updatedAt`: kotlin.Long
-) {
-    
-    companion object
-}
-
-/**
- * @suppress
- */
-public object FfiConverterTypeSyncInstancePayloadInput: FfiConverterRustBuffer<SyncInstancePayloadInput> {
-    override fun read(buf: ByteBuffer): SyncInstancePayloadInput {
-        return SyncInstancePayloadInput(
-            FfiConverterString.read(buf),
-            FfiConverterString.read(buf),
-            FfiConverterString.read(buf),
-            FfiConverterTypeReminderKind.read(buf),
-            FfiConverterLong.read(buf),
-            FfiConverterTypeInstanceStatus.read(buf),
-            FfiConverterOptionalLong.read(buf),
-            FfiConverterOptionalLong.read(buf),
-            FfiConverterInt.read(buf),
-            FfiConverterOptionalString.read(buf),
-            FfiConverterLong.read(buf),
-            FfiConverterLong.read(buf),
-        )
-    }
-
-    override fun allocationSize(value: SyncInstancePayloadInput) = (
-            FfiConverterString.allocationSize(value.`localId`) +
-            FfiConverterString.allocationSize(value.`userId`) +
-            FfiConverterString.allocationSize(value.`reminderId`) +
-            FfiConverterTypeReminderKind.allocationSize(value.`reminderKind`) +
-            FfiConverterLong.allocationSize(value.`scheduledTime`) +
-            FfiConverterTypeInstanceStatus.allocationSize(value.`status`) +
-            FfiConverterOptionalLong.allocationSize(value.`completedAt`) +
-            FfiConverterOptionalLong.allocationSize(value.`snoozedUntil`) +
-            FfiConverterInt.allocationSize(value.`snoozeCount`) +
-            FfiConverterOptionalString.allocationSize(value.`notes`) +
-            FfiConverterLong.allocationSize(value.`createdAt`) +
-            FfiConverterLong.allocationSize(value.`updatedAt`)
-    )
-
-    override fun write(value: SyncInstancePayloadInput, buf: ByteBuffer) {
-            FfiConverterString.write(value.`localId`, buf)
-            FfiConverterString.write(value.`userId`, buf)
-            FfiConverterString.write(value.`reminderId`, buf)
-            FfiConverterTypeReminderKind.write(value.`reminderKind`, buf)
-            FfiConverterLong.write(value.`scheduledTime`, buf)
-            FfiConverterTypeInstanceStatus.write(value.`status`, buf)
-            FfiConverterOptionalLong.write(value.`completedAt`, buf)
-            FfiConverterOptionalLong.write(value.`snoozedUntil`, buf)
-            FfiConverterInt.write(value.`snoozeCount`, buf)
-            FfiConverterOptionalString.write(value.`notes`, buf)
-            FfiConverterLong.write(value.`createdAt`, buf)
-            FfiConverterLong.write(value.`updatedAt`, buf)
-    }
-}
-
-
-
-data class SyncNoticePayloadInput (
-    val `localId`: kotlin.String, 
-    val `userId`: kotlin.String, 
-    val `sourceKind`: SourceKind, 
-    val `sourceValue`: kotlin.String, 
-    val `title`: kotlin.String, 
-    val `sentence`: kotlin.String?, 
-    val `receivedAt`: kotlin.Long, 
-    val `externalId`: kotlin.String?, 
-    val `resolution`: NoticeResolution, 
-    val `resolvedAt`: kotlin.Long?, 
-    val `createdAt`: kotlin.Long, 
-    val `updatedAt`: kotlin.Long
-) {
-    
-    companion object
-}
-
-/**
- * @suppress
- */
-public object FfiConverterTypeSyncNoticePayloadInput: FfiConverterRustBuffer<SyncNoticePayloadInput> {
-    override fun read(buf: ByteBuffer): SyncNoticePayloadInput {
-        return SyncNoticePayloadInput(
-            FfiConverterString.read(buf),
-            FfiConverterString.read(buf),
-            FfiConverterTypeSourceKind.read(buf),
-            FfiConverterString.read(buf),
-            FfiConverterString.read(buf),
-            FfiConverterOptionalString.read(buf),
-            FfiConverterLong.read(buf),
-            FfiConverterOptionalString.read(buf),
-            FfiConverterTypeNoticeResolution.read(buf),
-            FfiConverterOptionalLong.read(buf),
-            FfiConverterLong.read(buf),
-            FfiConverterLong.read(buf),
-        )
-    }
-
-    override fun allocationSize(value: SyncNoticePayloadInput) = (
-            FfiConverterString.allocationSize(value.`localId`) +
-            FfiConverterString.allocationSize(value.`userId`) +
-            FfiConverterTypeSourceKind.allocationSize(value.`sourceKind`) +
-            FfiConverterString.allocationSize(value.`sourceValue`) +
-            FfiConverterString.allocationSize(value.`title`) +
-            FfiConverterOptionalString.allocationSize(value.`sentence`) +
-            FfiConverterLong.allocationSize(value.`receivedAt`) +
-            FfiConverterOptionalString.allocationSize(value.`externalId`) +
-            FfiConverterTypeNoticeResolution.allocationSize(value.`resolution`) +
-            FfiConverterOptionalLong.allocationSize(value.`resolvedAt`) +
-            FfiConverterLong.allocationSize(value.`createdAt`) +
-            FfiConverterLong.allocationSize(value.`updatedAt`)
-    )
-
-    override fun write(value: SyncNoticePayloadInput, buf: ByteBuffer) {
-            FfiConverterString.write(value.`localId`, buf)
-            FfiConverterString.write(value.`userId`, buf)
-            FfiConverterTypeSourceKind.write(value.`sourceKind`, buf)
-            FfiConverterString.write(value.`sourceValue`, buf)
-            FfiConverterString.write(value.`title`, buf)
-            FfiConverterOptionalString.write(value.`sentence`, buf)
-            FfiConverterLong.write(value.`receivedAt`, buf)
-            FfiConverterOptionalString.write(value.`externalId`, buf)
-            FfiConverterTypeNoticeResolution.write(value.`resolution`, buf)
-            FfiConverterOptionalLong.write(value.`resolvedAt`, buf)
-            FfiConverterLong.write(value.`createdAt`, buf)
-            FfiConverterLong.write(value.`updatedAt`, buf)
-    }
-}
-
-
-
-data class SyncReminderPayloadInput (
-    val `localId`: kotlin.String, 
-    val `userId`: kotlin.String, 
-    val `kind`: ReminderKind, 
-    val `name`: kotlin.String, 
-    val `rxcui`: kotlin.String?, 
-    val `dosage`: kotlin.String?, 
-    val `instructions`: kotlin.String?, 
-    val `schedule`: ScheduleTimes, 
-    val `priority`: Priority?, 
-    val `tags`: List<kotlin.String>?, 
-    val `pillsRemaining`: kotlin.Double?, 
-    val `pillsPerDose`: kotlin.Double?, 
-    val `refillReminderDays`: kotlin.Int?, 
-    val `caregiverIds`: List<kotlin.String>?, 
-    val `active`: kotlin.Boolean, 
-    val `createdAt`: kotlin.Long, 
-    val `updatedAt`: kotlin.Long, 
-    val `pauses`: List<PauseWindow>?, 
-    val `overrides`: List<OccurrenceOverride>?, 
-    val `noticeRules`: List<NoticeRule>?
-) {
-    
-    companion object
-}
-
-/**
- * @suppress
- */
-public object FfiConverterTypeSyncReminderPayloadInput: FfiConverterRustBuffer<SyncReminderPayloadInput> {
-    override fun read(buf: ByteBuffer): SyncReminderPayloadInput {
-        return SyncReminderPayloadInput(
-            FfiConverterString.read(buf),
-            FfiConverterString.read(buf),
-            FfiConverterTypeReminderKind.read(buf),
-            FfiConverterString.read(buf),
-            FfiConverterOptionalString.read(buf),
-            FfiConverterOptionalString.read(buf),
-            FfiConverterOptionalString.read(buf),
-            FfiConverterTypeScheduleTimes.read(buf),
-            FfiConverterOptionalTypePriority.read(buf),
-            FfiConverterOptionalSequenceString.read(buf),
-            FfiConverterOptionalDouble.read(buf),
-            FfiConverterOptionalDouble.read(buf),
-            FfiConverterOptionalInt.read(buf),
-            FfiConverterOptionalSequenceString.read(buf),
-            FfiConverterBoolean.read(buf),
-            FfiConverterLong.read(buf),
-            FfiConverterLong.read(buf),
-            FfiConverterOptionalSequenceTypePauseWindow.read(buf),
-            FfiConverterOptionalSequenceTypeOccurrenceOverride.read(buf),
-            FfiConverterOptionalSequenceTypeNoticeRule.read(buf),
-        )
-    }
-
-    override fun allocationSize(value: SyncReminderPayloadInput) = (
-            FfiConverterString.allocationSize(value.`localId`) +
-            FfiConverterString.allocationSize(value.`userId`) +
-            FfiConverterTypeReminderKind.allocationSize(value.`kind`) +
-            FfiConverterString.allocationSize(value.`name`) +
-            FfiConverterOptionalString.allocationSize(value.`rxcui`) +
-            FfiConverterOptionalString.allocationSize(value.`dosage`) +
-            FfiConverterOptionalString.allocationSize(value.`instructions`) +
-            FfiConverterTypeScheduleTimes.allocationSize(value.`schedule`) +
-            FfiConverterOptionalTypePriority.allocationSize(value.`priority`) +
-            FfiConverterOptionalSequenceString.allocationSize(value.`tags`) +
-            FfiConverterOptionalDouble.allocationSize(value.`pillsRemaining`) +
-            FfiConverterOptionalDouble.allocationSize(value.`pillsPerDose`) +
-            FfiConverterOptionalInt.allocationSize(value.`refillReminderDays`) +
-            FfiConverterOptionalSequenceString.allocationSize(value.`caregiverIds`) +
-            FfiConverterBoolean.allocationSize(value.`active`) +
-            FfiConverterLong.allocationSize(value.`createdAt`) +
-            FfiConverterLong.allocationSize(value.`updatedAt`) +
-            FfiConverterOptionalSequenceTypePauseWindow.allocationSize(value.`pauses`) +
-            FfiConverterOptionalSequenceTypeOccurrenceOverride.allocationSize(value.`overrides`) +
-            FfiConverterOptionalSequenceTypeNoticeRule.allocationSize(value.`noticeRules`)
-    )
-
-    override fun write(value: SyncReminderPayloadInput, buf: ByteBuffer) {
-            FfiConverterString.write(value.`localId`, buf)
-            FfiConverterString.write(value.`userId`, buf)
-            FfiConverterTypeReminderKind.write(value.`kind`, buf)
-            FfiConverterString.write(value.`name`, buf)
-            FfiConverterOptionalString.write(value.`rxcui`, buf)
-            FfiConverterOptionalString.write(value.`dosage`, buf)
-            FfiConverterOptionalString.write(value.`instructions`, buf)
-            FfiConverterTypeScheduleTimes.write(value.`schedule`, buf)
-            FfiConverterOptionalTypePriority.write(value.`priority`, buf)
-            FfiConverterOptionalSequenceString.write(value.`tags`, buf)
-            FfiConverterOptionalDouble.write(value.`pillsRemaining`, buf)
-            FfiConverterOptionalDouble.write(value.`pillsPerDose`, buf)
-            FfiConverterOptionalInt.write(value.`refillReminderDays`, buf)
-            FfiConverterOptionalSequenceString.write(value.`caregiverIds`, buf)
-            FfiConverterBoolean.write(value.`active`, buf)
-            FfiConverterLong.write(value.`createdAt`, buf)
-            FfiConverterLong.write(value.`updatedAt`, buf)
-            FfiConverterOptionalSequenceTypePauseWindow.write(value.`pauses`, buf)
-            FfiConverterOptionalSequenceTypeOccurrenceOverride.write(value.`overrides`, buf)
-            FfiConverterOptionalSequenceTypeNoticeRule.write(value.`noticeRules`, buf)
-    }
-}
-
-
-
-data class SyncWatchSourcePayloadInput (
-    val `localId`: kotlin.String, 
-    val `userId`: kotlin.String, 
-    val `kind`: SourceKind, 
-    val `value`: kotlin.String, 
-    val `label`: kotlin.String, 
-    val `createdAt`: kotlin.Long, 
-    val `updatedAt`: kotlin.Long
-) {
-    
-    companion object
-}
-
-/**
- * @suppress
- */
-public object FfiConverterTypeSyncWatchSourcePayloadInput: FfiConverterRustBuffer<SyncWatchSourcePayloadInput> {
-    override fun read(buf: ByteBuffer): SyncWatchSourcePayloadInput {
-        return SyncWatchSourcePayloadInput(
-            FfiConverterString.read(buf),
-            FfiConverterString.read(buf),
-            FfiConverterTypeSourceKind.read(buf),
-            FfiConverterString.read(buf),
-            FfiConverterString.read(buf),
-            FfiConverterLong.read(buf),
-            FfiConverterLong.read(buf),
-        )
-    }
-
-    override fun allocationSize(value: SyncWatchSourcePayloadInput) = (
-            FfiConverterString.allocationSize(value.`localId`) +
-            FfiConverterString.allocationSize(value.`userId`) +
-            FfiConverterTypeSourceKind.allocationSize(value.`kind`) +
-            FfiConverterString.allocationSize(value.`value`) +
-            FfiConverterString.allocationSize(value.`label`) +
-            FfiConverterLong.allocationSize(value.`createdAt`) +
-            FfiConverterLong.allocationSize(value.`updatedAt`)
-    )
-
-    override fun write(value: SyncWatchSourcePayloadInput, buf: ByteBuffer) {
-            FfiConverterString.write(value.`localId`, buf)
-            FfiConverterString.write(value.`userId`, buf)
-            FfiConverterTypeSourceKind.write(value.`kind`, buf)
-            FfiConverterString.write(value.`value`, buf)
-            FfiConverterString.write(value.`label`, buf)
-            FfiConverterLong.write(value.`createdAt`, buf)
-            FfiConverterLong.write(value.`updatedAt`, buf)
     }
 }
 
@@ -7374,58 +6429,6 @@ public object FfiConverterTypeChannelImportance: FfiConverterRustBuffer<ChannelI
     override fun allocationSize(value: ChannelImportance) = 4UL
 
     override fun write(value: ChannelImportance, buf: ByteBuffer) {
-        buf.putInt(value.ordinal + 1)
-    }
-}
-
-
-
-
-
-
-enum class ConvexFunction {
-    
-    REMINDERS_CREATE,
-    REMINDERS_UPDATE,
-    REMINDERS_SOFT_DELETE,
-    REMINDERS_GET_BY_LOCAL_ID,
-    REMINDERS_LIST,
-    INSTANCES_CREATE,
-    INSTANCES_MARK_COMPLETED,
-    INSTANCES_SNOOZE,
-    INSTANCES_MARK_SKIPPED,
-    INSTANCES_MARK_MISSED,
-    INSTANCES_REOPEN,
-    INSTANCES_GET_BY_LOCAL_ID,
-    INSTANCES_LIST,
-    NOTICES_CREATE,
-    NOTICES_UPDATE,
-    NOTICES_REMOVE,
-    NOTICES_GET_BY_LOCAL_ID,
-    NOTICES_LIST,
-    WATCH_SOURCES_CREATE,
-    WATCH_SOURCES_UPDATE,
-    WATCH_SOURCES_REMOVE,
-    WATCH_SOURCES_GET_BY_LOCAL_ID,
-    WATCH_SOURCES_LIST,
-    RXNORM_SEARCH;
-    companion object
-}
-
-
-/**
- * @suppress
- */
-public object FfiConverterTypeConvexFunction: FfiConverterRustBuffer<ConvexFunction> {
-    override fun read(buf: ByteBuffer) = try {
-        ConvexFunction.values()[buf.getInt() - 1]
-    } catch (e: IndexOutOfBoundsException) {
-        throw RuntimeException("invalid enum value, something is very wrong!!", e)
-    }
-
-    override fun allocationSize(value: ConvexFunction) = 4UL
-
-    override fun write(value: ConvexFunction, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }
@@ -9745,134 +8748,6 @@ public object FfiConverterOptionalTypePermissionGap: FfiConverterRustBuffer<Perm
 /**
  * @suppress
  */
-public object FfiConverterOptionalTypePulledNotice: FfiConverterRustBuffer<PulledNotice?> {
-    override fun read(buf: ByteBuffer): PulledNotice? {
-        if (buf.get().toInt() == 0) {
-            return null
-        }
-        return FfiConverterTypePulledNotice.read(buf)
-    }
-
-    override fun allocationSize(value: PulledNotice?): ULong {
-        if (value == null) {
-            return 1UL
-        } else {
-            return 1UL + FfiConverterTypePulledNotice.allocationSize(value)
-        }
-    }
-
-    override fun write(value: PulledNotice?, buf: ByteBuffer) {
-        if (value == null) {
-            buf.put(0)
-        } else {
-            buf.put(1)
-            FfiConverterTypePulledNotice.write(value, buf)
-        }
-    }
-}
-
-
-
-
-/**
- * @suppress
- */
-public object FfiConverterOptionalTypePulledReminder: FfiConverterRustBuffer<PulledReminder?> {
-    override fun read(buf: ByteBuffer): PulledReminder? {
-        if (buf.get().toInt() == 0) {
-            return null
-        }
-        return FfiConverterTypePulledReminder.read(buf)
-    }
-
-    override fun allocationSize(value: PulledReminder?): ULong {
-        if (value == null) {
-            return 1UL
-        } else {
-            return 1UL + FfiConverterTypePulledReminder.allocationSize(value)
-        }
-    }
-
-    override fun write(value: PulledReminder?, buf: ByteBuffer) {
-        if (value == null) {
-            buf.put(0)
-        } else {
-            buf.put(1)
-            FfiConverterTypePulledReminder.write(value, buf)
-        }
-    }
-}
-
-
-
-
-/**
- * @suppress
- */
-public object FfiConverterOptionalTypePulledReminderInstance: FfiConverterRustBuffer<PulledReminderInstance?> {
-    override fun read(buf: ByteBuffer): PulledReminderInstance? {
-        if (buf.get().toInt() == 0) {
-            return null
-        }
-        return FfiConverterTypePulledReminderInstance.read(buf)
-    }
-
-    override fun allocationSize(value: PulledReminderInstance?): ULong {
-        if (value == null) {
-            return 1UL
-        } else {
-            return 1UL + FfiConverterTypePulledReminderInstance.allocationSize(value)
-        }
-    }
-
-    override fun write(value: PulledReminderInstance?, buf: ByteBuffer) {
-        if (value == null) {
-            buf.put(0)
-        } else {
-            buf.put(1)
-            FfiConverterTypePulledReminderInstance.write(value, buf)
-        }
-    }
-}
-
-
-
-
-/**
- * @suppress
- */
-public object FfiConverterOptionalTypePulledWatchedSource: FfiConverterRustBuffer<PulledWatchedSource?> {
-    override fun read(buf: ByteBuffer): PulledWatchedSource? {
-        if (buf.get().toInt() == 0) {
-            return null
-        }
-        return FfiConverterTypePulledWatchedSource.read(buf)
-    }
-
-    override fun allocationSize(value: PulledWatchedSource?): ULong {
-        if (value == null) {
-            return 1UL
-        } else {
-            return 1UL + FfiConverterTypePulledWatchedSource.allocationSize(value)
-        }
-    }
-
-    override fun write(value: PulledWatchedSource?, buf: ByteBuffer) {
-        if (value == null) {
-            buf.put(0)
-        } else {
-            buf.put(1)
-            FfiConverterTypePulledWatchedSource.write(value, buf)
-        }
-    }
-}
-
-
-
-
-/**
- * @suppress
- */
 public object FfiConverterOptionalTypeReminder: FfiConverterRustBuffer<Reminder?> {
     override fun read(buf: ByteBuffer): Reminder? {
         if (buf.get().toInt() == 0) {
@@ -10481,134 +9356,6 @@ public object FfiConverterOptionalSequenceInt: FfiConverterRustBuffer<List<kotli
 /**
  * @suppress
  */
-public object FfiConverterOptionalSequenceString: FfiConverterRustBuffer<List<kotlin.String>?> {
-    override fun read(buf: ByteBuffer): List<kotlin.String>? {
-        if (buf.get().toInt() == 0) {
-            return null
-        }
-        return FfiConverterSequenceString.read(buf)
-    }
-
-    override fun allocationSize(value: List<kotlin.String>?): ULong {
-        if (value == null) {
-            return 1UL
-        } else {
-            return 1UL + FfiConverterSequenceString.allocationSize(value)
-        }
-    }
-
-    override fun write(value: List<kotlin.String>?, buf: ByteBuffer) {
-        if (value == null) {
-            buf.put(0)
-        } else {
-            buf.put(1)
-            FfiConverterSequenceString.write(value, buf)
-        }
-    }
-}
-
-
-
-
-/**
- * @suppress
- */
-public object FfiConverterOptionalSequenceTypeNoticeRule: FfiConverterRustBuffer<List<NoticeRule>?> {
-    override fun read(buf: ByteBuffer): List<NoticeRule>? {
-        if (buf.get().toInt() == 0) {
-            return null
-        }
-        return FfiConverterSequenceTypeNoticeRule.read(buf)
-    }
-
-    override fun allocationSize(value: List<NoticeRule>?): ULong {
-        if (value == null) {
-            return 1UL
-        } else {
-            return 1UL + FfiConverterSequenceTypeNoticeRule.allocationSize(value)
-        }
-    }
-
-    override fun write(value: List<NoticeRule>?, buf: ByteBuffer) {
-        if (value == null) {
-            buf.put(0)
-        } else {
-            buf.put(1)
-            FfiConverterSequenceTypeNoticeRule.write(value, buf)
-        }
-    }
-}
-
-
-
-
-/**
- * @suppress
- */
-public object FfiConverterOptionalSequenceTypeOccurrenceOverride: FfiConverterRustBuffer<List<OccurrenceOverride>?> {
-    override fun read(buf: ByteBuffer): List<OccurrenceOverride>? {
-        if (buf.get().toInt() == 0) {
-            return null
-        }
-        return FfiConverterSequenceTypeOccurrenceOverride.read(buf)
-    }
-
-    override fun allocationSize(value: List<OccurrenceOverride>?): ULong {
-        if (value == null) {
-            return 1UL
-        } else {
-            return 1UL + FfiConverterSequenceTypeOccurrenceOverride.allocationSize(value)
-        }
-    }
-
-    override fun write(value: List<OccurrenceOverride>?, buf: ByteBuffer) {
-        if (value == null) {
-            buf.put(0)
-        } else {
-            buf.put(1)
-            FfiConverterSequenceTypeOccurrenceOverride.write(value, buf)
-        }
-    }
-}
-
-
-
-
-/**
- * @suppress
- */
-public object FfiConverterOptionalSequenceTypePauseWindow: FfiConverterRustBuffer<List<PauseWindow>?> {
-    override fun read(buf: ByteBuffer): List<PauseWindow>? {
-        if (buf.get().toInt() == 0) {
-            return null
-        }
-        return FfiConverterSequenceTypePauseWindow.read(buf)
-    }
-
-    override fun allocationSize(value: List<PauseWindow>?): ULong {
-        if (value == null) {
-            return 1UL
-        } else {
-            return 1UL + FfiConverterSequenceTypePauseWindow.allocationSize(value)
-        }
-    }
-
-    override fun write(value: List<PauseWindow>?, buf: ByteBuffer) {
-        if (value == null) {
-            buf.put(0)
-        } else {
-            buf.put(1)
-            FfiConverterSequenceTypePauseWindow.write(value, buf)
-        }
-    }
-}
-
-
-
-
-/**
- * @suppress
- */
 public object FfiConverterSequenceInt: FfiConverterRustBuffer<List<kotlin.Int>> {
     override fun read(buf: ByteBuffer): List<kotlin.Int> {
         val len = buf.getInt()
@@ -11029,118 +9776,6 @@ public object FfiConverterSequenceTypePauseWindow: FfiConverterRustBuffer<List<P
 /**
  * @suppress
  */
-public object FfiConverterSequenceTypePulledNotice: FfiConverterRustBuffer<List<PulledNotice>> {
-    override fun read(buf: ByteBuffer): List<PulledNotice> {
-        val len = buf.getInt()
-        return List<PulledNotice>(len) {
-            FfiConverterTypePulledNotice.read(buf)
-        }
-    }
-
-    override fun allocationSize(value: List<PulledNotice>): ULong {
-        val sizeForLength = 4UL
-        val sizeForItems = value.map { FfiConverterTypePulledNotice.allocationSize(it) }.sum()
-        return sizeForLength + sizeForItems
-    }
-
-    override fun write(value: List<PulledNotice>, buf: ByteBuffer) {
-        buf.putInt(value.size)
-        value.iterator().forEach {
-            FfiConverterTypePulledNotice.write(it, buf)
-        }
-    }
-}
-
-
-
-
-/**
- * @suppress
- */
-public object FfiConverterSequenceTypePulledReminder: FfiConverterRustBuffer<List<PulledReminder>> {
-    override fun read(buf: ByteBuffer): List<PulledReminder> {
-        val len = buf.getInt()
-        return List<PulledReminder>(len) {
-            FfiConverterTypePulledReminder.read(buf)
-        }
-    }
-
-    override fun allocationSize(value: List<PulledReminder>): ULong {
-        val sizeForLength = 4UL
-        val sizeForItems = value.map { FfiConverterTypePulledReminder.allocationSize(it) }.sum()
-        return sizeForLength + sizeForItems
-    }
-
-    override fun write(value: List<PulledReminder>, buf: ByteBuffer) {
-        buf.putInt(value.size)
-        value.iterator().forEach {
-            FfiConverterTypePulledReminder.write(it, buf)
-        }
-    }
-}
-
-
-
-
-/**
- * @suppress
- */
-public object FfiConverterSequenceTypePulledReminderInstance: FfiConverterRustBuffer<List<PulledReminderInstance>> {
-    override fun read(buf: ByteBuffer): List<PulledReminderInstance> {
-        val len = buf.getInt()
-        return List<PulledReminderInstance>(len) {
-            FfiConverterTypePulledReminderInstance.read(buf)
-        }
-    }
-
-    override fun allocationSize(value: List<PulledReminderInstance>): ULong {
-        val sizeForLength = 4UL
-        val sizeForItems = value.map { FfiConverterTypePulledReminderInstance.allocationSize(it) }.sum()
-        return sizeForLength + sizeForItems
-    }
-
-    override fun write(value: List<PulledReminderInstance>, buf: ByteBuffer) {
-        buf.putInt(value.size)
-        value.iterator().forEach {
-            FfiConverterTypePulledReminderInstance.write(it, buf)
-        }
-    }
-}
-
-
-
-
-/**
- * @suppress
- */
-public object FfiConverterSequenceTypePulledWatchedSource: FfiConverterRustBuffer<List<PulledWatchedSource>> {
-    override fun read(buf: ByteBuffer): List<PulledWatchedSource> {
-        val len = buf.getInt()
-        return List<PulledWatchedSource>(len) {
-            FfiConverterTypePulledWatchedSource.read(buf)
-        }
-    }
-
-    override fun allocationSize(value: List<PulledWatchedSource>): ULong {
-        val sizeForLength = 4UL
-        val sizeForItems = value.map { FfiConverterTypePulledWatchedSource.allocationSize(it) }.sum()
-        return sizeForLength + sizeForItems
-    }
-
-    override fun write(value: List<PulledWatchedSource>, buf: ByteBuffer) {
-        buf.putInt(value.size)
-        value.iterator().forEach {
-            FfiConverterTypePulledWatchedSource.write(it, buf)
-        }
-    }
-}
-
-
-
-
-/**
- * @suppress
- */
 public object FfiConverterSequenceTypeReminder: FfiConverterRustBuffer<List<Reminder>> {
     override fun read(buf: ByteBuffer): List<Reminder> {
         val len = buf.getInt()
@@ -11411,45 +10046,6 @@ public object FfiConverterSequenceTypeTier: FfiConverterRustBuffer<List<Tier>> {
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeTier.write(it, buf)
-        }
-    }
-}
-
-
-
-
-/**
- * @suppress
- */
-public object FfiConverterMapStringString: FfiConverterRustBuffer<Map<kotlin.String, kotlin.String>> {
-    override fun read(buf: ByteBuffer): Map<kotlin.String, kotlin.String> {
-        val len = buf.getInt()
-        return buildMap<kotlin.String, kotlin.String>(len) {
-            repeat(len) {
-                val k = FfiConverterString.read(buf)
-                val v = FfiConverterString.read(buf)
-                this[k] = v
-            }
-        }
-    }
-
-    override fun allocationSize(value: Map<kotlin.String, kotlin.String>): ULong {
-        val spaceForMapSize = 4UL
-        val spaceForChildren = value.map { (k, v) ->
-            FfiConverterString.allocationSize(k) +
-            FfiConverterString.allocationSize(v)
-        }.sum()
-        return spaceForMapSize + spaceForChildren
-    }
-
-    override fun write(value: Map<kotlin.String, kotlin.String>, buf: ByteBuffer) {
-        buf.putInt(value.size)
-        // The parens on `(k, v)` here ensure we're calling the right method,
-        // which is important for compatibility with older android devices.
-        // Ref https://blog.danlew.net/2017/03/16/kotlin-puzzler-whose-line-is-it-anyways/
-        value.forEach { (k, v) ->
-            FfiConverterString.write(k, buf)
-            FfiConverterString.write(v, buf)
         }
     }
 }
@@ -11813,15 +10409,6 @@ public object FfiConverterMapStringSequenceLong: FfiConverterRustBuffer<Map<kotl
     )
     }
     
- fun `convexFunctionName`(`func`: ConvexFunction): kotlin.String {
-            return FfiConverterString.lift(
-    uniffiRustCall() { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_convex_function_name(
-        FfiConverterTypeConvexFunction.lower(`func`),_status)
-}
-    )
-    }
-    
  fun `daysOfMonthMax`(): kotlin.Int {
             return FfiConverterInt.lift(
     uniffiRustCall() { _status ->
@@ -12004,16 +10591,6 @@ public object FfiConverterMapStringSequenceLong: FfiConverterRustBuffer<Map<kotl
     )
     }
     
-
-    @Throws(TaskRxCoreException::class) fun `instanceCreateCall`(`payloadJson`: kotlin.String, `parentConvexId`: kotlin.String): FfiPushCall {
-            return FfiConverterTypeFfiPushCall.lift(
-    uniffiRustCallWithError(TaskRxCoreException) { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_instance_create_call(
-        FfiConverterString.lower(`payloadJson`),FfiConverterString.lower(`parentConvexId`),_status)
-}
-    )
-    }
-    
  fun `instanceIdFor`(`reminderId`: kotlin.String, `scheduledTime`: kotlin.Long): kotlin.String {
             return FfiConverterString.lift(
     uniffiRustCall() { _status ->
@@ -12028,16 +10605,6 @@ public object FfiConverterMapStringSequenceLong: FfiConverterRustBuffer<Map<kotl
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_instance_id_namespace(
         _status)
-}
-    )
-    }
-    
-
-    @Throws(TaskRxCoreException::class) fun `instancePayload`(`input`: SyncInstancePayloadInput): kotlin.String {
-            return FfiConverterString.lift(
-    uniffiRustCallWithError(TaskRxCoreException) { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_instance_payload(
-        FfiConverterTypeSyncInstancePayloadInput.lower(`input`),_status)
 }
     )
     }
@@ -12060,39 +10627,11 @@ public object FfiConverterMapStringSequenceLong: FfiConverterRustBuffer<Map<kotl
     )
     }
     
- fun `instanceToPulled`(`doc`: ServerInstance, `localReminderId`: kotlin.String): PulledReminderInstance? {
-            return FfiConverterOptionalTypePulledReminderInstance.lift(
-    uniffiRustCall() { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_instance_to_pulled(
-        FfiConverterTypeServerInstance.lower(`doc`),FfiConverterString.lower(`localReminderId`),_status)
-}
-    )
-    }
-    
- fun `instanceToPulledWith`(`doc`: ServerInstance, `parents`: Map<kotlin.String, kotlin.String>): PulledReminderInstance? {
-            return FfiConverterOptionalTypePulledReminderInstance.lift(
-    uniffiRustCall() { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_instance_to_pulled_with(
-        FfiConverterTypeServerInstance.lower(`doc`),FfiConverterMapStringString.lower(`parents`),_status)
-}
-    )
-    }
-    
  fun `instanceTransitionProblem`(`from`: InstanceStatus, `to`: InstanceStatus): kotlin.String? {
             return FfiConverterOptionalString.lift(
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_instance_transition_problem(
         FfiConverterTypeInstanceStatus.lower(`from`),FfiConverterTypeInstanceStatus.lower(`to`),_status)
-}
-    )
-    }
-    
-
-    @Throws(TaskRxCoreException::class) fun `instanceUpdateCall`(`payloadJson`: kotlin.String, `convexId`: kotlin.String): FfiPushCall {
-            return FfiConverterTypeFfiPushCall.lift(
-    uniffiRustCallWithError(TaskRxCoreException) { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_instance_update_call(
-        FfiConverterString.lower(`payloadJson`),FfiConverterString.lower(`convexId`),_status)
 }
     )
     }
@@ -12439,46 +10978,6 @@ public object FfiConverterMapStringSequenceLong: FfiConverterRustBuffer<Map<kotl
     )
     }
     
-
-    @Throws(TaskRxCoreException::class) fun `noticeCreateCall`(`payloadJson`: kotlin.String): FfiPushCall {
-            return FfiConverterTypeFfiPushCall.lift(
-    uniffiRustCallWithError(TaskRxCoreException) { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_notice_create_call(
-        FfiConverterString.lower(`payloadJson`),_status)
-}
-    )
-    }
-    
-
-    @Throws(TaskRxCoreException::class) fun `noticeDeleteCall`(`convexId`: kotlin.String): FfiPushCall {
-            return FfiConverterTypeFfiPushCall.lift(
-    uniffiRustCallWithError(TaskRxCoreException) { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_notice_delete_call(
-        FfiConverterString.lower(`convexId`),_status)
-}
-    )
-    }
-    
-
-    @Throws(TaskRxCoreException::class) fun `noticeDeletePayload`(`userId`: kotlin.String, `deletedAt`: kotlin.Long, `convexId`: kotlin.String?): kotlin.String {
-            return FfiConverterString.lift(
-    uniffiRustCallWithError(TaskRxCoreException) { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_notice_delete_payload(
-        FfiConverterString.lower(`userId`),FfiConverterLong.lower(`deletedAt`),FfiConverterOptionalString.lower(`convexId`),_status)
-}
-    )
-    }
-    
-
-    @Throws(TaskRxCoreException::class) fun `noticePayload`(`input`: SyncNoticePayloadInput): kotlin.String {
-            return FfiConverterString.lift(
-    uniffiRustCallWithError(TaskRxCoreException) { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_notice_payload(
-        FfiConverterTypeSyncNoticePayloadInput.lower(`input`),_status)
-}
-    )
-    }
-    
  fun `noticeResolutionFromWire`(`wire`: kotlin.String): NoticeResolution? {
             return FfiConverterOptionalTypeNoticeResolution.lift(
     uniffiRustCall() { _status ->
@@ -12530,25 +11029,6 @@ public object FfiConverterMapStringSequenceLong: FfiConverterRustBuffer<Map<kotl
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_notice_text(
         FfiConverterTypeNotice.lower(`notice`),_status)
-}
-    )
-    }
-    
- fun `noticeToPulled`(`doc`: ServerNotice): PulledNotice? {
-            return FfiConverterOptionalTypePulledNotice.lift(
-    uniffiRustCall() { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_notice_to_pulled(
-        FfiConverterTypeServerNotice.lower(`doc`),_status)
-}
-    )
-    }
-    
-
-    @Throws(TaskRxCoreException::class) fun `noticeUpdateCall`(`payloadJson`: kotlin.String, `convexId`: kotlin.String): FfiPushCall {
-            return FfiConverterTypeFfiPushCall.lift(
-    uniffiRustCallWithError(TaskRxCoreException) { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_notice_update_call(
-        FfiConverterString.lower(`payloadJson`),FfiConverterString.lower(`convexId`),_status)
 }
     )
     }
@@ -12641,16 +11121,6 @@ public object FfiConverterMapStringSequenceLong: FfiConverterRustBuffer<Map<kotl
     uniffiRustCallWithError(TaskRxCoreException) { _status ->
     UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_overrides_to_json(
         FfiConverterSequenceTypeOccurrenceOverride.lower(`overrides`),_status)
-}
-    )
-    }
-    
-
-    @Throws(TaskRxCoreException::class) fun `parentLocalIds`(`listJson`: kotlin.String): Map<kotlin.String, kotlin.String> {
-            return FfiConverterMapStringString.lift(
-    uniffiRustCallWithError(TaskRxCoreException) { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_parent_local_ids(
-        FfiConverterString.lower(`listJson`),_status)
 }
     )
     }
@@ -12974,36 +11444,6 @@ public object FfiConverterMapStringSequenceLong: FfiConverterRustBuffer<Map<kotl
     )
     }
     
-
-    @Throws(TaskRxCoreException::class) fun `reminderCreateCall`(`payloadJson`: kotlin.String): FfiPushCall {
-            return FfiConverterTypeFfiPushCall.lift(
-    uniffiRustCallWithError(TaskRxCoreException) { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_reminder_create_call(
-        FfiConverterString.lower(`payloadJson`),_status)
-}
-    )
-    }
-    
-
-    @Throws(TaskRxCoreException::class) fun `reminderDeleteCall`(`convexId`: kotlin.String): FfiPushCall {
-            return FfiConverterTypeFfiPushCall.lift(
-    uniffiRustCallWithError(TaskRxCoreException) { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_reminder_delete_call(
-        FfiConverterString.lower(`convexId`),_status)
-}
-    )
-    }
-    
-
-    @Throws(TaskRxCoreException::class) fun `reminderDeletePayload`(`localId`: kotlin.String, `userId`: kotlin.String, `deletedAt`: kotlin.Long): kotlin.String {
-            return FfiConverterString.lift(
-    uniffiRustCallWithError(TaskRxCoreException) { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_reminder_delete_payload(
-        FfiConverterString.lower(`localId`),FfiConverterString.lower(`userId`),FfiConverterLong.lower(`deletedAt`),_status)
-}
-    )
-    }
-    
  fun `reminderKindFromWire`(`wire`: kotlin.String): ReminderKind? {
             return FfiConverterOptionalTypeReminderKind.lift(
     uniffiRustCall() { _status ->
@@ -13022,31 +11462,11 @@ public object FfiConverterMapStringSequenceLong: FfiConverterRustBuffer<Map<kotl
     )
     }
     
-
-    @Throws(TaskRxCoreException::class) fun `reminderPayload`(`input`: SyncReminderPayloadInput): kotlin.String {
-            return FfiConverterString.lift(
-    uniffiRustCallWithError(TaskRxCoreException) { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_reminder_payload(
-        FfiConverterTypeSyncReminderPayloadInput.lower(`input`),_status)
-}
-    )
-    }
-    
  fun `reminderPhase`(`reminder`: Reminder, `now`: kotlin.Long): FfiReminderPhase {
             return FfiConverterTypeFfiReminderPhase.lift(
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_reminder_phase(
         FfiConverterTypeReminder.lower(`reminder`),FfiConverterLong.lower(`now`),_status)
-}
-    )
-    }
-    
-
-    @Throws(TaskRxCoreException::class) fun `reminderUpdateCall`(`payloadJson`: kotlin.String, `convexId`: kotlin.String): FfiPushCall {
-            return FfiConverterTypeFfiPushCall.lift(
-    uniffiRustCallWithError(TaskRxCoreException) { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_reminder_update_call(
-        FfiConverterString.lower(`payloadJson`),FfiConverterString.lower(`convexId`),_status)
 }
     )
     }
@@ -13088,20 +11508,11 @@ public object FfiConverterMapStringSequenceLong: FfiConverterRustBuffer<Map<kotl
     )
     }
     
- fun `scheduleFromServer`(`json`: kotlin.String?): ScheduleTimes? {
-            return FfiConverterOptionalTypeScheduleTimes.lift(
-    uniffiRustCall() { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_schedule_from_server(
-        FfiConverterOptionalString.lower(`json`),_status)
-}
-    )
-    }
-    
 
-    @Throws(TaskRxCoreException::class) fun `scheduleToServer`(`schedule`: ScheduleTimes): kotlin.String {
+    @Throws(TaskRxCoreException::class) fun `scheduleToEventJson`(`schedule`: ScheduleTimes): kotlin.String {
             return FfiConverterString.lift(
     uniffiRustCallWithError(TaskRxCoreException) { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_schedule_to_server(
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_schedule_to_event_json(
         FfiConverterTypeScheduleTimes.lower(`schedule`),_status)
 }
     )
@@ -13153,56 +11564,6 @@ public object FfiConverterMapStringSequenceLong: FfiConverterRustBuffer<Map<kotl
     uniffiRustCallWithError(TaskRxCoreException) { _status ->
     UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_serialize_schedule_times(
         FfiConverterTypeScheduleTimes.lower(`schedule`),_status)
-}
-    )
-    }
-    
-
-    @Throws(TaskRxCoreException::class) fun `serverInstancesToPulled`(`listJson`: kotlin.String, `parents`: Map<kotlin.String, kotlin.String>): List<PulledReminderInstance> {
-            return FfiConverterSequenceTypePulledReminderInstance.lift(
-    uniffiRustCallWithError(TaskRxCoreException) { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_server_instances_to_pulled(
-        FfiConverterString.lower(`listJson`),FfiConverterMapStringString.lower(`parents`),_status)
-}
-    )
-    }
-    
-
-    @Throws(TaskRxCoreException::class) fun `serverNoticesToPulled`(`listJson`: kotlin.String): List<PulledNotice> {
-            return FfiConverterSequenceTypePulledNotice.lift(
-    uniffiRustCallWithError(TaskRxCoreException) { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_server_notices_to_pulled(
-        FfiConverterString.lower(`listJson`),_status)
-}
-    )
-    }
-    
-
-    @Throws(TaskRxCoreException::class) fun `serverReminderToPulled`(`docJson`: kotlin.String): PulledReminder? {
-            return FfiConverterOptionalTypePulledReminder.lift(
-    uniffiRustCallWithError(TaskRxCoreException) { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_server_reminder_to_pulled(
-        FfiConverterString.lower(`docJson`),_status)
-}
-    )
-    }
-    
-
-    @Throws(TaskRxCoreException::class) fun `serverRemindersToPulled`(`listJson`: kotlin.String): List<PulledReminder> {
-            return FfiConverterSequenceTypePulledReminder.lift(
-    uniffiRustCallWithError(TaskRxCoreException) { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_server_reminders_to_pulled(
-        FfiConverterString.lower(`listJson`),_status)
-}
-    )
-    }
-    
-
-    @Throws(TaskRxCoreException::class) fun `serverWatchedSourcesToPulled`(`listJson`: kotlin.String): List<PulledWatchedSource> {
-            return FfiConverterSequenceTypePulledWatchedSource.lift(
-    uniffiRustCallWithError(TaskRxCoreException) { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_server_watched_sources_to_pulled(
-        FfiConverterString.lower(`listJson`),_status)
 }
     )
     }
@@ -13560,65 +11921,6 @@ public object FfiConverterMapStringSequenceLong: FfiConverterRustBuffer<Map<kotl
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_validate_recovery_key(
         FfiConverterString.lower(`recoveryKey`),_status)
-}
-    )
-    }
-    
-
-    @Throws(TaskRxCoreException::class) fun `watchSourceCreateCall`(`payloadJson`: kotlin.String): FfiPushCall {
-            return FfiConverterTypeFfiPushCall.lift(
-    uniffiRustCallWithError(TaskRxCoreException) { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_watch_source_create_call(
-        FfiConverterString.lower(`payloadJson`),_status)
-}
-    )
-    }
-    
-
-    @Throws(TaskRxCoreException::class) fun `watchSourceDeleteCall`(`convexId`: kotlin.String): FfiPushCall {
-            return FfiConverterTypeFfiPushCall.lift(
-    uniffiRustCallWithError(TaskRxCoreException) { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_watch_source_delete_call(
-        FfiConverterString.lower(`convexId`),_status)
-}
-    )
-    }
-    
-
-    @Throws(TaskRxCoreException::class) fun `watchSourceDeletePayload`(`userId`: kotlin.String, `deletedAt`: kotlin.Long, `convexId`: kotlin.String?): kotlin.String {
-            return FfiConverterString.lift(
-    uniffiRustCallWithError(TaskRxCoreException) { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_watch_source_delete_payload(
-        FfiConverterString.lower(`userId`),FfiConverterLong.lower(`deletedAt`),FfiConverterOptionalString.lower(`convexId`),_status)
-}
-    )
-    }
-    
-
-    @Throws(TaskRxCoreException::class) fun `watchSourcePayload`(`input`: SyncWatchSourcePayloadInput): kotlin.String {
-            return FfiConverterString.lift(
-    uniffiRustCallWithError(TaskRxCoreException) { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_watch_source_payload(
-        FfiConverterTypeSyncWatchSourcePayloadInput.lower(`input`),_status)
-}
-    )
-    }
-    
-
-    @Throws(TaskRxCoreException::class) fun `watchSourceUpdateCall`(`payloadJson`: kotlin.String, `convexId`: kotlin.String): FfiPushCall {
-            return FfiConverterTypeFfiPushCall.lift(
-    uniffiRustCallWithError(TaskRxCoreException) { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_watch_source_update_call(
-        FfiConverterString.lower(`payloadJson`),FfiConverterString.lower(`convexId`),_status)
-}
-    )
-    }
-    
- fun `watchedSourceToPulled`(`doc`: ServerWatchedSource): PulledWatchedSource? {
-            return FfiConverterOptionalTypePulledWatchedSource.lift(
-    uniffiRustCall() { _status ->
-    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_watched_source_to_pulled(
-        FfiConverterTypeServerWatchedSource.lower(`doc`),_status)
 }
     )
     }

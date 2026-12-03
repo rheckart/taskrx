@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use taskrx_core::domain::{
     InstanceStatus, Priority, Reminder, ReminderKind, ScheduleTimes, SourceKind,
 };
-use taskrx_core::ffi::{self, ConvexFunction, FfiIdGenerator, FfiReadDate, TaskRxCoreError};
+use taskrx_core::ffi::{self, FfiIdGenerator, FfiReadDate, TaskRxCoreError};
 use taskrx_core::notifications::{PermissionGateInput, PermissionSnapshot, PermissionStatus};
 use taskrx_core::parser::{
     ParseReminderOptions, ScheduleParseResult, is_grammar_token, parse_reminder,
@@ -121,14 +121,6 @@ fn ffi_entrypoints_round_trip_cleanly() {
         ffi::time_text(25, 0),
         Err(TaskRxCoreError::InvalidArgument { .. })
     ));
-    assert!(matches!(
-        ffi::server_reminders_to_pulled("{bad".into()),
-        Err(TaskRxCoreError::InvalidJson { .. })
-    ));
-    assert!(matches!(
-        ffi::reminder_create_call("{}".into()),
-        Err(TaskRxCoreError::Rejected { .. })
-    ));
     assert!(ffi::adherence_period(1_700_000_000_000, 7, "Z".into()).is_ok());
     assert!(ffi::adherence_period(1_700_000_000_000, 7, "UTC+05:30".into()).is_ok());
     assert!(ffi::adherence_period(1_700_000_000_000, 7, "America/New_York".into()).is_ok());
@@ -183,15 +175,27 @@ fn ffi_entrypoints_round_trip_cleanly() {
     assert_eq!(rec.raise.len(), 1);
     assert_eq!(rec.raise[0].id, "minted-1");
 
-    let call = ffi::reminder_create_call(
-        r#"{"localId":"r1","userId":"u","kind":"task","name":"Call","schedule":{"type":"none"},"active":true,"createdAt":100,"updatedAt":100}"#
-            .into(),
-    )
+    let daily_json = ffi::schedule_to_event_json(ScheduleTimes::Daily {
+        times: vec!["08:00".into(), "20:00".into()],
+    })
     .unwrap();
-    assert_eq!(call.function, "reminders:create");
     assert_eq!(
-        ffi::convex_function_name(ConvexFunction::RxnormSearch),
-        "rxnorm:search"
+        serde_json::from_str::<serde_json::Value>(&daily_json).unwrap(),
+        serde_json::json!({ "type": "daily", "times": ["08:00", "20:00"] })
+    );
+    let as_needed_json = ffi::schedule_to_event_json(ScheduleTimes::AsNeeded {
+        min_gap_minutes: 240,
+        max_per_24h: Some(4),
+    })
+    .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&as_needed_json).unwrap(),
+        serde_json::json!({ "type": "asNeeded", "minGapMinutes": 240, "maxPer24h": 4 })
+    );
+    let none_json = ffi::schedule_to_event_json(ScheduleTimes::None).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&none_json).unwrap(),
+        serde_json::json!({ "type": "none" })
     );
 
     assert_eq!(
@@ -248,13 +252,5 @@ fn ffi_entrypoints_round_trip_cleanly() {
         }
     );
 
-    let pulled = ffi::server_reminders_to_pulled(
-        r#"[{"_id":"srv1","localId":"r1","userId":"u1","kind":"medication","name":"Med","priority":"normal","tags":[],"caregiverIds":[],"active":true,"schedule":{"type":"daily","times":["08:00"]},"createdAt":1,"updatedAt":2}]"#
-            .into(),
-    )
-    .unwrap();
-    assert_eq!(pulled.len(), 1);
-    assert_eq!(pulled[0].convex_id, "srv1");
-    assert_eq!(pulled[0].reminder.id, "r1");
     let _ = InstanceStatus::Completed;
 }

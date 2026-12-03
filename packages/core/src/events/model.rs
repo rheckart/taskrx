@@ -4,11 +4,11 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::domain::{
-    InstanceStatus, Notice, NoticeResolution, NoticeRule, OccurrenceOverride, PauseWindow,
-    Priority, Reminder, ReminderInstance, ReminderKind, ScheduleTimes, SourceKind, WatchedSource,
-    notice_rules_from_json, overrides_from_json, parse_schedule_times, pauses_from_json,
+    DAYS_OF_MONTH, InstanceStatus, Notice, NoticeResolution, NoticeRule, OccurrenceOverride,
+    PauseWindow, Priority, Reminder, ReminderInstance, ReminderKind, ScheduleTimes, SourceKind,
+    WatchedSource, notice_rules_from_json, overrides_from_json, parse_schedule_times,
+    pauses_from_json, whole,
 };
-use crate::sync::server_schedule::schedule_from_server;
 
 use super::hlc::Hlc;
 
@@ -317,6 +317,79 @@ fn default_notice_resolution() -> NoticeResolution {
     NoticeResolution::None
 }
 
+fn legacy_time(value: &Value) -> Option<String> {
+    let text = value.as_str()?;
+    let (h, m) = text.split_once(':')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !(1..=2).contains(&h.len()) || m.len() != 2 || !digits(h) || !digits(m) {
+        return None;
+    }
+    let (hour, minute): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
+    if hour > 23 || minute > 59 {
+        return None;
+    }
+    Some(format!("{hour:02}:{minute:02}"))
+}
+
+fn legacy_times(value: Option<&Value>) -> Option<Vec<String>> {
+    value?.as_array()?.iter().map(legacy_time).collect()
+}
+
+fn legacy_whole_in(value: &Value, range: std::ops::RangeInclusive<i64>) -> Option<i32> {
+    whole(Some(value))
+        .filter(|n| range.contains(n))
+        .map(|n| n as i32)
+}
+
+/// Parses legacy Convex-format `ScheduleTimes` JSON (float64 numbers, unpadded `"H:MM"`).
+pub(crate) fn schedule_from_legacy_json(value: &Value) -> Option<ScheduleTimes> {
+    let o = value.as_object()?;
+    let positive = 1..=i64::from(i32::MAX);
+    match o.get("type")?.as_str()? {
+        "daily" => legacy_times(o.get("times")).map(|times| ScheduleTimes::Daily { times }),
+        "interval" => {
+            let hours = whole(o.get("hours")).filter(|h| positive.contains(h))?;
+            let start_at = whole(o.get("startAt"))?;
+            Some(ScheduleTimes::Interval {
+                hours: hours as i32,
+                start_at,
+            })
+        }
+        "weekly" => Some(ScheduleTimes::Weekly {
+            days_of_week: o
+                .get("daysOfWeek")?
+                .as_array()?
+                .iter()
+                .map(|d| legacy_whole_in(d, 0..=6))
+                .collect::<Option<Vec<_>>>()?,
+            times: legacy_times(o.get("times"))?,
+        }),
+        "monthly" => Some(ScheduleTimes::Monthly {
+            days_of_month: o
+                .get("daysOfMonth")?
+                .as_array()?
+                .iter()
+                .map(|d| legacy_whole_in(d, DAYS_OF_MONTH))
+                .collect::<Option<Vec<_>>>()?,
+            times: legacy_times(o.get("times"))?,
+        }),
+        "once" => whole(o.get("at")).map(|at| ScheduleTimes::Once { at }),
+        "none" => Some(ScheduleTimes::None),
+        "asNeeded" => {
+            let gap = whole(o.get("minGapMinutes")).filter(|g| positive.contains(g))?;
+            let max = match o.get("maxPer24h") {
+                None => None,
+                Some(m) => Some(whole(Some(m)).filter(|n| positive.contains(n))? as i32),
+            };
+            Some(ScheduleTimes::AsNeeded {
+                min_gap_minutes: gap as i32,
+                max_per_24h: max,
+            })
+        }
+        _ => None,
+    }
+}
+
 fn parse_schedule_value(val: &Value) -> Result<ScheduleTimes, String> {
     if let Some(raw_str) = val.as_str() {
         let parsed: Value =
@@ -326,7 +399,7 @@ fn parse_schedule_value(val: &Value) -> Result<ScheduleTimes, String> {
     if let Ok(s) = serde_json::from_value::<ScheduleTimes>(val.clone()) {
         return Ok(s);
     }
-    if let Some(s) = schedule_from_server(Some(val)) {
+    if let Some(s) = schedule_from_legacy_json(val) {
         return Ok(s);
     }
     if let Some(s) = parse_schedule_times(Some(val)) {

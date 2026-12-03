@@ -19,5 +19,5 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true
   },
-  "exclude": ["node_modules", "dist", ".expo", ".convex"]
+  "exclude": ["node_modules", "dist"]
 }

@@ -1,14 +1,12 @@
-//! `instance-id` and `server-schedule`.
+//! `instance-id` and `schedule`.
 
 use serde_json::{Value, json};
 use taskrx_core::domain::instance_id_for;
-use taskrx_core::sync::server_schedule::{schedule_from_server, schedule_to_server};
-
 use taskrx_core::schedule::{
     ScheduledOccurrence, latest_occurrence_before, next_occurrences,
 };
-use taskrx_core::sync::server_docs::{self, reminder_to_pulled};
 
+use super::fixture_docs::reminder_from_fixture;
 use super::{Outcome, field, int, text, unknown_call, zone};
 
 pub fn instance_id(input: &Value) -> Outcome {
@@ -18,24 +16,13 @@ pub fn instance_id(input: &Value) -> Outcome {
     )))
 }
 
-/// Read, then written back: the canonical shape, or null when unreadable.
-pub fn server_schedule(input: &Value) -> Outcome {
-    Ok(schedule_from_server(Some(field(input, "schedule")?))
-        .map_or(Value::Null, |s| schedule_to_server(&s)))
-}
-
 fn occurrence(o: &ScheduledOccurrence) -> Value {
     json!({ "occurrenceId": o.occurrence_id, "reminderId": o.reminder_id, "name": o.name, "dosage": o.dosage, "fireAt": o.fire_at })
 }
 
-/// A Convex `reminders` document as the rules read it.
+/// A fixture reminder document as the rules read it.
 pub fn reminder(doc: &Value) -> Result<taskrx_core::domain::Reminder, String> {
-    let docs =
-        server_docs::reminders(&Value::Array(vec![doc.clone()])).map_err(|e| e.to_string())?;
-    let first = docs.first().ok_or("empty list")?;
-    Ok(reminder_to_pulled(first)
-        .ok_or("a reminder of an unknown kind")?
-        .reminder)
+    reminder_from_fixture(doc)
 }
 
 /// `schedule`: the Occurrence engine.

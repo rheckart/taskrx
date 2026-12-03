@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import uniffi.taskrx_core.isWellFormedSchedule as ffiIsWellFormedSchedule
 import uniffi.taskrx_core.parseScheduleTimes as ffiParseScheduleTimes
+import uniffi.taskrx_core.scheduleToEventJson as ffiScheduleToEventJson
 import uniffi.taskrx_core.serializeScheduleTimes as ffiSerializeScheduleTimes
 
 /** `DailyTimes(IReadOnlyList<TimeOnly> Times)` — fixed local times every day. */
@@ -86,3 +87,7 @@ fun serializeScheduleTimes(schedule: ScheduleTimes): JsonObject =
 /** Reads the wire shape back into the domain union, or null when malformed. */
 fun parseScheduleTimes(value: JsonElement?): ScheduleTimes? =
     ffiParseScheduleTimes(value?.toString())?.toDomain()
+
+/** Serializes [schedule] to the E2EE event JSON shape (`{"type": ...}`) via `taskrx_core`. */
+fun scheduleToEventJson(schedule: ScheduleTimes): JsonObject =
+    parseJsonObject(ffiCall { ffiScheduleToEventJson(schedule.toFfi()) })

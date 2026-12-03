@@ -2,9 +2,9 @@ package com.taskrx.mobile
 
 import android.content.Context
 import androidx.work.WorkManager
+import com.taskrx.core.domain.scheduleToEventJson
 import com.taskrx.core.events.EventStore
 import com.taskrx.core.events.RecoveryKeys
-import com.taskrx.core.sync.SyncPayloads
 import com.taskrx.mobile.adherence.AdherenceReader
 import com.taskrx.mobile.auth.AuthGateway
 import com.taskrx.mobile.auth.LocalOnlyAuth
@@ -261,7 +261,7 @@ class AppContainer(
                                 put("rxcui", store.getReminderRxcui(r.id))
                                 put("dosage", r.dosage)
                                 put("instructions", r.instructions)
-                                put("schedule", SyncPayloads.scheduleForServer(r.schedule))
+                                put("schedule", scheduleToEventJson(r.schedule))
                                 put("priority", r.priority.wire)
                                 put("tags", buildJsonArray { r.tags.forEach(::add) })
                                 put("pillsRemaining", r.pillsRemaining)

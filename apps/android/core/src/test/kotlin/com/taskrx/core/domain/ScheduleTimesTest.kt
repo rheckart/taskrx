@@ -507,4 +507,28 @@ class ParseScheduleTimesTest {
             parseScheduleTimes(json("""{"${'$'}type":"WeeklyTimes","DaysOfWeek":[],"Times":["08:00:00"]}""")),
         )
     }
+
+    @Test
+    fun `writes E2EE event JSON for every schedule variant`() {
+        assertEquals(json("""{"type":"daily","times":["09:00","21:30"]}"""), scheduleToEventJson(dailyTimes(listOf("09:00", "21:30"))))
+        assertEquals(
+            json("""{"type":"interval","hours":8,"startAt":1767247200000}"""),
+            scheduleToEventJson(intervalTimes(8, utc(2026, 1, 1, 6))),
+        )
+        assertEquals(
+            json("""{"type":"weekly","daysOfWeek":[1,3,5],"times":["08:00"]}"""),
+            scheduleToEventJson(weeklyTimes(listOf(1, 3, 5), listOf("08:00"))),
+        )
+        assertEquals(
+            json("""{"type":"monthly","daysOfMonth":[1,15,31],"times":["09:00"]}"""),
+            scheduleToEventJson(monthlyTimes(listOf(1, 15, 31), listOf("09:00"))),
+        )
+        assertEquals(json("""{"type":"once","at":1767247200000}"""), scheduleToEventJson(onceTimes(utc(2026, 1, 1, 6))))
+        assertEquals(json("""{"type":"none"}"""), scheduleToEventJson(noneTimes()))
+        assertEquals(json("""{"type":"asNeeded","minGapMinutes":240}"""), scheduleToEventJson(asNeededTimes(240)))
+        assertEquals(
+            json("""{"type":"asNeeded","minGapMinutes":240,"maxPer24h":5}"""),
+            scheduleToEventJson(asNeededTimes(240, 5)),
+        )
+    }
 }

@@ -6,10 +6,10 @@
 
 #[path = "golden/answer.rs"]
 mod answer;
-#[path = "golden/docs.rs"]
-mod docs;
 #[path = "golden/domain.rs"]
 mod domain;
+#[path = "golden/fixture_docs.rs"]
+mod fixture_docs;
 #[path = "golden/later.rs"]
 mod later;
 #[path = "golden/local_day.rs"]
@@ -18,8 +18,6 @@ mod local_day;
 mod notices;
 #[path = "golden/parser.rs"]
 mod parser;
-#[path = "golden/push.rs"]
-mod push;
 #[path = "golden/schedule.rs"]
 mod schedule;
 #[path = "golden/today.rs"]
@@ -62,8 +60,6 @@ fn handlers() -> BTreeMap<&'static str, Handler> {
     BTreeMap::from([
         ("instance-id", schedule::instance_id as Handler),
         ("local-day", local_day::case as Handler),
-        ("server-schedule", schedule::server_schedule as Handler),
-        ("server-docs", docs::case as Handler),
         ("schedule", schedule::occurrences as Handler),
         ("domain", domain::case as Handler),
         ("today", today::case as Handler),
@@ -71,7 +67,6 @@ fn handlers() -> BTreeMap<&'static str, Handler> {
         ("backlog", later::backlog as Handler),
         ("catch-up", later::catch_up as Handler),
         ("refill", later::refill as Handler),
-        ("push", push::case as Handler),
         ("parser", parser::case as Handler),
         ("notices", notices::case as Handler),
     ])
@@ -81,8 +76,8 @@ fn golden_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
 }
 
-/// Equal as JSON, numbers by value: the fixtures spell a whole number `1780000000000` in one
-/// file and `1780000000000.0` in another, and Convex sends both as the same float64.
+/// Equal as JSON, numbers by value: fixtures may spell a whole number `1780000000000` in one
+/// file and `1780000000000.0` in another.
 fn same(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Number(x), Value::Number(y)) => x.as_f64() == y.as_f64(),

@@ -4,10 +4,10 @@ import com.taskrx.core.domain.InstanceStatus
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.ScheduleTimes
+import com.taskrx.core.domain.scheduleToEventJson
 import com.taskrx.core.internal.ffiCall
 import com.taskrx.core.internal.toDomain
 import com.taskrx.core.internal.toFfi
-import com.taskrx.core.sync.scheduleToServer
 import kotlinx.serialization.json.jsonPrimitive
 import uniffi.taskrx_core.isBacklog as ffiIsBacklog
 import uniffi.taskrx_core.planBacklogCompletion as ffiPlanBacklogCompletion
@@ -37,6 +37,6 @@ fun planBacklogCompletion(reminder: Reminder, completedAt: Long): BacklogComplet
         )
     }
 
-/** The wire spelling of a schedule's variant, as TS `schedule.type`, read from `taskrx_core`. */
+/** The wire spelling of a schedule's variant, as event JSON `schedule.type`, read from `taskrx_core`. */
 internal fun scheduleTypeName(schedule: ScheduleTimes): String =
-    scheduleToServer(schedule)["type"]!!.jsonPrimitive.content
+    scheduleToEventJson(schedule)["type"]!!.jsonPrimitive.content

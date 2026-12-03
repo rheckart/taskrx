@@ -8,19 +8,24 @@ export default tseslint.config(
     ignores: [
       "**/node_modules/**",
       "**/dist/**",
-      "**/.convex/**",
-      "**/convex/_generated/**",
+      "**/build/**",
+      "**/target/**",
       "**/coverage/**",
-      "**/*.config.js",
-      "**/*.config.ts",
-      // The Kotlin app is built by Gradle; nothing under it is TypeScript.
-      "apps/android/**",
+      "apps/**",
+      "packages/**",
     ],
   },
   js.configs.recommended,
-  tseslint.configs.strictTypeChecked,
-  tseslint.configs.stylisticTypeChecked,
+  ...tseslint.configs.strictTypeChecked.map((config) => ({
+    ...config,
+    files: ["**/*.{ts,tsx}"],
+  })),
+  ...tseslint.configs.stylisticTypeChecked.map((config) => ({
+    ...config,
+    files: ["**/*.{ts,tsx}"],
+  })),
   {
+    files: ["**/*.{ts,tsx}"],
     languageOptions: {
       parserOptions: {
         projectService: true,
@@ -30,9 +35,6 @@ export default tseslint.config(
     linterOptions: {
       reportUnusedDisableDirectives: true,
     },
-  },
-  {
-    files: ["**/*.{ts,tsx}"],
     plugins: {
       "@typescript-eslint": tseslint.plugin,
       import: importPlugin,
@@ -59,21 +61,6 @@ export default tseslint.config(
             "index",
           ],
           "newlines-between": "always",
-        },
-      ],
-    },
-  },
-  {
-    files: ["packages/convex/convex/**/*.ts"],
-    rules: {
-      // Convex handlers receive `ctx`/`args` even when stubbed; allow the
-      // underscore-prefix convention for intentionally unused parameters.
-      "@typescript-eslint/no-unused-vars": [
-        "error",
-        {
-          argsIgnorePattern: "^_",
-          varsIgnorePattern: "^_",
-          caughtErrorsIgnorePattern: "^_",
         },
       ],
     },

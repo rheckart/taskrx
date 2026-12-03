@@ -5,13 +5,13 @@ use taskrx_core::domain::{Priority, ReminderKind, ScheduleTimes};
 use taskrx_core::parser::{
     ReminderDraft, is_savable_draft, read_phrase, with_kind, with_name,
 };
-use taskrx_core::sync::server_schedule::{schedule_from_server, schedule_to_server};
 
+use super::fixture_docs::{schedule_from_fixture, schedule_to_fixture};
 use super::{Outcome, field, int, text, unknown_call};
 
 fn draft_json(d: &ReminderDraft) -> Value {
     json!({
-        "kind": d.kind.wire(), "name": d.name, "schedule": schedule_to_server(&d.schedule), "priority": d.priority.wire(),
+        "kind": d.kind.wire(), "name": d.name, "schedule": schedule_to_fixture(&d.schedule), "priority": d.priority.wire(),
         "dosage": d.dosage, "instructions": d.instructions, "pillsRemaining": d.pills_remaining, "pillsPerDose": d.pills_per_dose,
         "refillReminderDays": d.refill_reminder_days, "rxcui": d.rxcui, "unparsedTokens": d.unparsed_tokens,
         "isSavable": is_savable_draft(d),
@@ -27,7 +27,7 @@ fn draft_from_json(v: &Value) -> Result<ReminderDraft, String> {
         kind: ReminderKind::from_wire(&opt_text(v, "kind").unwrap_or_default())
             .ok_or("a draft of an unknown kind")?,
         name: opt_text(v, "name").ok_or("a draft with no name")?,
-        schedule: schedule_from_server(v.get("schedule")).unwrap_or(ScheduleTimes::None),
+        schedule: schedule_from_fixture(v.get("schedule")).unwrap_or(ScheduleTimes::None),
         priority: Priority::from_wire(&opt_text(v, "priority").unwrap_or_default())
             .ok_or("a draft of an unknown priority")?,
         dosage: opt_text(v, "dosage"),

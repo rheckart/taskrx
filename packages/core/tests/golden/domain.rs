@@ -8,8 +8,8 @@ use taskrx_core::domain::{
     pauses_from_json, pauses_to_json, reminder_actions, reminder_phase, resume_pause,
     with_override, without_override,
 };
-use taskrx_core::sync::server_docs::{self, instance_to_pulled};
 
+use super::fixture_docs::instances_from_fixture;
 use super::schedule::reminder;
 use super::{Outcome, field, int, text, unknown_call};
 
@@ -27,15 +27,7 @@ fn optional_status(input: &Value, key: &str) -> Result<Option<InstanceStatus>, S
 
 /// Instance documents whose `reminderId` is already the parent's local id.
 pub fn instances(list: &Value) -> Result<Vec<ReminderInstance>, String> {
-    server_docs::instances(list)
-        .map_err(|e| e.to_string())?
-        .iter()
-        .map(|d| {
-            instance_to_pulled(d, &d.reminder_id)
-                .map(|p| p.instance)
-                .ok_or_else(|| "an instance of an unknown kind or status".to_string())
-        })
-        .collect()
+    instances_from_fixture(list)
 }
 
 fn pauses(input: &Value) -> Result<Vec<taskrx_core::domain::PauseWindow>, String> {

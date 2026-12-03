@@ -6,17 +6,14 @@ use taskrx_core::notices::{
     ReadDate, kept_notice_sentence, notice_sentences, notice_text, occurrence_options_around,
     proposals_for, read_notice_date, rule_matches, time_text,
 };
-use taskrx_core::sync::server_docs::{self, notice_to_pulled};
 
 use super::domain::instances;
+use super::fixture_docs::notice_from_fixture;
 use super::schedule::reminder;
 use super::{Outcome, field, int, text, unknown_call, zone};
 
 fn notice(doc: &Value) -> Result<taskrx_core::domain::Notice, String> {
-    let docs = server_docs::notices(&Value::Array(vec![doc.clone()])).map_err(|e| e.to_string())?;
-    Ok(notice_to_pulled(docs.first().ok_or("empty list")?)
-        .ok_or("a notice of an unknown kind")?
-        .notice)
+    notice_from_fixture(doc)
 }
 
 /// A rule as written, not normalised: the case is about what matching does with it.
