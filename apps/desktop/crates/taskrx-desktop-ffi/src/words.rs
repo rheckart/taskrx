@@ -1,8 +1,10 @@
-//! How times, days and statuses read on screen.
+//! How times, days, schedules, notices and statuses read on screen.
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use taskrx_desktop_core::domain::{InstanceStatus, ScheduleTimes};
+use taskrx_desktop_core::domain::{InstanceStatus, MoveRefusal, ScheduleTimes};
+use taskrx_desktop_core::notices::{ProposalRefusal, ReadDate, UnreadReason};
+use taskrx_desktop_service::screens::proposals::NoticeView;
 
 /// "9:00 AM".
 pub fn clock(ms: i64, zone: &TimeZone) -> String {
@@ -126,6 +128,48 @@ pub fn schedule(s: &ScheduleTimes, zone: &TimeZone) -> String {
                 Some(max) => format!("As needed, {gap} apart, up to {max} a day"),
                 None => format!("As needed, {gap} apart"),
             }
+        }
+    }
+}
+
+/// What the reader made of a notice: the date it names, or why it found none.
+pub fn reading_line(v: &NoticeView) -> String {
+    match &v.reading {
+        ReadDate::Found {
+            date,
+            time,
+            matched_text,
+        } => {
+            let when = date.strftime("%A, %B %-d").to_string();
+            match time {
+                Some(t) => format!(
+                    "Names {when} at {} (\u{201c}{matched_text}\u{201d})",
+                    t.strftime("%-I:%M %p")
+                ),
+                None => format!("Names {when} (\u{201c}{matched_text}\u{201d})"),
+            }
+        }
+        ReadDate::Unread(UnreadReason::NoDate) => "No date found".to_string(),
+        ReadDate::Unread(UnreadReason::Ambiguous) => {
+            "The date could be read more than one way".to_string()
+        }
+        ReadDate::Unread(UnreadReason::Competing) => "It names more than one date".to_string(),
+        ReadDate::Unread(UnreadReason::Impossible) => {
+            "It names a date that doesn't exist".to_string()
+        }
+    }
+}
+
+pub fn refusal_words(r: ProposalRefusal) -> &'static str {
+    match r {
+        ProposalRefusal::NoOccurrence => "the task has no moment near that date",
+        ProposalRefusal::Move(MoveRefusal::InThePast) => "that time has passed",
+        ProposalRefusal::Move(MoveRefusal::AlreadyAnswered) => "that moment is already answered",
+        ProposalRefusal::Move(MoveRefusal::InProgress) => "that moment is under way",
+        ProposalRefusal::Move(MoveRefusal::InAPause) => "the task is paused then",
+        ProposalRefusal::Move(MoveRefusal::TooLate) => "it is too late to move it",
+        ProposalRefusal::Move(MoveRefusal::NotATask | MoveRefusal::NotAfter) => {
+            "it can't be moved there"
         }
     }
 }

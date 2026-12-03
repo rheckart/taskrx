@@ -1,32 +1,39 @@
-//! The window's state: what the service last said, and what the person has chosen to look at.
-//! Every rule is the service crate's; this keeps its answers and the person's choices.
+//! The Companion's state: what the service last said, and what the person has chosen to look at.
+//! Every domain rule is `taskrx-desktop-core` / `taskrx-desktop-service`'s; this keeps its
+//! answers and the person's choices.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Instant;
 
 use jiff::tz::TimeZone;
-use rune::TextEdit;
-use taskrx_desktop_core::domain::{InstanceStatus, ReminderKind};
+use taskrx_desktop_core::batch::{BatchAction, batch_slots};
+use taskrx_desktop_core::domain::{
+    InstanceStatus, NoticeResolution, OccurrenceOverride, ReminderAction, ReminderKind,
+    ScheduleTimes, is_paused_at, move_refusal, with_override,
+};
 use taskrx_desktop_core::parser::{
-    PhraseReading, is_savable_draft, read_phrase, with_kind, with_name,
+    PhraseReading, ReminderDraft, is_savable_draft, read_phrase, with_kind, with_name,
 };
 use taskrx_desktop_core::snooze::{snooze_minutes_or_default, snooze_until};
 use taskrx_desktop_core::sync::push::PushCall;
 use taskrx_desktop_core::timeline::TimelineRow;
 use taskrx_desktop_service::connection::{Event, Table};
 use taskrx_desktop_service::data::{Data, Lists};
-use taskrx_desktop_service::screens::backlog::{RECORD_AGAIN_MS, last_record};
+use taskrx_desktop_service::screens::backlog::{RECORD_AGAIN_MS, just_recorded, last_record};
+use taskrx_desktop_service::screens::catch_up::catch_up;
+use taskrx_desktop_service::screens::proposals::{apply_patch, proposals};
 use taskrx_desktop_service::screens::timing::{
     GapUnit, IntervalUnit, TimingForm, TimingKind, form_for, read_form,
 };
 use taskrx_desktop_service::screens::today::{Row, Today, TodayInput, today};
-use taskrx_desktop_service::writes::{Answer, Moment, Refusal, answer_call, take_back_record};
 use taskrx_desktop_service::writes::{
-    NewReminder, ReminderPatch, reminder_create, reminder_patch_call,
+    Answer, Moment, NewReminder, Refusal, ReminderPatch, answer_call, notice_resolve_call,
+    reminder_action_patch, reminder_create, reminder_patch_call, take_back_record,
 };
 
-use crate::host::Host;
-use crate::theme::Followed;
+use crate::host::Backend;
+use crate::words;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Phase {
@@ -52,27 +59,15 @@ pub enum Screen {
 }
 
 /// The Add screen: the phrase typed, and once read, the draft with its editable fields.
+#[derive(Debug, Default)]
 pub struct Adding {
-    pub phrase: TextEdit,
+    pub phrase: String,
     pub reading: Option<PhraseReading>,
-    pub name: TextEdit,
-    pub dosage: TextEdit,
-    pub instructions: TextEdit,
+    pub name: String,
+    pub dosage: String,
+    pub instructions: String,
     /// The ticket of the save in flight, so a second press cannot write a second Reminder.
     pub saving: Option<u64>,
-}
-
-impl Default for Adding {
-    fn default() -> Self {
-        Adding {
-            phrase: TextEdit::new(""),
-            reading: None,
-            name: TextEdit::new(""),
-            dosage: TextEdit::new(""),
-            instructions: TextEdit::new(""),
-            saving: None,
-        }
-    }
 }
 
 /// "Give it a time" on a Backlog item: which item, and the picker's fields as typed.
@@ -80,37 +75,37 @@ pub struct Timing {
     /// The item whose picker is open; one at a time.
     pub reminder: Option<String>,
     pub kind: TimingKind,
-    pub times: TextEdit,
+    pub times: String,
     pub days_of_week: Vec<i32>,
-    pub days_of_month: TextEdit,
-    pub every: TextEdit,
+    pub days_of_month: String,
+    pub every: String,
     pub unit: IntervalUnit,
-    pub date: TextEdit,
-    pub at: TextEdit,
-    pub gap: TextEdit,
+    pub date: String,
+    pub at: String,
+    pub gap: String,
     pub gap_unit: GapUnit,
-    pub limit: TextEdit,
+    pub limit: String,
 }
 
 impl Timing {
-    fn closed() -> Timing {
+    pub fn closed() -> Timing {
         Timing::starting(None, form_for(TimingKind::Daily, 0, &TimeZone::UTC))
     }
 
-    fn starting(reminder: Option<String>, f: TimingForm) -> Timing {
+    pub fn starting(reminder: Option<String>, f: TimingForm) -> Timing {
         Timing {
             reminder,
             kind: f.kind,
-            times: TextEdit::new(f.times),
+            times: f.times,
             days_of_week: f.days_of_week,
-            days_of_month: TextEdit::new(f.days_of_month),
-            every: TextEdit::new(f.every),
+            days_of_month: f.days_of_month,
+            every: f.every,
             unit: f.unit,
-            date: TextEdit::new(f.date),
-            at: TextEdit::new(f.at),
-            gap: TextEdit::new(f.gap),
+            date: f.date,
+            at: f.at,
+            gap: f.gap,
             gap_unit: f.gap_unit,
-            limit: TextEdit::new(f.limit),
+            limit: f.limit,
         }
     }
 
@@ -118,16 +113,16 @@ impl Timing {
     pub fn form(&self) -> TimingForm {
         TimingForm {
             kind: self.kind,
-            times: self.times.text.clone(),
+            times: self.times.clone(),
             days_of_week: self.days_of_week.clone(),
-            days_of_month: self.days_of_month.text.clone(),
-            every: self.every.text.clone(),
+            days_of_month: self.days_of_month.clone(),
+            every: self.every.clone(),
             unit: self.unit,
-            date: self.date.text.clone(),
-            at: self.at.text.clone(),
-            gap: self.gap.text.clone(),
+            date: self.date.clone(),
+            at: self.at.clone(),
+            gap: self.gap.clone(),
             gap_unit: self.gap_unit,
-            limit: self.limit.text.clone(),
+            limit: self.limit.clone(),
         }
     }
 }
@@ -182,13 +177,14 @@ pub struct FollowUp {
 pub struct Toast {
     pub text: String,
     pub failed: bool,
-    /// On the app clock (`Tx::clock`).
+    /// Seconds since `start_instant`.
     pub until: f64,
 }
 
-pub struct Ui {
+pub struct UiState {
     pub phase: Phase,
-    pub host: Option<Arc<Host>>,
+    pub backend: Option<Arc<dyn Backend>>,
+    pub already_running: bool,
     pub connected: bool,
     pub lists: Lists,
     pub data: Option<Data>,
@@ -229,10 +225,11 @@ pub struct Ui {
     pub zone: TimeZone,
     /// A fixed clock for headless scenes; the wall clock otherwise.
     pub fixed_now: Option<i64>,
-    pub theme: Followed,
-    /// The app clock of the last poll, for toasts made outside a handler.
+    /// Monotonic start instant for toast expiry timing.
+    pub start_instant: Instant,
+    /// Last monotonic clock seconds.
     pub clock: f64,
-    /// The half-minute last drawn, so the view re-runs as the day moves and not every frame.
+    /// The half-minute last drawn, so the view updates as the day moves.
     pub drawn_tick: i64,
 }
 
@@ -243,11 +240,18 @@ pub fn row_key(reminder_id: &str, scheduled_time: i64) -> String {
 
 pub const TOAST_SECONDS: f64 = 4.0;
 
-impl Ui {
-    pub fn new(system_dark: bool) -> Ui {
-        Ui {
+impl Default for UiState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl UiState {
+    pub fn new() -> UiState {
+        UiState {
             phase: Phase::Starting,
-            host: None,
+            backend: None,
+            already_running: false,
             connected: false,
             lists: Lists::default(),
             data: None,
@@ -272,10 +276,17 @@ impl Ui {
             sending: HashMap::new(),
             zone: TimeZone::system(),
             fixed_now: None,
-            theme: Followed::load(system_dark),
+            start_instant: Instant::now(),
             clock: 0.0,
             drawn_tick: 0,
         }
+    }
+
+    /// Resets transient/UI state for deterministic headless scene loading.
+    pub fn reset_for_scene(&mut self) {
+        let backend = self.backend.take();
+        drop(backend);
+        *self = UiState::new();
     }
 
     pub fn in_flight(&self, key: &str) -> bool {
@@ -316,11 +327,29 @@ impl Ui {
     }
 
     pub fn say(&mut self, text: impl Into<String>, failed: bool) {
+        self.clock = self.start_instant.elapsed().as_secs_f64();
         self.toast = Some(Toast {
             text: text.into(),
             failed,
             until: self.clock + TOAST_SECONDS,
         });
+    }
+
+    /// Advances monotonic/wall clock: expires finished toasts and detects 30s timeline rollovers.
+    pub fn tick(&mut self) -> bool {
+        let clock = self.start_instant.elapsed().as_secs_f64();
+        self.clock = clock;
+        let mut changed = false;
+        if self.toast.as_ref().is_some_and(|t| clock >= t.until) {
+            self.toast = None;
+            changed = true;
+        }
+        let tick = self.now() / 30_000;
+        if tick != self.drawn_tick {
+            self.drawn_tick = tick;
+            changed = true;
+        }
+        changed
     }
 
     /// What the connection heard.
@@ -427,8 +456,8 @@ impl Ui {
 
     /// Back to the sign-in screen, holding nothing of the person's.
     pub fn signed_out(&mut self, problem: Option<String>) {
-        if let Some(host) = &self.host {
-            host.disconnect();
+        if let Some(backend) = &self.backend {
+            backend.disconnect();
         }
         self.phase = Phase::SignedOut { problem };
         self.lists = Lists::default();
@@ -455,6 +484,186 @@ impl Ui {
         };
         let key = row_key(moment.reminder_id, moment.scheduled_time);
         let _ = self.send(&moment, answer, key, done);
+    }
+
+    /// Answers all answerable medication rows sharing `scheduled_time_ms` as one batch.
+    pub fn answer_batch_slot(&mut self, scheduled_time_ms: i64, action: BatchAction) {
+        if self.batch.is_some() {
+            return;
+        }
+        let Some(today) = self.today() else {
+            self.say("Not connected", true);
+            return;
+        };
+        let med_rows: Vec<TimelineRow> = today.medications.iter().map(|r| r.row.clone()).collect();
+        let Some((_, rows)) = batch_slots(&med_rows)
+            .into_iter()
+            .find(|(t, _)| *t == scheduled_time_ms)
+        else {
+            return;
+        };
+        if rows
+            .iter()
+            .any(|r| self.in_flight(&row_key(&r.reminder_id, r.scheduled_time)))
+        {
+            return;
+        }
+        let now = self.now();
+        let snooze = self.snooze_until();
+        let mut tickets = HashSet::new();
+        for r in &rows {
+            let moment = Moment {
+                reminder_id: &r.reminder_id,
+                scheduled_time: r.scheduled_time,
+                instance_id: r.instance_id.as_deref(),
+            };
+            let answer = match action {
+                BatchAction::Take => Answer::Take { at: now },
+                BatchAction::Snooze => Answer::Snooze { until: snooze },
+                BatchAction::Skip => Answer::Skip,
+            };
+            let key = row_key(&r.reminder_id, r.scheduled_time);
+            if let Some(ticket) = self.send(&moment, answer, key, String::new()) {
+                tickets.insert(ticket);
+            }
+        }
+        if tickets.is_empty() {
+            return;
+        }
+        let word = match action {
+            BatchAction::Take => "taken",
+            BatchAction::Snooze => "snoozed",
+            BatchAction::Skip => "skipped",
+        };
+        self.batch = Some(Batch {
+            total: tickets.len(),
+            done: format!("{} {word}", tickets.len()),
+            tickets,
+            failed: 0,
+        });
+    }
+
+    /// Reschedules an open task occurrence to `target_ms`.
+    pub fn reschedule_task(&mut self, reminder_id: &str, scheduled_time_ms: i64, target_ms: i64) {
+        let key = row_key(reminder_id, scheduled_time_ms);
+        if self.in_flight(&key) {
+            return;
+        }
+        let Some(data) = self.data.as_ref() else {
+            self.say("Not connected", true);
+            return;
+        };
+        let Some(reminder) = data.reminder(reminder_id).cloned() else {
+            self.say("That isn't on the server yet", true);
+            return;
+        };
+        if reminder.kind != ReminderKind::Task {
+            self.say("Only tasks can be rescheduled", true);
+            return;
+        }
+        let now = self.now();
+        let at_moment: Vec<_> = data
+            .instances
+            .iter()
+            .filter(|i| i.reminder_id == reminder_id && i.scheduled_time == scheduled_time_ms)
+            .cloned()
+            .collect();
+        if at_moment
+            .iter()
+            .any(|i| matches!(i.status, InstanceStatus::Completed | InstanceStatus::Skipped))
+        {
+            self.say("That task is already answered", true);
+            return;
+        }
+        let current_moment = at_moment
+            .iter()
+            .find(|i| i.status == InstanceStatus::Snoozed)
+            .and_then(|i| i.snoozed_until)
+            .unwrap_or(scheduled_time_ms);
+        if target_ms == current_moment {
+            self.say("Choose a different time", true);
+            return;
+        }
+        if target_ms <= now {
+            self.say("That time has passed", true);
+            return;
+        }
+        if is_paused_at(&reminder.pauses, target_ms) {
+            self.say("That task is paused then", true);
+            return;
+        }
+        let done = format!(
+            "{} moved to {}, {}",
+            reminder.name,
+            words::day(target_ms, &self.zone),
+            words::clock(target_ms, &self.zone)
+        );
+        let base_from = reminder
+            .overrides
+            .iter()
+            .find(|o| o.to == scheduled_time_ms)
+            .map(|o| o.from)
+            .unwrap_or(scheduled_time_ms);
+        if move_refusal(&reminder, base_from, target_ms, now, &at_moment).is_none() {
+            let patch = ReminderPatch {
+                overrides: Some(with_override(
+                    &reminder.overrides,
+                    OccurrenceOverride {
+                        from: base_from,
+                        to: target_ms,
+                        notice_id: None,
+                    },
+                )),
+                ..ReminderPatch::default()
+            };
+            match reminder_patch_call(data, reminder_id, &patch, now) {
+                Ok(call) => {
+                    let _ = self.send_call(call, key, done);
+                }
+                Err(refusal) => self.refuse(&refusal),
+            }
+            return;
+        }
+        if matches!(reminder.schedule, ScheduleTimes::Once { .. })
+            && at_moment.is_empty()
+            && target_ms < base_from
+        {
+            let patch = ReminderPatch {
+                schedule: Some(ScheduleTimes::Once { at: target_ms }),
+                ..ReminderPatch::default()
+            };
+            match reminder_patch_call(data, reminder_id, &patch, now) {
+                Ok(call) => {
+                    let _ = self.send_call(call, key, done);
+                }
+                Err(refusal) => self.refuse(&refusal),
+            }
+            return;
+        }
+        if target_ms < scheduled_time_ms {
+            self.say("Recurring tasks can't be moved earlier", true);
+            return;
+        }
+        let instance_id = self
+            .today()
+            .and_then(|t| {
+                t.overdue
+                    .into_iter()
+                    .chain(t.due_today)
+                    .chain(t.upcoming.into_iter().flat_map(|d| d.rows))
+                    .find(|r| {
+                        r.row.reminder_id == reminder_id
+                            && r.row.scheduled_time == scheduled_time_ms
+                    })
+                    .and_then(|r| r.row.instance_id)
+            })
+            .or_else(|| at_moment.first().map(|i| i.id.clone()));
+        let moment = Moment {
+            reminder_id,
+            scheduled_time: scheduled_time_ms,
+            instance_id: instance_id.as_deref(),
+        };
+        let _ = self.send(&moment, Answer::Snooze { until: target_ms }, key, done);
     }
 
     /// Records an as-needed dose as taken now. A dose taken in the last few minutes, here or on
@@ -578,7 +787,7 @@ impl Ui {
     }
 
     /// Whether the item the picker is open on is a medication.
-    fn timing_is_medication(&self) -> bool {
+    pub fn timing_is_medication(&self) -> bool {
         let id = self.timing.reminder.as_deref();
         self.data
             .as_ref()
@@ -666,6 +875,29 @@ impl Ui {
             }
             Err(refusal) => self.refuse(&refusal),
         }
+    }
+
+    pub fn undo_recent(&mut self, reminder_id: &str, as_needed: bool) {
+        let now = self.now();
+        let Some(data) = self.data.as_ref() else {
+            self.say("Not connected", true);
+            return;
+        };
+        let Some((instance_id, _)) = just_recorded(data, reminder_id, now) else {
+            self.say("Nothing to take back", true);
+            return;
+        };
+        let name = data
+            .reminder(reminder_id)
+            .map(|r| r.name.clone())
+            .unwrap_or_default();
+        let prefix = if as_needed { "as-needed" } else { "backlog" };
+        self.undo_record(
+            format!("{prefix}-{reminder_id}"),
+            reminder_id,
+            &instance_id,
+            &name,
+        );
     }
 
     /// Answers Catch up rows, Take or Skip. A Take is stamped with the moment it was due: days
@@ -766,16 +998,189 @@ impl Ui {
         });
     }
 
+    pub fn answer_catch_up_all(&mut self, take: bool) {
+        if self.batch.is_some() {
+            return;
+        }
+        let Some(data) = self.data.as_ref() else {
+            return;
+        };
+        let rows: Vec<TimelineRow> = catch_up(data, self.now(), &self.zone)
+            .into_iter()
+            .flat_map(|d| d.rows)
+            .collect();
+        if !rows.is_empty() {
+            self.answer_late(&rows, take);
+        }
+    }
+
+    pub fn answer_catch_up_day(&mut self, day_start_ms: i64, take: bool) {
+        if self.batch.is_some() {
+            return;
+        }
+        let Some(data) = self.data.as_ref() else {
+            return;
+        };
+        let rows: Vec<TimelineRow> = catch_up(data, self.now(), &self.zone)
+            .into_iter()
+            .find(|d| d.day_start == day_start_ms)
+            .map(|d| d.rows)
+            .unwrap_or_default();
+        if !rows.is_empty() {
+            self.answer_late(&rows, take);
+        }
+    }
+
+    pub fn answer_catch_up_row(&mut self, reminder_id: &str, scheduled_time_ms: i64, take: bool) {
+        if self.batch.is_some() {
+            return;
+        }
+        let Some(data) = self.data.as_ref() else {
+            return;
+        };
+        let row = catch_up(data, self.now(), &self.zone)
+            .into_iter()
+            .flat_map(|d| d.rows)
+            .find(|r| r.reminder_id == reminder_id && r.scheduled_time == scheduled_time_ms);
+        if let Some(row) = row {
+            self.answer_late(&[row], take);
+        }
+    }
+
+    pub fn proposal_apply(&mut self, notice_id: &str, reminder_id: &str) {
+        let key = format!("notice-{notice_id}");
+        if self.in_flight(&key) {
+            return;
+        }
+        let now = self.now();
+        let Some(data) = self.data.as_ref() else {
+            self.say("Not connected", true);
+            return;
+        };
+        let views = proposals(data, now, &self.zone);
+        let Some(offer) = views
+            .iter()
+            .find(|v| v.notice.id == notice_id)
+            .and_then(|v| {
+                v.offers
+                    .iter()
+                    .find(|o| o.proposal.reminder_id == reminder_id)
+            })
+        else {
+            return;
+        };
+        let calls = apply_patch(data, notice_id, &offer.proposal, now).and_then(|patch| {
+            Ok((
+                reminder_patch_call(data, &offer.proposal.reminder_id, &patch, now)?,
+                notice_resolve_call(data, notice_id, NoticeResolution::Applied, now)?,
+            ))
+        });
+        match calls {
+            Ok((first, then)) => {
+                self.send_then(first, then, key, format!("{} moved", offer.task_name))
+            }
+            Err(refusal) => self.refuse(&refusal),
+        }
+    }
+
+    pub fn proposal_new_task(&mut self, notice_id: &str) {
+        let key = format!("notice-{notice_id}");
+        if self.in_flight(&key) {
+            return;
+        }
+        let now = self.now();
+        let Some(user) = self.user_id() else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let Some(data) = self.data.as_ref() else {
+            self.say("Not connected", true);
+            return;
+        };
+        let views = proposals(data, now, &self.zone);
+        let Some(view) = views.iter().find(|v| v.notice.id == notice_id) else {
+            return;
+        };
+        let name = if view.notice.title.trim().is_empty() {
+            "From a notice".to_string()
+        } else {
+            view.notice.title.trim().to_string()
+        };
+        let new = NewReminder::task(name, view.notice.sentence.clone(), view.new_task_at);
+        let calls = reminder_create(&user, &new, now).and_then(|(_, create)| {
+            Ok((
+                create,
+                notice_resolve_call(data, notice_id, NoticeResolution::NewTask, now)?,
+            ))
+        });
+        match calls {
+            Ok((first, then)) => self.send_then(first, then, key, "Task added".into()),
+            Err(refusal) => self.refuse(&refusal),
+        }
+    }
+
+    pub fn proposal_dismiss(&mut self, notice_id: &str) {
+        let key = format!("notice-{notice_id}");
+        if self.in_flight(&key) {
+            return;
+        }
+        let now = self.now();
+        let Some(data) = self.data.as_ref() else {
+            self.say("Not connected", true);
+            return;
+        };
+        match notice_resolve_call(data, notice_id, NoticeResolution::Dismissed, now) {
+            Ok(call) => {
+                let _ = self.send_call(call, key, "Notice dismissed".into());
+            }
+            Err(refusal) => self.refuse(&refusal),
+        }
+    }
+
+    pub fn reminder_action(&mut self, reminder_id: &str, action: ReminderAction) {
+        let key = format!("reminder-{reminder_id}");
+        if self.in_flight(&key) {
+            return;
+        }
+        if action == ReminderAction::Stop && !self.stop_confirmed(reminder_id) {
+            return;
+        }
+        self.confirm_stop = None;
+        let now = self.now();
+        let Some(data) = self.data.as_ref() else {
+            self.say("Not connected", true);
+            return;
+        };
+        let Some(reminder) = data.reminder(reminder_id) else {
+            self.say("That isn't on the server yet", true);
+            return;
+        };
+        let name = reminder.name.clone();
+        let call = reminder_action_patch(reminder, action, now)
+            .and_then(|patch| reminder_patch_call(data, reminder_id, &patch, now));
+        let done = match action {
+            ReminderAction::Pause => format!("{name} paused"),
+            ReminderAction::Resume => format!("{name} resumed"),
+            ReminderAction::Stop => format!("{name} stopped"),
+        };
+        match call {
+            Ok(call) => {
+                let _ = self.send_call(call, key, done);
+            }
+            Err(refusal) => self.refuse(&refusal),
+        }
+    }
+
     /// Sends one answer; the ticket, or `None` when it was refused or there is no connection.
     fn send(&mut self, moment: &Moment, answer: Answer, key: String, done: String) -> Option<u64> {
         if self.in_flight(&key) {
             return None;
         }
-        let (Some(host), Some(data)) = (self.host.clone(), self.data.as_ref()) else {
+        let (Some(backend), Some(data)) = (self.backend.clone(), self.data.as_ref()) else {
             self.say("Not connected", true);
             return None;
         };
-        let Some(user) = host.user_id() else {
+        let Some(user) = backend.user_id() else {
             self.say("Not signed in", true);
             return None;
         };
@@ -790,11 +1195,11 @@ impl Ui {
 
     /// Sends a built call under `key`; `done` is said when the server has it.
     pub fn send_call(&mut self, call: PushCall, key: String, done: String) -> Option<u64> {
-        let Some(host) = self.host.clone() else {
+        let Some(backend) = self.backend.clone() else {
             self.say("Not connected", true);
             return None;
         };
-        match host.write(call) {
+        match backend.write(call) {
             Some(ticket) => {
                 self.sending.insert(ticket, (key, done));
                 Some(ticket)
@@ -827,29 +1232,28 @@ impl Ui {
 
     /// Reads the typed phrase into a draft. The clock is read now: it anchors "every N hours".
     pub fn read_phrase(&mut self) {
-        let phrase = self.adding.phrase.text.clone();
-        if phrase.trim().is_empty() {
+        if self.adding.phrase.trim().is_empty() {
+            self.adding.reading = None;
+            self.adding.name.clear();
+            self.adding.dosage.clear();
+            self.adding.instructions.clear();
             return;
         }
-        let reading = read_phrase(&phrase, self.now());
-        self.adding.name.replace_text(reading.draft.name.clone());
-        self.adding
-            .dosage
-            .replace_text(reading.draft.dosage.clone().unwrap_or_default());
-        self.adding
-            .instructions
-            .replace_text(reading.draft.instructions.clone().unwrap_or_default());
+        let reading = read_phrase(&self.adding.phrase, self.now());
+        self.adding.name = reading.draft.name.clone();
+        self.adding.dosage = reading.draft.dosage.clone().unwrap_or_default();
+        self.adding.instructions = reading.draft.instructions.clone().unwrap_or_default();
         self.adding.reading = Some(reading);
     }
 
     /// The draft with the fields as typed: a changed name drops an RxNorm id with it.
-    pub fn draft(&self) -> Option<taskrx_desktop_core::parser::ReminderDraft> {
+    pub fn draft(&self) -> Option<ReminderDraft> {
         let reading = self.adding.reading.as_ref()?;
         let mut draft = reading.draft.clone();
-        if self.adding.name.text != draft.name {
-            draft = with_name(&draft, &self.adding.name.text);
+        if self.adding.name != draft.name {
+            draft = with_name(&draft, &self.adding.name);
         }
-        let text = |e: &TextEdit| Some(e.text.clone()).filter(|t| !t.trim().is_empty());
+        let text = |s: &str| Some(s.to_string()).filter(|t| !t.trim().is_empty());
         draft.dosage = text(&self.adding.dosage);
         draft.instructions = text(&self.adding.instructions);
         Some(draft)
@@ -858,9 +1262,7 @@ impl Ui {
     pub fn set_kind(&mut self, kind: ReminderKind) {
         if let Some(reading) = self.adding.reading.as_mut() {
             reading.draft = with_kind(&reading.draft, kind);
-            self.adding
-                .dosage
-                .replace_text(reading.draft.dosage.clone().unwrap_or_default());
+            self.adding.dosage = reading.draft.dosage.clone().unwrap_or_default();
         }
     }
 
@@ -894,7 +1296,7 @@ impl Ui {
     }
 
     pub fn user_id(&self) -> Option<String> {
-        self.host.as_ref().and_then(|h| h.user_id())
+        self.backend.as_ref().and_then(|b| b.user_id())
     }
 
     pub fn snooze_until(&self) -> i64 {
@@ -916,8 +1318,8 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn ui() -> Ui {
-        let mut ui = Ui::new(true);
+    fn ui() -> UiState {
+        let mut ui = UiState::new();
         ui.zone = TimeZone::get("America/New_York").unwrap();
         ui
     }
@@ -1048,13 +1450,11 @@ mod tests {
 
     const NOW: i64 = 1_795_548_600_000;
 
-    /// A Backlog medication recorded `ago` ms before NOW, or never.
-    fn backlog_ui(ago: Option<i64>) -> Ui {
+    fn backlog_ui(ago: Option<i64>) -> UiState {
         ui_with("medication", json!({ "type": "none" }), ago)
     }
 
-    /// One reminder, r1 "Meclizine", completed `ago` before now if given.
-    fn ui_with(kind: &str, schedule: serde_json::Value, ago: Option<i64>) -> Ui {
+    fn ui_with(kind: &str, schedule: serde_json::Value, ago: Option<i64>) -> UiState {
         let mut ui = ui();
         ui.fixed_now = Some(NOW);
         let instances: Vec<serde_json::Value> = ago
@@ -1083,8 +1483,6 @@ mod tests {
         ui.complete_backlog("r1", "Meclizine", true);
         assert_eq!(ui.confirm_again.as_deref(), Some("r1"));
         assert!(ui.toast.is_none(), "the first press only asks");
-        // The second press, once the question has been read, goes on to send; with no
-        // connection here that is said.
         ui.fixed_now = Some(NOW + SETTLE_MS);
         ui.complete_backlog("r1", "Meclizine", true);
         assert!(ui.confirm_again.is_none());
@@ -1158,11 +1556,11 @@ mod tests {
         ui.toggle_timing("r1");
         assert_eq!(ui.timing.reminder.as_deref(), Some("r1"));
         assert_eq!(ui.timing.kind, TimingKind::Daily);
-        assert_eq!(ui.timing.times.text, "9:00 AM");
+        assert_eq!(ui.timing.times, "9:00 AM");
         ui.set_timing_kind(TimingKind::Once);
         assert_eq!(ui.timing.reminder.as_deref(), Some("r1"));
-        assert_eq!(ui.timing.date.text, "today");
-        assert_eq!(ui.timing.at.text, "3:30 PM", "an hour on from 2:30");
+        assert_eq!(ui.timing.date, "today");
+        assert_eq!(ui.timing.at, "3:30 PM", "an hour on from 2:30");
         ui.toggle_timing("r1");
         assert!(ui.timing.reminder.is_none());
     }
@@ -1171,7 +1569,7 @@ mod tests {
     fn an_unreadable_time_is_said_and_nothing_is_sent() {
         let mut ui = backlog_ui(None);
         ui.toggle_timing("r1");
-        ui.timing.times.replace_text("nine-ish".to_string());
+        ui.timing.times = "nine-ish".to_string();
         ui.move_to_timeline();
         assert!(
             ui.toast
@@ -1201,7 +1599,6 @@ mod tests {
 
     #[test]
     fn a_dose_taken_minutes_ago_on_any_device_asks_before_take_now_records_another() {
-        // Taken two minutes ago, by the server's record alone: nothing stamped in this window.
         let mut ui = ui_with("medication", as_needed(), Some(2 * 60_000));
         assert!(ui.recorded.is_empty());
         ui.take_as_needed("r1", "Meclizine");
@@ -1241,9 +1638,9 @@ mod tests {
         ui.toggle_timing("r1");
         ui.set_timing_kind(TimingKind::AsNeeded);
         assert_eq!(ui.timing.kind, TimingKind::AsNeeded);
-        assert_eq!(ui.timing.gap.text, "4");
+        assert_eq!(ui.timing.gap, "4");
         assert_eq!(ui.timing.gap_unit, GapUnit::Hours);
-        assert_eq!(ui.timing.limit.text, "");
+        assert_eq!(ui.timing.limit, "");
     }
 
     #[test]
@@ -1252,7 +1649,6 @@ mod tests {
         ui.toggle_timing("r1");
         ui.set_timing_kind(TimingKind::AsNeeded);
         assert_eq!(ui.timing.kind, TimingKind::Daily, "the press is ignored");
-        // Even if the kind were set some other way, nothing is sent.
         ui.timing.kind = TimingKind::AsNeeded;
         ui.move_to_timeline();
         assert_eq!(
