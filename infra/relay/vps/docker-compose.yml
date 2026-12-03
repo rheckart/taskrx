@@ -1,0 +1,50 @@
+# Drop-in Traefik replacement for infra/convex/vps/docker-compose.yml at /docker/taskrx.
+# Single hardened SQLite WAL container — no Postgres dependency or pg-taskrx network.
+name: taskrx
+
+services:
+  relay:
+    image: ${TASKRX_RELAY_IMAGE:-taskrx-relay:latest}
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 128m
+    pids_limit: 64
+    # No published ports: ufw is off on the VPS and Traefik routes over taskrx_default.
+    environment:
+      RELAY_LISTEN_ADDR: 0.0.0.0:8080
+      RELAY_DB_PATH: /data/relay.db
+      RELAY_ALLOWED_EMAILS: ${RELAY_ALLOWED_EMAILS:-}
+      RELAY_DEV_ECHO_CODE: "0"
+      JMAP_TOKEN: ${JMAP_TOKEN:-}
+      AUTH_JMAP_TOKEN: ${AUTH_JMAP_TOKEN:-}
+      AUTH_FROM_EMAIL: ${AUTH_FROM_EMAIL:-}
+      TMPDIR: /tmp
+    volumes:
+      - data:/data
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/health || exit 1"]
+      interval: 10s
+      timeout: 3s
+      start_period: 5s
+    networks:
+      - default
+    labels:
+      - com.centurylinklabs.watchtower.enable=false
+      - traefik.enable=true
+      - traefik.docker.network=taskrx_default
+      - traefik.http.routers.taskrx.rule=Host(`taskrx.caballus.tech`)
+      - traefik.http.routers.taskrx.entrypoints=websecure
+      - traefik.http.routers.taskrx.tls.certresolver=letsencrypt
+      - traefik.http.services.taskrx.loadbalancer.server.port=8080
+
+networks:
+  default:
+
+volumes:
+  data:

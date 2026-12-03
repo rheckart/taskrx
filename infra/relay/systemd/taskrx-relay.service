@@ -1,0 +1,28 @@
+[Unit]
+Description=TaskRx E2EE Event Relay and JMAP Mailbox Poller
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=taskrx
+Group=taskrx
+StateDirectory=taskrx-relay
+WorkingDirectory=/var/lib/taskrx-relay
+EnvironmentFile=/etc/taskrx-relay/relay.env
+Environment=RELAY_DB_PATH=/var/lib/taskrx-relay/relay.db
+Environment=RELAY_LISTEN_ADDR=127.0.0.1:8080
+ExecStart=/usr/local/bin/taskrx-relay serve
+Restart=on-failure
+RestartSec=5s
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/taskrx-relay
+MemoryMax=128M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target
