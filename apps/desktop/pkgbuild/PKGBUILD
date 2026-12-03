@@ -31,7 +31,7 @@ check() {
 package() {
   DESTDIR="$pkgdir" cmake --install "$srcdir/qt-build" --prefix /usr
   install -Dm755 "$startdir/../target/release/libtaskrx_desktop_ffi.so" "$pkgdir/usr/lib/libtaskrx_desktop_ffi.so"
-  install -Dm644 "$startdir/../../LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$startdir/../../../LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 "$startdir/taskrx-desktop.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/taskrx-desktop.svg"
   install -Dm644 "$startdir/taskrx-desktop.desktop" "$pkgdir/usr/share/applications/taskrx-desktop.desktop"
 }
