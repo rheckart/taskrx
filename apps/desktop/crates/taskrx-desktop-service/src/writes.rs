@@ -1,5 +1,5 @@
 //! What the desktop sends Convex when the person answers. The call shapes are the phone's
-//! (`taskrx_desktop_core::sync::push`, held to the `push` fixtures); this decides which one.
+//! (`taskrx_core::sync::push`, held to the `push` fixtures); this decides which one.
 //!
 //! - A moment with an Instance on the server gets the status call for its new status
 //!   (`markCompleted`, `snooze`, `markSkipped`, `reopen`).
@@ -9,18 +9,18 @@
 //! - The desktop never records Missed (ADR 0005, 0016): [`Answer`] has no such case.
 
 use serde_json::{Map, Value, json};
-use taskrx_desktop_core::domain::{
+use taskrx_core::domain::{
     InstanceStatus, NoticeResolution, NoticeRule, OccurrenceOverride, PauseWindow, Priority,
     Reminder, ReminderAction, ReminderKind, ScheduleTimes, add_pause, allows_instance_transition,
     instance_id_for, notice_rules_to_json, overrides_to_json, pauses_to_json, reminder_actions,
     reminder_phase, resume_pause,
 };
-use taskrx_desktop_core::parser::ReminderDraft;
-use taskrx_desktop_core::sync::push::{
+use taskrx_core::parser::ReminderDraft;
+use taskrx_core::sync::push::{
     PushCall, PushRejected, instance_create_call, instance_update_call, notice_update_call,
     reminder_create_call, reminder_update_call,
 };
-use taskrx_desktop_core::sync::server_schedule::schedule_to_server;
+use taskrx_core::sync::server_schedule::schedule_to_server;
 
 use crate::data::Data;
 
@@ -398,7 +398,7 @@ pub fn notice_resolve_call(
 mod tests {
     use super::*;
     use crate::data::Lists;
-    use taskrx_desktop_core::sync::push::{Wire, functions};
+    use taskrx_core::sync::push::{Wire, functions};
 
     const AT: i64 = 1_780_000_000_000;
 
@@ -609,7 +609,7 @@ mod tests {
 
     #[test]
     fn a_read_phrase_becomes_a_new_reminder() {
-        let reading = taskrx_desktop_core::parser::read_phrase("Lisinopril 10mg daily at 8am", AT);
+        let reading = taskrx_core::parser::read_phrase("Lisinopril 10mg daily at 8am", AT);
         let new = NewReminder::from_draft(&reading.draft);
         assert_eq!(new.kind, ReminderKind::Medication);
         let (_, call) = reminder_create("user_1", &new, AT).unwrap();

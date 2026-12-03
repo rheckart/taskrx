@@ -1,7 +1,7 @@
 //! All 14 deterministic headless scenes, matching the original desktop Companion scenes.
 
 use serde_json::Value;
-use taskrx_desktop_core::domain::ReminderKind;
+use taskrx_core::domain::ReminderKind;
 use taskrx_desktop_service::connection::{Event, Table};
 use taskrx_desktop_service::screens::timing::TimingKind;
 

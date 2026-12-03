@@ -6,7 +6,7 @@ publish.workspace = true
 description = "The desktop Companion's toolkit-free side: sign-in, the keyring, the Convex connection and the screen state (ADR 0016, 0017)."
 
 [dependencies]
-taskrx-desktop-core = { path = "../taskrx-desktop-core" }
+taskrx_core = { path = "../../../../packages/core", default-features = false }
 anyhow = "1"
 base64 = "0.22"
 convex = "0.10.4"

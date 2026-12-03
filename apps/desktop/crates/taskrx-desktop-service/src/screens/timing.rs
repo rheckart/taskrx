@@ -12,8 +12,8 @@
 use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan, Zoned};
-use taskrx_desktop_core::domain::ScheduleTimes;
-use taskrx_desktop_core::parser::is_well_formed_schedule;
+use taskrx_core::domain::ScheduleTimes;
+use taskrx_core::parser::is_well_formed_schedule;
 
 /// The variants offered, in the phone's order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

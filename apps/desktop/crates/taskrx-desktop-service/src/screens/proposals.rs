@@ -4,14 +4,14 @@
 
 use jiff::ToSpan;
 use jiff::tz::TimeZone;
-use taskrx_desktop_core::domain::{
+use taskrx_core::domain::{
     MoveRefusal, Notice, NoticeResolution, OccurrenceOverride, ReminderKind, move_refusal,
     with_override,
 };
-use taskrx_desktop_core::notices::{
+use taskrx_core::notices::{
     DEFAULT_NOTICE_HOUR, Proposal, ReadDate, notice_text, proposals_for, read_notice_date,
 };
-use taskrx_desktop_core::time::{instant_at, local_date};
+use taskrx_core::time::{instant_at, local_date};
 
 use crate::data::Data;
 use crate::writes::{Refusal, ReminderPatch};

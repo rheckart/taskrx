@@ -2,8 +2,8 @@
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use taskrx_desktop_core::domain::{InstanceStatus, MoveRefusal, ScheduleTimes};
-use taskrx_desktop_core::notices::{ProposalRefusal, ReadDate, UnreadReason};
+use taskrx_core::domain::{InstanceStatus, MoveRefusal, ScheduleTimes};
+use taskrx_core::notices::{ProposalRefusal, ReadDate, UnreadReason};
 use taskrx_desktop_service::screens::proposals::NoticeView;
 
 /// "9:00 AM".

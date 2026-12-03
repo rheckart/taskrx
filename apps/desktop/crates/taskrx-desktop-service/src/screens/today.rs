@@ -7,20 +7,20 @@
 use std::collections::{BTreeSet, HashSet};
 
 use jiff::tz::TimeZone;
-use taskrx_desktop_core::asneeded::{AsNeededStatus, as_needed_of, as_needed_status, takings};
-use taskrx_desktop_core::domain::{
+use taskrx_core::asneeded::{AsNeededStatus, as_needed_of, as_needed_status, takings};
+use taskrx_core::domain::{
     InstanceStatus, Reminder, ReminderKind, ScheduleTimes, is_answerable,
 };
-use taskrx_desktop_core::sweep::{
+use taskrx_core::sweep::{
     GRACE_PERIOD_MS, PlanMissedSweepInput, SWEEP_LOOKBACK_MS, plan_missed_sweep,
 };
-use taskrx_desktop_core::tasks::{TasksTabInput, assemble_tasks_tab, task_window};
-use taskrx_desktop_core::time::local_day_bounds;
-use taskrx_desktop_core::timeline::{
+use taskrx_core::tasks::{TasksTabInput, assemble_tasks_tab, task_window};
+use taskrx_core::time::local_day_bounds;
+use taskrx_core::timeline::{
     DEFAULT_MAX_OCCURRENCES_PER_REMINDER, ProjectTimelineInput, TimelineRow, TimelineWindow,
     project_timeline, timeline_row_key,
 };
-use taskrx_desktop_core::undo::undoable_instance_ids;
+use taskrx_core::undo::undoable_instance_ids;
 
 use crate::data::Data;
 

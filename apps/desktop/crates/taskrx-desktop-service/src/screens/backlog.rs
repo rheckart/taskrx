@@ -6,8 +6,8 @@
 //! back, and recording it again asks first (see [`RECORD_AGAIN_MS`]). Today's as-needed Take
 //! now works the same way, from the same [`last_record`].
 
-use taskrx_desktop_core::backlog::is_backlog;
-use taskrx_desktop_core::domain::{InstanceStatus, Reminder};
+use taskrx_core::backlog::is_backlog;
+use taskrx_core::domain::{InstanceStatus, Reminder};
 
 use crate::data::Data;
 

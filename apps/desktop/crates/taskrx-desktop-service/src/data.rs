@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 
 use serde_json::Value;
-use taskrx_desktop_core::domain::{Notice, NoticeResolution, Reminder, ReminderInstance};
-use taskrx_desktop_core::sync::server_docs::{
+use taskrx_core::domain::{Notice, NoticeResolution, Reminder, ReminderInstance};
+use taskrx_core::sync::server_docs::{
     self, instance_to_pulled_with, notice_to_pulled, parent_local_ids, reminder_to_pulled,
 };
 

@@ -1,11 +1,11 @@
 //! Full serialized snapshot of `UiState` for the Qt6/QML frontend.
 
 use serde::Serialize;
-use taskrx_desktop_core::batch::{batch_slots, batch_text};
-use taskrx_desktop_core::domain::{
+use taskrx_core::batch::{batch_slots, batch_text};
+use taskrx_core::domain::{
     InstanceStatus, ReminderAction, ReminderKind, ReminderPhase, reminder_actions, reminder_phase,
 };
-use taskrx_desktop_core::timeline::TimelineRow;
+use taskrx_core::timeline::TimelineRow;
 use taskrx_desktop_service::data::Data;
 use taskrx_desktop_service::screens::backlog::{BacklogEntry, backlog, just_recorded};
 use taskrx_desktop_service::screens::catch_up::{CatchUpDay, catch_up, total};
