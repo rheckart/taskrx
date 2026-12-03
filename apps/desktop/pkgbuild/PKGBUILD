@@ -6,9 +6,8 @@ pkgdesc='TaskRx on the desktop: see the day and answer it; the phone does the re
 arch=('x86_64' 'aarch64')
 license=('MIT')
 # Qt6 Quick (Material + Wayland + SVG) frontend linked against libtaskrx_desktop_ffi.so.
-# Sign-in tokens are kept by a Secret Service provider (gnome-keyring on Omarchy),
-# and xdg-open hands OAuth sign-in to the browser.
-depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'qt6-wayland' 'xdg-utils' 'org.freedesktop.secrets')
+# Relay session credentials and Recovery Key are kept by a Secret Service provider (gnome-keyring on Omarchy).
+depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'qt6-wayland' 'org.freedesktop.secrets')
 makedepends=('cargo' 'cmake' 'gcc' 'make')
 options=('!lto' '!debug')
 source=()

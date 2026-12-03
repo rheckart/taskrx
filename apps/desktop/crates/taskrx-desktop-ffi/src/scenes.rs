@@ -1,13 +1,18 @@
-//! All 14 deterministic headless scenes, matching the original desktop Companion scenes.
+//! All 14 deterministic headless scenes, backed by an in-memory encrypted `EventStore`.
 
-use serde_json::Value;
-use taskrx_core::domain::ReminderKind;
-use taskrx_desktop_service::connection::{Event, Table};
+use serde::Deserialize;
+use taskrx_core::domain::{InstanceStatus, ReminderKind};
+use taskrx_core::events::{
+    LegacyInstance, LegacyNotice, LegacyReminder, LegacySnapshot, MasterKey,
+};
+use taskrx_desktop_service::connection::Event;
 use taskrx_desktop_service::screens::timing::TimingKind;
 
-use crate::state::{Phase, Screen, UiState};
+use crate::host::SceneBackend;
+use crate::state::{AuthState, Phase, Screen, UiState};
 
 const SCENE_DAY: &str = include_str!("../scenes/day.json");
+const SCENE_EMAIL: &str = "alex@example.com";
 
 pub const SCENE_NAMES: [&str; 14] = [
     "day",
@@ -25,6 +30,22 @@ pub const SCENE_NAMES: [&str; 14] = [
     "signed-out",
     "offline",
 ];
+
+#[derive(Deserialize)]
+struct SceneDayFile {
+    now: i64,
+    zone: Option<String>,
+    #[serde(default)]
+    reminders: Vec<LegacyReminder>,
+    #[serde(default)]
+    instances: Vec<LegacyInstance>,
+    #[serde(default)]
+    notices: Vec<LegacyNotice>,
+}
+
+fn scene_recovery_key() -> String {
+    MasterKey::from_bytes([0x42; 32]).to_recovery_key()
+}
 
 pub fn load_scene(s: &mut UiState, name: &str) -> bool {
     let f: fn(&mut UiState) = match name {
@@ -50,21 +71,53 @@ pub fn load_scene(s: &mut UiState, name: &str) -> bool {
     true
 }
 
-/// The made-up day the headless scenes draw: signed in, connected, no host.
-fn scene_day(s: &mut UiState) {
-    let day: Value = serde_json::from_str(SCENE_DAY).expect("the scene's JSON");
-    s.fixed_now = day["now"].as_i64();
-    if let Some(zone) = day["zone"]
-        .as_str()
+fn load_day_with_extra_instance(s: &mut UiState, extra: Option<LegacyInstance>) {
+    let parsed: SceneDayFile = serde_json::from_str(SCENE_DAY).expect("the scene's JSON");
+    s.fixed_now = Some(parsed.now);
+    if let Some(zone) = parsed
+        .zone
+        .as_deref()
         .and_then(|z| jiff::tz::TimeZone::get(z).ok())
     {
         s.zone = zone;
     }
+
+    let mut instances = parsed.instances;
+    if let Some(inst) = extra {
+        instances.push(inst);
+    }
+
+    let snapshot = LegacySnapshot {
+        reminders: parsed.reminders,
+        instances,
+        notices: parsed.notices,
+        watch_sources: Vec::new(),
+    };
+    let rk = scene_recovery_key();
+    let (backend, initial) = SceneBackend::from_snapshot(
+        "user_scene",
+        SCENE_EMAIL,
+        rk.clone(),
+        &snapshot,
+        parsed.now,
+    )
+    .expect("scene EventStore initializes");
+
+    s.backend = Some(backend);
     s.phase = Phase::SignedIn;
+    s.user_email = Some(SCENE_EMAIL.to_string());
+    s.recovery_key = Some(rk);
     s.on_event(Event::Connected(true));
-    s.on_event(Event::List(Table::Reminders, day["reminders"].clone()));
-    s.on_event(Event::List(Table::Instances, day["instances"].clone()));
-    s.on_event(Event::List(Table::Notices, day["notices"].clone()));
+    s.on_event(Event::Data {
+        data: initial.data,
+        pending_count: initial.pending_count,
+        seq: initial.seq,
+    });
+}
+
+/// The made-up day the headless scenes draw: signed in, connected, in-memory `EventStore`.
+fn scene_day(s: &mut UiState) {
+    load_day_with_extra_instance(s, None);
 }
 
 fn scene_tasks(s: &mut UiState) {
@@ -109,17 +162,25 @@ fn scene_backlog_as_needed(s: &mut UiState) {
 
 /// Today with an Ibuprofen dose taken a minute ago, on any device: Take now's place says so.
 fn scene_today_taken(s: &mut UiState) {
-    scene_day(s);
-    let day: Value = serde_json::from_str(SCENE_DAY).expect("the scene's JSON");
-    let at = day["now"].as_i64().unwrap_or_default() - 60_000;
-    let mut instances = day["instances"].as_array().cloned().unwrap_or_default();
-    instances.push(serde_json::json!({
-        "_id": "srv_i_r3_taken", "localId": "i_r3_taken", "userId": "user_scene",
-        "reminderId": "srv_r3", "reminderKind": "medication", "scheduledTime": at,
-        "status": "completed", "completedAt": at, "snoozeCount": 0, "createdAt": at,
-        "updatedAt": at
-    }));
-    s.on_event(Event::List(Table::Instances, Value::Array(instances)));
+    let parsed: SceneDayFile = serde_json::from_str(SCENE_DAY).expect("the scene's JSON");
+    let at = parsed.now - 60_000;
+    load_day_with_extra_instance(
+        s,
+        Some(LegacyInstance {
+            id: "i_r3_taken".into(),
+            reminder_id: "r3".into(),
+            user_id: "user_scene".into(),
+            reminder_kind: ReminderKind::Medication,
+            scheduled_time: at,
+            status: InstanceStatus::Completed,
+            completed_at: Some(at),
+            snoozed_until: None,
+            snooze_count: 0,
+            notes: None,
+            created_at: at,
+            updated_at: at,
+        }),
+    );
 }
 
 fn scene_notices(s: &mut UiState) {
@@ -141,6 +202,7 @@ fn scene_reminders(s: &mut UiState) {
 
 fn scene_signed_out(s: &mut UiState) {
     s.phase = Phase::SignedOut { problem: None };
+    s.auth = AuthState::default();
 }
 
 fn scene_offline(s: &mut UiState) {

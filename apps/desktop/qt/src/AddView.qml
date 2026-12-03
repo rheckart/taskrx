@@ -194,14 +194,7 @@ ColumnLayout {
             Item { Layout.fillWidth: true }
 
             Label {
-                visible: !root.connected
-                text: "Not connected"
-                font.pixelSize: 12
-                color: theme.warning
-            }
-
-            Label {
-                visible: root.connected && !!(root.add && root.add.saving)
+                visible: !!(root.add && root.add.saving)
                 text: (root.add && root.add.waiting_word) ? root.add.waiting_word : "Saving…"
                 font.pixelSize: 12
                 color: theme.textSecondary
@@ -209,14 +202,14 @@ ColumnLayout {
 
             StyledButton {
                 objectName: "saveAddButton"
-                visible: root.connected && !(root.add && root.add.saving) && !!(root.add && root.add.can_save)
+                visible: !(root.add && root.add.saving) && !!(root.add && root.add.can_save)
                 primary: true
                 text: "Save"
                 onClicked: bridge.dispatch({ type: "save_add" })
             }
 
             Label {
-                visible: root.connected && !(root.add && root.add.saving) && !(root.add && root.add.can_save)
+                visible: !(root.add && root.add.saving) && !(root.add && root.add.can_save)
                 text: (root.add && root.add.cannot_save_hint) ? root.add.cannot_save_hint : "It needs a name and a time it can keep"
                 font.pixelSize: 12
                 color: theme.textSecondary

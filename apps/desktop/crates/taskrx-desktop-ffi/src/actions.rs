@@ -11,7 +11,7 @@ use taskrx_desktop_service::screens::timing::{
 };
 use taskrx_desktop_service::writes::Answer;
 
-use crate::state::{Phase, Screen, UiState};
+use crate::state::{Screen, UiState};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -51,6 +51,14 @@ impl From<KindWire> for ReminderKind {
             KindWire::Task => ReminderKind::Task,
         }
     }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthFieldWire {
+    Email,
+    Code,
+    RecoveryKey,
 }
 
 #[derive(Debug, Deserialize)]
@@ -154,9 +162,23 @@ pub enum AddFieldWire {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Action {
-    SignIn,
+    SetAuthField {
+        field: AuthFieldWire,
+        value: String,
+    },
+    SendCode {
+        email: Option<String>,
+    },
+    VerifyCode {
+        email: Option<String>,
+        code: Option<String>,
+        recovery_key: Option<String>,
+    },
+    ChangeEmail,
+    CopyRecoveryKey,
     CancelSignIn,
     SignOut,
+    SyncNow,
     DismissToast,
     SwitchScreen {
         screen: ScreenWire,
@@ -259,21 +281,40 @@ pub fn dispatch_json(s: &mut UiState, action_json: &str) -> Result<(), String> {
 
 pub fn dispatch(s: &mut UiState, action: Action) {
     match action {
-        Action::SignIn => {
-            if let Some(backend) = s.backend.clone() {
-                s.phase = Phase::SigningIn;
-                backend.sign_in();
+        Action::SetAuthField { field, value } => {
+            s.auth.problem = None;
+            match field {
+                AuthFieldWire::Email => s.auth.email = value,
+                AuthFieldWire::Code => s.auth.code = value,
+                AuthFieldWire::RecoveryKey => s.auth.recovery_key = value,
             }
         }
-        Action::CancelSignIn => {
-            if let Some(backend) = s.backend.clone() {
-                backend.cancel_sign_in();
+        Action::SendCode { email } => {
+            s.send_code(email);
+        }
+        Action::VerifyCode {
+            email,
+            code,
+            recovery_key,
+        } => {
+            s.verify_code(email, code, recovery_key);
+        }
+        Action::ChangeEmail | Action::CancelSignIn => {
+            s.change_email();
+        }
+        Action::CopyRecoveryKey => {
+            if s.recovery_key.is_some() {
+                s.say("Recovery key copied", false);
             }
-            s.phase = Phase::SignedOut { problem: None };
         }
         Action::SignOut => {
             if let Some(backend) = s.backend.clone() {
                 backend.sign_out();
+            }
+        }
+        Action::SyncNow => {
+            if let Some(backend) = s.backend.clone() {
+                backend.sync_now();
             }
         }
         Action::DismissToast => {
@@ -297,7 +338,7 @@ pub fn dispatch(s: &mut UiState, action: Action) {
             action,
         } => {
             let Some(today) = s.today() else {
-                s.say("Not connected", true);
+                s.say("Not signed in", true);
                 return;
             };
             let Some(row) = today
@@ -348,16 +389,16 @@ pub fn dispatch(s: &mut UiState, action: Action) {
                 .and_then(|d| d.reminder(&reminder_id))
                 .map(|r| r.name.clone())
             else {
-                s.say("Not connected", true);
+                s.say("Not signed in", true);
                 return;
             };
             s.take_as_needed(&reminder_id, &name);
         }
         Action::UndoRecent {
             reminder_id,
-            source,
+            source: UndoRecentSource::AsNeeded | UndoRecentSource::Backlog,
         } => {
-            s.undo_recent(&reminder_id, matches!(source, UndoRecentSource::AsNeeded));
+            s.undo_recent(&reminder_id);
         }
         Action::RescheduleTask {
             reminder_id,
@@ -410,7 +451,7 @@ pub fn dispatch(s: &mut UiState, action: Action) {
                 .and_then(|d| d.reminder(&reminder_id))
                 .map(|r| (r.name.clone(), r.kind == ReminderKind::Medication))
             else {
-                s.say("Not connected", true);
+                s.say("Not signed in", true);
                 return;
             };
             s.complete_backlog(&reminder_id, &name, medication);

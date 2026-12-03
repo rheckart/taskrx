@@ -4,9 +4,9 @@ The desktop shows and answers; the phone delivers (ADR 0016). A single unified R
 
 ## Architecture
 
-- `crates/taskrx-desktop-service`: Clerk OAuth PKCE loopback sign-in, refresh token persistence in the Secret Service keyring (`gnome-keyring` on Omarchy), Convex real-time subscriptions on a dedicated Tokio runtime, screen projections, and write payloads. Documents stay in memory; the keyring entry is the only thing written to disk (ADR 0016).
+- `crates/taskrx-desktop-service`: Passwordless Relay email-code sign-in (`POST /v1/auth/start` + `POST /v1/auth/verify`), session token & `TRXK-...` Master Recovery Key persistence in the Secret Service keyring (`gnome-keyring` on Omarchy), offline-first encrypted local SQLite WAL `EventStore` in `$XDG_DATA_HOME/taskrx`, background HTTP + SSE sync over the E2EE Relay, screen projections, and domain event builders.
 - `crates/taskrx-desktop-ffi`: C-ABI bridge (`libtaskrx_desktop_ffi.so`, `include/taskrx_desktop_ffi.h`) exposing snapshot JSON, action dispatch JSON, clock tick, live startup, and the 14 headless scenes.
-- `qt/`: C++20 and Qt Quick QML (`Main.qml` + modular views) compiled with CMake. Follows `~/.local/state/omarchy/current/theme/colors.toml` (light and dark palettes with WCAG contrast-safe `accentForeground`) via `QFileSystemWatcher`, and Hyprland `decoration:rounding` via `hyprctl` + Hyprland's `configreloaded` socket event. One copy runs at a time via the `taskrx-desktop` abstract Unix socket so two instances cannot race on Clerk refresh token rotation.
+- `qt/`: C++20 and Qt Quick QML (`Main.qml` + modular views) compiled with CMake. Follows `~/.local/state/omarchy/current/theme/colors.toml` (light and dark palettes with WCAG contrast-safe `accentForeground`) via `QFileSystemWatcher`, and Hyprland `decoration:rounding` via `hyprctl` + Hyprland's `configreloaded` socket event. One copy runs at a time via the `taskrx-desktop` abstract Unix socket so local window instances coordinate cleanly.
 
 ## Building & Testing
 
@@ -45,7 +45,7 @@ taskrx-desktop --snap day.png --scene day           # headless offscreen screens
 taskrx-desktop --list-scenes                        # list available headless scenes
 ```
 
-The 14 scenes (`day`, `all`, `tasks`, `catch-up`, `backlog`, `backlog-again`, `backlog-time`, `backlog-as-needed`, `today-taken`, `notices`, `add`, `reminders`, `signed-out`, `offline`) draw `crates/taskrx-desktop-ffi/scenes/day.json`, which is made up with no network, keyring, or sign-in. `OMARCHY_LOOK_SCREENSHOT` is also supported for `omarchy agent look app`. `TASKRX_DEPLOYMENT_URL` points the window at another Convex deployment.
+The 14 scenes (`day`, `all`, `tasks`, `catch-up`, `backlog`, `backlog-again`, `backlog-time`, `backlog-as-needed`, `today-taken`, `notices`, `add`, `reminders`, `signed-out`, `offline`) draw `crates/taskrx-desktop-ffi/scenes/day.json`, which is made up with no network, keyring, or sign-in. `OMARCHY_LOOK_SCREENSHOT` is also supported for `omarchy agent look app`. `TASKRX_RELAY_URL` (falling back to `TASKRX_DEPLOYMENT_URL`) points the window at another Relay URL, and `TASKRX_DATA_DIR` overrides `$XDG_DATA_HOME/taskrx`.
 
 ## Keyboard Shortcuts
 

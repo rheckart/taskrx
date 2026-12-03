@@ -39,7 +39,7 @@ ColumnLayout {
 
         StyledButton {
             objectName: "takeAllLateButton"
-            visible: root.connected && !root.catchUp.batch_in_flight
+            visible: !root.catchUp.batch_in_flight
             primary: true
             text: "All taken"
             onClicked: bridge.dispatch({
@@ -51,7 +51,7 @@ ColumnLayout {
 
         StyledButton {
             objectName: "skipAllLateButton"
-            visible: root.connected && !root.catchUp.batch_in_flight
+            visible: !root.catchUp.batch_in_flight
             text: "All skipped"
             onClicked: bridge.dispatch({
                 type: "catch_up_answer",
@@ -82,7 +82,7 @@ ColumnLayout {
                 }
 
                 StyledButton {
-                    visible: root.connected && !root.catchUp.batch_in_flight && !!modelData.can_batch_day
+                    visible: !root.catchUp.batch_in_flight && !!modelData.can_batch_day
                     compact: true
                     text: "Day taken"
                     onClicked: bridge.dispatch({
@@ -94,7 +94,7 @@ ColumnLayout {
                 }
 
                 StyledButton {
-                    visible: root.connected && !root.catchUp.batch_in_flight && !!modelData.can_batch_day
+                    visible: !root.catchUp.batch_in_flight && !!modelData.can_batch_day
                     compact: true
                     text: "Day skipped"
                     onClicked: bridge.dispatch({
@@ -151,14 +151,14 @@ ColumnLayout {
                         }
 
                         Label {
-                            visible: root.connected && !!modelData.in_flight
+                            visible: !!modelData.in_flight
                             text: modelData.waiting_word || "Saving…"
                             font.pixelSize: 12
                             color: theme.textSecondary
                         }
 
                         StyledButton {
-                            visible: root.connected && !modelData.in_flight && !root.catchUp.batch_in_flight
+                            visible: !modelData.in_flight && !root.catchUp.batch_in_flight
                             primary: true
                             text: modelData.take_label || (modelData.kind === "task" ? "Done" : "Taken")
                             onClicked: bridge.dispatch({
@@ -171,7 +171,7 @@ ColumnLayout {
                         }
 
                         StyledButton {
-                            visible: root.connected && !modelData.in_flight && !root.catchUp.batch_in_flight
+                            visible: !modelData.in_flight && !root.catchUp.batch_in_flight
                             text: "Skipped"
                             onClicked: bridge.dispatch({
                                 type: "catch_up_answer",

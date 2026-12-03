@@ -17,6 +17,7 @@ class Bridge : public QObject {
     Q_PROPERTY(QString phase READ phase NOTIFY snapshotChanged)
     Q_PROPERTY(QString screen READ screen NOTIFY snapshotChanged)
     Q_PROPERTY(bool connected READ connected NOTIFY snapshotChanged)
+    Q_PROPERTY(int pendingCount READ pendingCount NOTIFY snapshotChanged)
     Q_PROPERTY(bool hasData READ hasData NOTIFY snapshotChanged)
     Q_PROPERTY(bool alreadyRunning READ alreadyRunning NOTIFY snapshotChanged)
     Q_PROPERTY(QStringList scenes READ scenes CONSTANT)
@@ -29,6 +30,7 @@ public:
     QString phase() const { return m_state.value(QStringLiteral("phase")).toString(); }
     QString screen() const { return m_state.value(QStringLiteral("screen")).toString(); }
     bool connected() const { return m_state.value(QStringLiteral("connected")).toBool(); }
+    int pendingCount() const { return m_state.value(QStringLiteral("pending_count")).toInt(); }
     bool hasData() const { return m_state.value(QStringLiteral("has_data")).toBool(); }
     bool alreadyRunning() const { return m_state.value(QStringLiteral("already_running")).toBool(); }
     QStringList scenes() const;
@@ -42,6 +44,7 @@ public:
     Q_INVOKABLE void cancelSignIn();
     Q_INVOKABLE void signOut();
     Q_INVOKABLE void dismissToast();
+    Q_INVOKABLE void copyToClipboard(const QString &text);
 
     QByteArray rawSnapshotJson() const { return m_lastJson; }
 

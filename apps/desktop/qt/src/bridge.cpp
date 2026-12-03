@@ -1,5 +1,7 @@
 #include "bridge.h"
 
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -129,11 +131,11 @@ void Bridge::switchScreen(const QString &screenName) {
 }
 
 void Bridge::signIn() {
-    dispatch({{QStringLiteral("type"), QStringLiteral("sign_in")}});
+    dispatch({{QStringLiteral("type"), QStringLiteral("send_code")}});
 }
 
 void Bridge::cancelSignIn() {
-    dispatch({{QStringLiteral("type"), QStringLiteral("cancel_sign_in")}});
+    dispatch({{QStringLiteral("type"), QStringLiteral("change_email")}});
 }
 
 void Bridge::signOut() {
@@ -142,6 +144,11 @@ void Bridge::signOut() {
 
 void Bridge::dismissToast() {
     dispatch({{QStringLiteral("type"), QStringLiteral("dismiss_toast")}});
+}
+
+void Bridge::copyToClipboard(const QString &text) {
+    if (auto *clipboard = QGuiApplication::clipboard())
+        clipboard->setText(text);
 }
 
 void Bridge::onNotify(void *userData) {

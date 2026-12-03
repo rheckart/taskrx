@@ -1,11 +1,14 @@
+#include <QClipboard>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QQmlApplicationEngine>
+#include <QQmlComponent>
 #include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickStyle>
@@ -182,17 +185,52 @@ private slots:
         window->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(window));
 
-        // Signed-out Sign in button checks contrast-safe accentForeground
-        auto *signInBtn = findItem(window->contentItem(), "signInButton");
-        QVERIFY(signInBtn);
-        QVERIFY(signInBtn->isVisible());
-        QCOMPARE(signInBtn->property("contentItem").value<QQuickItem *>()->property("color").value<QColor>(),
+        // Signed-out email-code form checks contrast-safe accentForeground and email enablement
+        auto *emailInput = findItem(window->contentItem(), "authEmailInput");
+        QVERIFY(emailInput);
+        QVERIFY(emailInput->isVisible());
+        auto *sendCodeBtn = findItem(window->contentItem(), "sendCodeButton");
+        QVERIFY(sendCodeBtn);
+        QVERIFY(sendCodeBtn->isVisible());
+        QVERIFY(!sendCodeBtn->isEnabled());
+        QCOMPARE(sendCodeBtn->property("contentItem").value<QQuickItem *>()->property("color").value<QColor>(),
                  theme.accentForeground());
 
-        // Load day scene and check Medications + day pager + Show/Hide done
+        bridge.dispatch({{"type", "set_auth_field"}, {"field", "email"}, {"value", "alex@example.com"}});
+        QTRY_COMPARE(emailInput->property("text").toString(), QString("alex@example.com"));
+        QTRY_VERIFY(sendCodeBtn->isEnabled());
+
+        // Load day scene and check Medications + day pager + Show/Hide done + Recovery Key dialog
         QVERIFY(bridge.loadScene("day"));
         QTRY_COMPARE(bridge.phase(), QString("signed_in"));
         QTRY_COMPARE(bridge.screen(), QString("today"));
+        QVERIFY(bridge.state().value("recovery_key").toString().startsWith("TRXK-"));
+
+        auto *recoveryKeyBtn = findItem(window->contentItem(), "recoveryKeyButton");
+        QVERIFY(recoveryKeyBtn);
+        QVERIFY(recoveryKeyBtn->isVisible());
+        clickItem(window, recoveryKeyBtn);
+        auto *recoveryDialog = window->findChild<QObject *>("recoveryDialog");
+        QVERIFY(recoveryDialog);
+        QTRY_VERIFY(recoveryDialog->property("opened").toBool());
+        auto *recoveryAccountLabel = recoveryDialog->findChild<QObject *>("recoveryAccountLabel");
+        QVERIFY(recoveryAccountLabel);
+        QVERIFY(recoveryAccountLabel->property("text").toString().contains("alex@example.com"));
+        auto *recoveryKeyValue = recoveryDialog->findChild<QObject *>("recoveryKeyValue");
+        QVERIFY(recoveryKeyValue);
+        const QString expectedKey = recoveryKeyValue->property("text").toString();
+        QVERIFY(expectedKey.startsWith("TRXK-"));
+        auto *copyRecoveryBtn = recoveryDialog->findChild<QQuickItem *>("copyRecoveryKeyButton");
+        QVERIFY(copyRecoveryBtn);
+        clickItem(window, copyRecoveryBtn);
+        auto *toastBar = findItem(window->contentItem(), "toastBar");
+        QVERIFY(toastBar);
+        QTRY_VERIFY(toastBar->isVisible());
+        QCOMPARE(QGuiApplication::clipboard()->text(), expectedKey);
+        bridge.dismissToast();
+        QTRY_VERIFY(!toastBar->isVisible());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!recoveryDialog->property("visible").toBool());
 
         auto *dayHeading = findItem(window->contentItem(), "dayHeading");
         QVERIFY(dayHeading);
@@ -218,8 +256,6 @@ private slots:
         QQuickItem *takeBtn = nullptr;
         QTRY_VERIFY((takeBtn = findButtonByText(window->contentItem(), "Take")) != nullptr);
         clickItem(window, takeBtn);
-        auto *toastBar = findItem(window->contentItem(), "toastBar");
-        QVERIFY(toastBar);
         QTRY_VERIFY(toastBar->isVisible());
         bridge.dismissToast();
         QTRY_VERIFY(!toastBar->isVisible());
@@ -283,11 +319,25 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!help->property("visible").toBool());
 
-        // Offline scene shows offline banner
+        // Offline scene shows offline banner and STILL allows immediate offline writes
         QVERIFY(bridge.loadScene("offline"));
         auto *offlineBanner = findItem(window->contentItem(), "offlineBanner");
+        auto *offlineLabel = findItem(window->contentItem(), "offlineLabel");
         QVERIFY(offlineBanner);
+        QVERIFY(offlineLabel);
         QTRY_VERIFY(offlineBanner->isVisible());
+        QVERIFY(!bridge.connected());
+        QCOMPARE(bridge.pendingCount(), 0);
+        QVERIFY(offlineLabel->property("text").toString().contains("Offline"));
+
+        QQuickItem *offlineTakeBtn = nullptr;
+        QTRY_VERIFY((offlineTakeBtn = findButtonByText(window->contentItem(), "Take")) != nullptr);
+        clickItem(window, offlineTakeBtn);
+        QTRY_COMPARE(bridge.pendingCount(), 1);
+        QTRY_VERIFY(offlineLabel->property("text").toString().contains("1 pending change will sync when reconnected"));
+        QTRY_VERIFY(toastBar->isVisible());
+        bridge.dismissToast();
+        QTRY_VERIFY(!toastBar->isVisible());
 
         // Backlog inline timing scene renders timingEditor and switches variants
         QVERIFY(bridge.loadScene("backlog-time"));
@@ -304,6 +354,64 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!timingEditor->isVisible());
         QTRY_VERIFY(bridge.state().value("backlog").toMap().value("timing").isNull());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
+    void authViewRendersCodeAndRecoveryKeyStepWithoutWarnings() {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        Bridge bridge;
+
+        QQmlEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("bridge", &bridge);
+
+        QQmlComponent component(&engine, QUrl("qrc:/AuthView.qml"));
+        QVERIFY2(!component.isError(), qPrintable(component.errorString()));
+
+        QQuickWindow window;
+        window.resize(720, 600);
+        auto *authView = qobject_cast<QQuickItem *>(component.create());
+        QVERIFY(authView);
+        authView->setParentItem(window.contentItem());
+        authView->setWidth(720);
+        authView->setHeight(600);
+        authView->setProperty("phase", QString("SignedOut"));
+        authView->setProperty("auth", QVariantMap{
+            {"email", QString("alex@example.com")},
+            {"code", QString("654321")},
+            {"recovery_key", QString("")},
+            {"code_sent", true},
+            {"busy", false},
+            {"problem", QString("")},
+        });
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+        auto *codeInput = findItem(window.contentItem(), "authCodeInput");
+        auto *recoveryInput = findItem(window.contentItem(), "authRecoveryKeyInput");
+        auto *recoveryHint = findItem(window.contentItem(), "recoveryKeyHint");
+        auto *verifyBtn = findItem(window.contentItem(), "verifyCodeButton");
+        auto *changeEmailBtn = findItem(window.contentItem(), "changeEmailButton");
+        auto *emailInput = findItem(window.contentItem(), "authEmailInput");
+
+        QVERIFY(codeInput && recoveryInput && recoveryHint && verifyBtn && changeEmailBtn && emailInput);
+        QTRY_VERIFY(!emailInput->isVisible());
+        QTRY_VERIFY(codeInput->isVisible());
+        QTRY_VERIFY(recoveryInput->isVisible());
+        QTRY_VERIFY(recoveryHint->isVisible());
+        QVERIFY(recoveryHint->property("text").toString().contains("Recovery Key"));
+        QTRY_VERIFY(verifyBtn->isVisible());
+        QVERIFY(verifyBtn->isEnabled());
+        QCOMPARE(verifyBtn->property("contentItem").value<QQuickItem *>()->property("color").value<QColor>(),
+                 theme.accentForeground());
+        QTRY_VERIFY(changeEmailBtn->isVisible());
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }

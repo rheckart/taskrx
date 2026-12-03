@@ -147,14 +147,14 @@ ColumnLayout {
                     }
 
                     Label {
-                        visible: root.connected && !!modelData.in_flight
+                        visible: !!modelData.in_flight
                         text: modelData.waiting_word || "Saving…"
                         font.pixelSize: 12
                         color: theme.textSecondary
                     }
 
                     StyledButton {
-                        visible: root.connected && !modelData.in_flight && !root.isSet(modelData.recently_recorded_at_ms)
+                        visible: !modelData.in_flight && !root.isSet(modelData.recently_recorded_at_ms)
                         primary: !!modelData.ready
                         text: modelData.take_label || "Take now"
                         onClicked: bridge.dispatch({
@@ -164,7 +164,7 @@ ColumnLayout {
                     }
 
                     StyledButton {
-                        visible: root.connected && !modelData.in_flight && root.isSet(modelData.recently_recorded_at_ms)
+                        visible: !modelData.in_flight && root.isSet(modelData.recently_recorded_at_ms)
                         primary: !!modelData.confirm_again
                         text: modelData.confirm_again ? "Take again?" : "Take again"
                         onClicked: bridge.dispatch({
@@ -174,7 +174,7 @@ ColumnLayout {
                     }
 
                     StyledButton {
-                        visible: root.connected && !modelData.in_flight && root.isSet(modelData.recently_recorded_at_ms) && !!modelData.can_undo_recent
+                        visible: !modelData.in_flight && root.isSet(modelData.recently_recorded_at_ms) && !!modelData.can_undo_recent
                         text: "Undo"
                         onClicked: bridge.dispatch({
                             type: "undo_recent",
@@ -184,7 +184,7 @@ ColumnLayout {
                     }
 
                     Label {
-                        visible: root.connected && !modelData.in_flight && root.isSet(modelData.recently_recorded_at_ms)
+                        visible: !modelData.in_flight && root.isSet(modelData.recently_recorded_at_ms)
                         text: modelData.recently_recorded_text || ""
                         font.pixelSize: 12
                         color: theme.success
@@ -243,14 +243,14 @@ ColumnLayout {
                     }
 
                     Label {
-                        visible: root.connected && !!modelData.in_flight
+                        visible: !!modelData.in_flight
                         text: modelData.waiting_word || "Saving…"
                         font.pixelSize: 12
                         color: theme.textSecondary
                     }
 
                     StyledButton {
-                        visible: root.connected && !modelData.in_flight
+                        visible: !modelData.in_flight
                         primary: true
                         text: "Take all"
                         onClicked: bridge.dispatch({
@@ -261,7 +261,7 @@ ColumnLayout {
                     }
 
                     StyledButton {
-                        visible: root.connected && !modelData.in_flight
+                        visible: !modelData.in_flight
                         text: "Snooze all"
                         onClicked: bridge.dispatch({
                             type: "batch_answer",
@@ -271,7 +271,7 @@ ColumnLayout {
                     }
 
                     StyledButton {
-                        visible: root.connected && !modelData.in_flight
+                        visible: !modelData.in_flight
                         text: "Skip all"
                         onClicked: bridge.dispatch({
                             type: "batch_answer",
@@ -356,14 +356,14 @@ ColumnLayout {
                     }
 
                     Label {
-                        visible: root.connected && !!modelData.in_flight
+                        visible: !!modelData.in_flight
                         text: modelData.waiting_word || "Saving…"
                         font.pixelSize: 12
                         color: theme.textSecondary
                     }
 
                     StyledButton {
-                        visible: root.connected && !modelData.in_flight && !!modelData.answerable
+                        visible: !modelData.in_flight && !!modelData.answerable
                         primary: true
                         text: modelData.take_label || "Take"
                         onClicked: bridge.dispatch({
@@ -375,7 +375,7 @@ ColumnLayout {
                     }
 
                     StyledButton {
-                        visible: root.connected && !modelData.in_flight && !!modelData.answerable
+                        visible: !modelData.in_flight && !!modelData.answerable
                         text: "Snooze"
                         onClicked: bridge.dispatch({
                             type: "answer",
@@ -386,7 +386,7 @@ ColumnLayout {
                     }
 
                     StyledButton {
-                        visible: root.connected && !modelData.in_flight && !!modelData.answerable
+                        visible: !modelData.in_flight && !!modelData.answerable
                         text: "Skip"
                         onClicked: bridge.dispatch({
                             type: "answer",
@@ -397,7 +397,7 @@ ColumnLayout {
                     }
 
                     StyledButton {
-                        visible: root.connected && !modelData.in_flight && !!modelData.undoable
+                        visible: !modelData.in_flight && !!modelData.undoable
                         text: "Undo"
                         onClicked: bridge.dispatch({
                             type: "answer",
@@ -530,14 +530,14 @@ ColumnLayout {
                 }
 
                 Label {
-                    visible: root.connected && !!modelData.in_flight
+                    visible: !!modelData.in_flight
                     text: modelData.waiting_word || "Saving…"
                     font.pixelSize: 12
                     color: theme.textSecondary
                 }
 
                 StyledButton {
-                    visible: root.connected && !modelData.in_flight && !!modelData.answerable
+                    visible: !modelData.in_flight && !!modelData.answerable
                     primary: true
                     text: modelData.take_label || "Done"
                     onClicked: bridge.dispatch({
@@ -549,7 +549,7 @@ ColumnLayout {
                 }
 
                 StyledButton {
-                    visible: root.connected && !modelData.in_flight && !!modelData.answerable
+                    visible: !modelData.in_flight && !!modelData.answerable
                     text: "Snooze"
                     onClicked: bridge.dispatch({
                         type: "answer",
@@ -560,7 +560,7 @@ ColumnLayout {
                 }
 
                 StyledButton {
-                    visible: root.connected && !modelData.in_flight && !!modelData.answerable
+                    visible: !modelData.in_flight && !!modelData.answerable
                     text: "Skip"
                     onClicked: bridge.dispatch({
                         type: "answer",
@@ -571,13 +571,13 @@ ColumnLayout {
                 }
 
                 StyledButton {
-                    visible: root.connected && !modelData.in_flight && !!modelData.can_reschedule
+                    visible: !modelData.in_flight && !!modelData.can_reschedule
                     text: "Reschedule"
                     onClicked: root.openReschedule(modelData)
                 }
 
                 StyledButton {
-                    visible: root.connected && !modelData.in_flight && !!modelData.undoable
+                    visible: !modelData.in_flight && !!modelData.undoable
                     text: "Undo"
                     onClicked: bridge.dispatch({
                         type: "answer",

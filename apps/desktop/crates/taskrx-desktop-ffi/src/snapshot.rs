@@ -19,12 +19,26 @@ use crate::state::{Phase, Screen, UiState, row_key};
 use crate::words;
 
 #[derive(Debug, Serialize)]
+pub struct AuthSnapshot {
+    pub email: String,
+    pub code: String,
+    pub recovery_key: String,
+    pub code_sent: bool,
+    pub busy: bool,
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
 pub struct Snapshot {
     pub phase: &'static str,
     pub auth_error: Option<String>,
+    pub auth: AuthSnapshot,
+    pub user_email: Option<String>,
+    pub recovery_key: Option<String>,
     pub already_running: bool,
     pub connected: bool,
-    pub connection_status: Option<&'static str>,
+    pub pending_count: usize,
+    pub connection_status: Option<String>,
     pub problem: Option<String>,
     pub auth_problem: Option<String>,
     pub has_data: bool,
@@ -392,10 +406,9 @@ fn build_today_row(s: &UiState, r: &Row, task: bool) -> TimelineRowSnapshot {
     } else {
         r.row.scheduled_time
     };
-    let in_flight = s.in_flight(&key);
     let answerable = r.is_answerable();
     TimelineRowSnapshot {
-        key: key.clone(),
+        key,
         reminder_id: r.row.reminder_id.clone(),
         instance_id: r.row.instance_id.clone(),
         name: r.row.name.clone(),
@@ -413,8 +426,8 @@ fn build_today_row(s: &UiState, r: &Row, task: bool) -> TimelineRowSnapshot {
         is_next: r.row.is_next,
         answerable,
         undoable: r.undoable,
-        in_flight,
-        waiting_word: in_flight.then(|| s.waiting_word(&key)),
+        in_flight: false,
+        waiting_word: None,
         take_label: if task { "Done" } else { "Take" },
         can_reschedule: task && answerable,
     }
@@ -423,9 +436,8 @@ fn build_today_row(s: &UiState, r: &Row, task: bool) -> TimelineRowSnapshot {
 fn build_late_row(s: &UiState, r: &TimelineRow) -> TimelineRowSnapshot {
     let key = row_key(&r.reminder_id, r.scheduled_time);
     let task = r.kind == ReminderKind::Task;
-    let in_flight = s.in_flight(&key);
     TimelineRowSnapshot {
-        key: key.clone(),
+        key,
         reminder_id: r.reminder_id.clone(),
         instance_id: r.instance_id.clone(),
         name: r.name.clone(),
@@ -443,8 +455,8 @@ fn build_late_row(s: &UiState, r: &TimelineRow) -> TimelineRowSnapshot {
         is_next: false,
         answerable: true,
         undoable: false,
-        in_flight,
-        waiting_word: in_flight.then(|| s.waiting_word(&key)),
+        in_flight: false,
+        waiting_word: None,
         take_label: if task { "Done" } else { "Taken" },
         can_reschedule: false,
     }
@@ -457,8 +469,6 @@ fn build_as_needed(s: &UiState, data: &Data, a: &AsNeeded, now: i64) -> AsNeeded
         (true, _, Some(last)) => format!("Ready · last taken {}", words::clock(last, &s.zone)),
         _ => "Ready".to_string(),
     };
-    let key = format!("as-needed-{}", a.reminder_id);
-    let in_flight = s.in_flight(&key);
     let recently = s.recently_recorded(&a.reminder_id);
     let confirm_again = s.confirm_again.as_deref() == Some(a.reminder_id.as_str());
     let take_label = if recently.is_some() {
@@ -479,8 +489,8 @@ fn build_as_needed(s: &UiState, data: &Data, a: &AsNeeded, now: i64) -> AsNeeded
         ready_at_ms: a.status.ready_at,
         last_taken_at_ms: a.status.last_taken_at,
         taken_in_24h: a.status.taken_in_24h,
-        in_flight,
-        waiting_word: in_flight.then(|| s.waiting_word(&key)),
+        in_flight: false,
+        waiting_word: None,
         recently_recorded_at_ms: recently,
         recently_recorded_text: recently.map(|at| format!("Taken {}", words::clock(at, &s.zone))),
         confirm_again,
@@ -507,24 +517,14 @@ fn build_today(s: &UiState, data: &Data, today: &Today, now: i64) -> TodaySnapsh
         .map(|(scheduled_time_ms, rows)| {
             let names: Vec<String> = rows.iter().map(|r| r.name.clone()).collect();
             let text = batch_text(&names);
-            let row_in_flight = rows
-                .iter()
-                .find(|r| s.in_flight(&row_key(&r.reminder_id, r.scheduled_time)))
-                .map(|r| s.waiting_word(&row_key(&r.reminder_id, r.scheduled_time)));
-            let in_flight = s.batch.is_some() || row_in_flight.is_some();
-            let waiting_word = if in_flight {
-                Some(row_in_flight.unwrap_or("Saving…"))
-            } else {
-                None
-            };
             BatchSlotSnapshot {
                 scheduled_time_ms,
                 time_text: words::clock(scheduled_time_ms, &s.zone),
                 title: text.title,
                 body: text.body,
                 count: rows.len(),
-                in_flight,
-                waiting_word,
+                in_flight: false,
+                waiting_word: None,
                 rows: rows
                     .into_iter()
                     .map(|r| BatchSlotRowRef {
@@ -618,7 +618,7 @@ fn build_catch_up(s: &UiState, days: &[CatchUpDay]) -> CatchUpSnapshot {
     CatchUpSnapshot {
         total: total_count,
         empty_text: days.is_empty().then_some("Nothing missed in the last week."),
-        batch_in_flight: s.batch.is_some(),
+        batch_in_flight: false,
         bulk_undo: s.bulk_undo.as_ref().map(|u| BulkUndoSnapshot {
             label: format!("Undo: {}", u.message),
             message: u.message.clone(),
@@ -726,9 +726,8 @@ fn build_backlog(s: &UiState, entries: &[BacklogEntry], now: i64) -> BacklogSnap
             } else {
                 "Done"
             };
-            let in_flight = s.in_flight(&key);
             BacklogItemSnapshot {
-                key: key.clone(),
+                key,
                 reminder_id: r.id.clone(),
                 name: r.name.clone(),
                 dosage: r.dosage.clone(),
@@ -743,8 +742,8 @@ fn build_backlog(s: &UiState, entries: &[BacklogEntry], now: i64) -> BacklogSnap
                 confirm_again,
                 record_label,
                 can_undo_recent: recent.is_some() && e.just_recorded(now).is_some(),
-                in_flight,
-                waiting_word: in_flight.then(|| s.waiting_word(&key)),
+                in_flight: false,
+                waiting_word: None,
                 timing_open: s.timing.reminder.as_deref() == Some(r.id.as_str()),
             }
         })
@@ -762,7 +761,6 @@ fn build_proposals(s: &UiState, notices: &[NoticeView]) -> ProposalsSnapshot {
         .map(|v| {
             let n = &v.notice;
             let key = format!("notice-{}", n.id);
-            let in_flight = s.in_flight(&key);
             let offers = v
                 .offers
                 .iter()
@@ -794,7 +792,7 @@ fn build_proposals(s: &UiState, notices: &[NoticeView]) -> ProposalsSnapshot {
                 })
                 .collect();
             NoticeSnapshot {
-                key: key.clone(),
+                key,
                 id: n.id.clone(),
                 title: n.title.clone(),
                 sentence: n.sentence.clone(),
@@ -813,8 +811,8 @@ fn build_proposals(s: &UiState, notices: &[NoticeView]) -> ProposalsSnapshot {
                     words::day(v.new_task_at, &s.zone),
                     words::clock(v.new_task_at, &s.zone)
                 ),
-                in_flight,
-                waiting_word: in_flight.then(|| s.waiting_word(&key)),
+                in_flight: false,
+                waiting_word: None,
                 offers,
             }
         })
@@ -843,9 +841,8 @@ fn build_add(s: &UiState) -> AddSnapshot {
         }
         None => (false, false, Vec::new(), None),
     };
-    let saving = a.saving.is_some();
     let can_save = s.can_save();
-    let cannot_save_hint = if has_reading && s.connected && !saving && !can_save {
+    let cannot_save_hint = if has_reading && !can_save {
         Some("It needs a name and a time it can keep")
     } else {
         None
@@ -861,8 +858,8 @@ fn build_add(s: &UiState) -> AddSnapshot {
         dosage: a.dosage.clone(),
         instructions: a.instructions.clone(),
         schedule_text: draft.as_ref().map(|d| words::schedule(&d.schedule, &s.zone)),
-        saving,
-        waiting_word: saving.then(|| s.waiting_word("adding")),
+        saving: false,
+        waiting_word: None,
         can_save,
         cannot_save_hint,
     }
@@ -886,7 +883,6 @@ fn build_reminders(s: &UiState, data: &Data, now: i64) -> RemindersSnapshot {
                 None => r.name.clone(),
             };
             let confirm_stop = s.confirm_stop.as_deref() == Some(r.id.as_str());
-            let in_flight = s.in_flight(&key);
             let actions = reminder_actions(r, phase)
                 .into_iter()
                 .map(|action| {
@@ -905,7 +901,7 @@ fn build_reminders(s: &UiState, data: &Data, now: i64) -> RemindersSnapshot {
                 })
                 .collect();
             ReminderItemSnapshot {
-                key: key.clone(),
+                key,
                 id: r.id.clone(),
                 name: r.name.clone(),
                 dosage: r.dosage.clone(),
@@ -915,8 +911,8 @@ fn build_reminders(s: &UiState, data: &Data, now: i64) -> RemindersSnapshot {
                 phase: phase_wire,
                 phase_text,
                 paused,
-                in_flight,
-                waiting_word: in_flight.then(|| s.waiting_word(&key)),
+                in_flight: false,
+                waiting_word: None,
                 confirm_stop,
                 actions,
             }
@@ -932,26 +928,39 @@ fn build_reminders(s: &UiState, data: &Data, now: i64) -> RemindersSnapshot {
     }
 }
 
+fn connection_status_text(s: &UiState) -> Option<String> {
+    if !s.connected {
+        let msg = match s.pending_count {
+            0 => "Offline — changes save locally and sync when reconnected".to_string(),
+            1 => "Offline — 1 pending change will sync when reconnected".to_string(),
+            n => format!("Offline — {n} pending changes will sync when reconnected"),
+        };
+        return Some(msg);
+    }
+    if s.pending_count > 0 {
+        return Some(if s.pending_count == 1 {
+            "Syncing 1 pending change…".to_string()
+        } else {
+            format!("Syncing {} pending changes…", s.pending_count)
+        });
+    }
+    None
+}
+
 impl Snapshot {
     pub fn from_state(s: &UiState) -> Snapshot {
         let now = s.now();
-        let (phase, auth_error) = match &s.phase {
+        let (phase, phase_problem) = match &s.phase {
             Phase::Starting => ("starting", None),
             Phase::SignedOut { problem } => ("signed_out", problem.clone()),
-            Phase::SigningIn => ("signing_in", None),
             Phase::SignedIn => ("signed_in", None),
         };
-        let connection_status = if s.auth_problem.is_some() {
-            Some("Couldn't renew the sign-in; retrying")
-        } else if !s.connected {
-            Some("Reconnecting to the server…")
-        } else {
-            None
-        };
+        let auth_error = s.auth.problem.clone().or(phase_problem);
+        let connection_status = connection_status_text(s);
         let loading_message = s
             .problem
             .clone()
-            .unwrap_or_else(|| "Reaching the server…".to_string());
+            .unwrap_or_else(|| "Opening local encrypted store…".to_string());
 
         let (badges, today_snap, catch_up_snap, backlog_snap, proposals_snap, reminders_snap) =
             if let Some(data) = s.data.as_ref() {
@@ -993,12 +1002,23 @@ impl Snapshot {
 
         Snapshot {
             phase,
-            auth_error,
+            auth_error: auth_error.clone(),
+            auth: AuthSnapshot {
+                email: s.auth.email.clone(),
+                code: s.auth.code.clone(),
+                recovery_key: s.auth.recovery_key.clone(),
+                code_sent: s.auth.code_sent,
+                busy: s.auth.busy,
+                problem: auth_error,
+            },
+            user_email: s.user_email.clone(),
+            recovery_key: s.recovery_key.clone(),
             already_running: s.already_running,
             connected: s.connected,
+            pending_count: s.pending_count,
             connection_status,
-            problem: s.problem.clone(),
-            auth_problem: s.auth_problem.clone(),
+            problem: s.problem.clone().or_else(|| s.sync_warning.clone()),
+            auth_problem: s.sync_warning.clone(),
             has_data: s.data.is_some(),
             loading_message,
             screen: screen_wire(s.screen),

@@ -79,7 +79,7 @@ ColumnLayout {
                     }
 
                     StyledButton {
-                        visible: root.connected && !entry.in_flight
+                        visible: !entry.in_flight
                         text: entry.timing_open ? "Cancel" : "Give it a time"
                         onClicked: bridge.dispatch({
                             type: "toggle_timing",
@@ -88,14 +88,14 @@ ColumnLayout {
                     }
 
                     Label {
-                        visible: root.connected && !!entry.in_flight
+                        visible: !!entry.in_flight
                         text: entry.waiting_word || "Saving…"
                         font.pixelSize: 12
                         color: theme.textSecondary
                     }
 
                     StyledButton {
-                        visible: root.connected && !entry.in_flight && root.isSet(entry.recently_recorded_at_ms)
+                        visible: !entry.in_flight && root.isSet(entry.recently_recorded_at_ms)
                         primary: !!entry.confirm_again
                         text: entry.confirm_again ? "Record again?" : "Record again"
                         onClicked: bridge.dispatch({
@@ -105,7 +105,7 @@ ColumnLayout {
                     }
 
                     StyledButton {
-                        visible: root.connected && !entry.in_flight && root.isSet(entry.recently_recorded_at_ms) && !!entry.can_undo_recent
+                        visible: !entry.in_flight && root.isSet(entry.recently_recorded_at_ms) && !!entry.can_undo_recent
                         text: "Undo"
                         onClicked: bridge.dispatch({
                             type: "undo_recent",
@@ -115,14 +115,14 @@ ColumnLayout {
                     }
 
                     Label {
-                        visible: root.connected && !entry.in_flight && root.isSet(entry.recently_recorded_at_ms)
+                        visible: !entry.in_flight && root.isSet(entry.recently_recorded_at_ms)
                         text: entry.recently_recorded_text || ""
                         font.pixelSize: 12
                         color: theme.success
                     }
 
                     StyledButton {
-                        visible: root.connected && !entry.in_flight && !root.isSet(entry.recently_recorded_at_ms)
+                        visible: !entry.in_flight && !root.isSet(entry.recently_recorded_at_ms)
                         primary: true
                         text: entry.record_label || (entry.kind === "medication" ? "Taken" : "Done")
                         onClicked: bridge.dispatch({
@@ -136,8 +136,8 @@ ColumnLayout {
             // Inline "Give it a time" editor
             CardRow {
                 id: timingEditor
-                objectName: (!!entry.timing_open && root.connected && !!root.backlog.timing) ? "timingEditor" : ""
-                visible: !!entry.timing_open && root.connected && !!root.backlog.timing
+                objectName: (!!entry.timing_open && !!root.backlog.timing) ? "timingEditor" : ""
+                visible: !!entry.timing_open && !!root.backlog.timing
                 highlighted: true
                 Layout.fillWidth: true
 
