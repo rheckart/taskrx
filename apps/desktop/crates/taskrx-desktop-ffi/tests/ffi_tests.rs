@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
-use taskrx_desktop_core::sync::push::{PushCall, Wire, functions};
+use taskrx_core::sync::push::{PushCall, Wire, functions};
 use taskrx_desktop_ffi::host::Backend;
 use taskrx_desktop_ffi::scenes::SCENE_NAMES;
 use taskrx_desktop_ffi::state::SETTLE_MS;

@@ -70,18 +70,18 @@ use crate::undo::UndoVerdict;
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
 pub enum TaskRxCoreError {
     InvalidTimezone { zone_id: String },
-    InvalidArgument { message: String },
-    InvalidJson { message: String },
-    Rejected { message: String },
+    InvalidArgument { detail: String },
+    InvalidJson { detail: String },
+    Rejected { detail: String },
 }
 
 impl fmt::Display for TaskRxCoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidTimezone { zone_id } => write!(f, "Invalid timezone: {zone_id}"),
-            Self::InvalidArgument { message } => write!(f, "{message}"),
-            Self::InvalidJson { message } => write!(f, "Invalid JSON: {message}"),
-            Self::Rejected { message } => write!(f, "{message}"),
+            Self::InvalidArgument { detail } => write!(f, "{detail}"),
+            Self::InvalidJson { detail } => write!(f, "Invalid JSON: {detail}"),
+            Self::Rejected { detail } => write!(f, "{detail}"),
         }
     }
 }
@@ -254,28 +254,28 @@ fn resolve_tz(zone_id: &str) -> Result<TimeZone, TaskRxCoreError> {
 
 fn to_date(d: FfiLocalDate) -> Result<Date, TaskRxCoreError> {
     let year = i16::try_from(d.year).map_err(|_| TaskRxCoreError::InvalidArgument {
-        message: format!("Year out of range: {}", d.year),
+        detail: format!("Year out of range: {}", d.year),
     })?;
     let month = i8::try_from(d.month).map_err(|_| TaskRxCoreError::InvalidArgument {
-        message: format!("Month out of range: {}", d.month),
+        detail: format!("Month out of range: {}", d.month),
     })?;
     let day = i8::try_from(d.day).map_err(|_| TaskRxCoreError::InvalidArgument {
-        message: format!("Day out of range: {}", d.day),
+        detail: format!("Day out of range: {}", d.day),
     })?;
     Date::new(year, month, day).map_err(|e| TaskRxCoreError::InvalidArgument {
-        message: e.to_string(),
+        detail: e.to_string(),
     })
 }
 
 fn to_time(t: FfiLocalTime) -> Result<Time, TaskRxCoreError> {
     let hour = i8::try_from(t.hour).map_err(|_| TaskRxCoreError::InvalidArgument {
-        message: format!("Hour out of range: {}", t.hour),
+        detail: format!("Hour out of range: {}", t.hour),
     })?;
     let minute = i8::try_from(t.minute).map_err(|_| TaskRxCoreError::InvalidArgument {
-        message: format!("Minute out of range: {}", t.minute),
+        detail: format!("Minute out of range: {}", t.minute),
     })?;
     Time::new(hour, minute, 0, 0).map_err(|e| TaskRxCoreError::InvalidArgument {
-        message: e.to_string(),
+        detail: e.to_string(),
     })
 }
 
@@ -311,7 +311,7 @@ fn from_proposal(p: Proposal) -> FfiProposal {
 
 fn parse_json(raw: &str) -> Result<Value, TaskRxCoreError> {
     serde_json::from_str(raw).map_err(|e| TaskRxCoreError::InvalidJson {
-        message: e.to_string(),
+        detail: e.to_string(),
     })
 }
 
@@ -322,7 +322,7 @@ fn to_ffi_push_call(call: crate::sync::push::PushCall) -> Result<FfiPushCall, Ta
     }
     let args_json =
         serde_json::to_string(&Value::Object(map)).map_err(|e| TaskRxCoreError::InvalidJson {
-            message: e.to_string(),
+            detail: e.to_string(),
         })?;
     Ok(FfiPushCall {
         function: call.function.to_string(),
@@ -471,7 +471,7 @@ pub fn add_pause(
     now: i64,
 ) -> Result<Vec<PauseWindow>, TaskRxCoreError> {
     crate::domain::add_pause(&windows, from, until, now).map_err(|e| TaskRxCoreError::Rejected {
-        message: e.0.to_string(),
+        detail: e.0.to_string(),
     })
 }
 
@@ -564,7 +564,7 @@ pub fn parse_notice_terms(text: String) -> Vec<String> {
 pub fn pauses_to_json(windows: Vec<PauseWindow>) -> Result<String, TaskRxCoreError> {
     serde_json::to_string(&crate::domain::pauses_to_json(&windows)).map_err(|e| {
         TaskRxCoreError::InvalidJson {
-            message: e.to_string(),
+            detail: e.to_string(),
         }
     })
 }
@@ -579,7 +579,7 @@ pub fn pauses_from_json(json: Option<String>) -> Vec<PauseWindow> {
 pub fn overrides_to_json(overrides: Vec<OccurrenceOverride>) -> Result<String, TaskRxCoreError> {
     serde_json::to_string(&crate::domain::overrides_to_json(&overrides)).map_err(|e| {
         TaskRxCoreError::InvalidJson {
-            message: e.to_string(),
+            detail: e.to_string(),
         }
     })
 }
@@ -594,7 +594,7 @@ pub fn overrides_from_json(json: Option<String>) -> Vec<OccurrenceOverride> {
 pub fn notice_rules_to_json(rules: Vec<NoticeRule>) -> Result<String, TaskRxCoreError> {
     serde_json::to_string(&crate::domain::notice_rules_to_json(&rules)).map_err(|e| {
         TaskRxCoreError::InvalidJson {
-            message: e.to_string(),
+            detail: e.to_string(),
         }
     })
 }
@@ -607,11 +607,11 @@ pub fn notice_rules_from_json(json: Option<String>) -> Vec<NoticeRule> {
 
 #[uniffi::export]
 pub fn serialize_schedule_times(schedule: ScheduleTimes) -> Result<String, TaskRxCoreError> {
-    let val = crate::domain::serialize_schedule_times(&schedule).map_err(|message| {
-        TaskRxCoreError::InvalidArgument { message }
+    let val = crate::domain::serialize_schedule_times(&schedule).map_err(|detail| {
+        TaskRxCoreError::InvalidArgument { detail }
     })?;
     serde_json::to_string(&val).map_err(|e| TaskRxCoreError::InvalidJson {
-        message: e.to_string(),
+        detail: e.to_string(),
     })
 }
 
@@ -719,7 +719,7 @@ pub fn plan_backlog_completion(
     completed_at: i64,
 ) -> Result<BacklogCompletion, TaskRxCoreError> {
     crate::backlog::plan_backlog_completion(&reminder, completed_at)
-        .map_err(|message| TaskRxCoreError::Rejected { message })
+        .map_err(|detail| TaskRxCoreError::Rejected { detail })
 }
 
 // ---- batch ----------------------------------------------------------------------------------
@@ -1434,7 +1434,7 @@ pub fn next_occurrences(
     let tz = resolve_tz(&zone_id)?;
     crate::schedule::next_occurrences(&reminder, from_ms, count, &tz).map_err(|e| {
         TaskRxCoreError::InvalidArgument {
-            message: e.0,
+            detail: e.0,
         }
     })
 }
@@ -1632,7 +1632,7 @@ pub fn after_failure(attempts_before: i32) -> QueueFailureOutcome {
 pub fn schedule_to_server(schedule: ScheduleTimes) -> Result<String, TaskRxCoreError> {
     serde_json::to_string(&crate::sync::server_schedule::schedule_to_server(&schedule)).map_err(
         |e| TaskRxCoreError::InvalidJson {
-            message: e.to_string(),
+            detail: e.to_string(),
         },
     )
 }
@@ -1647,7 +1647,7 @@ pub fn schedule_from_server(json: Option<String>) -> Option<ScheduleTimes> {
 pub fn reminder_payload(input: SyncReminderPayloadInput) -> Result<String, TaskRxCoreError> {
     serde_json::to_string(&crate::sync::reminder_payload(&input)).map_err(|e| {
         TaskRxCoreError::InvalidJson {
-            message: e.to_string(),
+            detail: e.to_string(),
         }
     })
 }
@@ -1662,7 +1662,7 @@ pub fn reminder_delete_payload(
         &local_id, &user_id, deleted_at,
     ))
     .map_err(|e| TaskRxCoreError::InvalidJson {
-        message: e.to_string(),
+        detail: e.to_string(),
     })
 }
 
@@ -1670,7 +1670,7 @@ pub fn reminder_delete_payload(
 pub fn notice_payload(input: SyncNoticePayloadInput) -> Result<String, TaskRxCoreError> {
     serde_json::to_string(&crate::sync::notice_payload(&input)).map_err(|e| {
         TaskRxCoreError::InvalidJson {
-            message: e.to_string(),
+            detail: e.to_string(),
         }
     })
 }
@@ -1679,7 +1679,7 @@ pub fn notice_payload(input: SyncNoticePayloadInput) -> Result<String, TaskRxCor
 pub fn watch_source_payload(input: SyncWatchSourcePayloadInput) -> Result<String, TaskRxCoreError> {
     serde_json::to_string(&crate::sync::watch_source_payload(&input)).map_err(|e| {
         TaskRxCoreError::InvalidJson {
-            message: e.to_string(),
+            detail: e.to_string(),
         }
     })
 }
@@ -1696,7 +1696,7 @@ pub fn notice_delete_payload(
         convex_id.as_deref(),
     ))
     .map_err(|e| TaskRxCoreError::InvalidJson {
-        message: e.to_string(),
+        detail: e.to_string(),
     })
 }
 
@@ -1712,7 +1712,7 @@ pub fn watch_source_delete_payload(
         convex_id.as_deref(),
     ))
     .map_err(|e| TaskRxCoreError::InvalidJson {
-        message: e.to_string(),
+        detail: e.to_string(),
     })
 }
 
@@ -1720,7 +1720,7 @@ pub fn watch_source_delete_payload(
 pub fn instance_payload(input: SyncInstancePayloadInput) -> Result<String, TaskRxCoreError> {
     serde_json::to_string(&crate::sync::instance_payload(&input)).map_err(|e| {
         TaskRxCoreError::InvalidJson {
-            message: e.to_string(),
+            detail: e.to_string(),
         }
     })
 }
@@ -1732,7 +1732,7 @@ pub fn server_reminders_to_pulled(
     let val = parse_json(&list_json)?;
     let docs = crate::sync::server_docs::reminders(&val).map_err(|e| {
         TaskRxCoreError::InvalidJson {
-            message: e.to_string(),
+            detail: e.to_string(),
         }
     })?;
     Ok(docs
@@ -1747,7 +1747,7 @@ pub fn server_reminder_to_pulled(
 ) -> Result<Option<PulledReminder>, TaskRxCoreError> {
     let doc: crate::sync::server_docs::ServerReminder =
         serde_json::from_str(&doc_json).map_err(|e| TaskRxCoreError::InvalidJson {
-            message: e.to_string(),
+            detail: e.to_string(),
         })?;
     Ok(crate::sync::server_docs::reminder_to_pulled(&doc))
 }
@@ -1757,7 +1757,7 @@ pub fn parent_local_ids(list_json: String) -> Result<HashMap<String, String>, Ta
     let val = parse_json(&list_json)?;
     let docs = crate::sync::server_docs::reminders(&val).map_err(|e| {
         TaskRxCoreError::InvalidJson {
-            message: e.to_string(),
+            detail: e.to_string(),
         }
     })?;
     Ok(crate::sync::server_docs::parent_local_ids(&docs))
@@ -1771,7 +1771,7 @@ pub fn server_instances_to_pulled(
     let val = parse_json(&list_json)?;
     let docs = crate::sync::server_docs::instances(&val).map_err(|e| {
         TaskRxCoreError::InvalidJson {
-            message: e.to_string(),
+            detail: e.to_string(),
         }
     })?;
     Ok(docs
@@ -1801,7 +1801,7 @@ pub fn server_notices_to_pulled(list_json: String) -> Result<Vec<PulledNotice>, 
     let val = parse_json(&list_json)?;
     let docs =
         crate::sync::server_docs::notices(&val).map_err(|e| TaskRxCoreError::InvalidJson {
-            message: e.to_string(),
+            detail: e.to_string(),
         })?;
     Ok(docs
         .iter()
@@ -1821,7 +1821,7 @@ pub fn server_watched_sources_to_pulled(
     let val = parse_json(&list_json)?;
     let docs = crate::sync::server_docs::watch_sources(&val).map_err(|e| {
         TaskRxCoreError::InvalidJson {
-            message: e.to_string(),
+            detail: e.to_string(),
         }
     })?;
     Ok(docs
@@ -1870,7 +1870,7 @@ pub fn convex_function_name(func: ConvexFunction) -> String {
 pub fn reminder_create_call(payload_json: String) -> Result<FfiPushCall, TaskRxCoreError> {
     let val = parse_json(&payload_json)?;
     let call = crate::sync::push::reminder_create_call(&val)
-        .map_err(|e| TaskRxCoreError::Rejected { message: e.0 })?;
+        .map_err(|e| TaskRxCoreError::Rejected { detail: e.0 })?;
     to_ffi_push_call(call)
 }
 
@@ -1881,7 +1881,7 @@ pub fn reminder_update_call(
 ) -> Result<FfiPushCall, TaskRxCoreError> {
     let val = parse_json(&payload_json)?;
     let call = crate::sync::push::reminder_update_call(&val, &convex_id)
-        .map_err(|e| TaskRxCoreError::Rejected { message: e.0 })?;
+        .map_err(|e| TaskRxCoreError::Rejected { detail: e.0 })?;
     to_ffi_push_call(call)
 }
 
@@ -1897,7 +1897,7 @@ pub fn instance_create_call(
 ) -> Result<FfiPushCall, TaskRxCoreError> {
     let val = parse_json(&payload_json)?;
     let call = crate::sync::push::instance_create_call(&val, &parent_convex_id)
-        .map_err(|e| TaskRxCoreError::Rejected { message: e.0 })?;
+        .map_err(|e| TaskRxCoreError::Rejected { detail: e.0 })?;
     to_ffi_push_call(call)
 }
 
@@ -1908,7 +1908,7 @@ pub fn instance_update_call(
 ) -> Result<FfiPushCall, TaskRxCoreError> {
     let val = parse_json(&payload_json)?;
     let call = crate::sync::push::instance_update_call(&val, &convex_id)
-        .map_err(|e| TaskRxCoreError::Rejected { message: e.0 })?;
+        .map_err(|e| TaskRxCoreError::Rejected { detail: e.0 })?;
     to_ffi_push_call(call)
 }
 
@@ -1916,7 +1916,7 @@ pub fn instance_update_call(
 pub fn notice_create_call(payload_json: String) -> Result<FfiPushCall, TaskRxCoreError> {
     let val = parse_json(&payload_json)?;
     let call = crate::sync::push::notice_create_call(&val)
-        .map_err(|e| TaskRxCoreError::Rejected { message: e.0 })?;
+        .map_err(|e| TaskRxCoreError::Rejected { detail: e.0 })?;
     to_ffi_push_call(call)
 }
 
@@ -1927,7 +1927,7 @@ pub fn notice_update_call(
 ) -> Result<FfiPushCall, TaskRxCoreError> {
     let val = parse_json(&payload_json)?;
     let call = crate::sync::push::notice_update_call(&val, &convex_id)
-        .map_err(|e| TaskRxCoreError::Rejected { message: e.0 })?;
+        .map_err(|e| TaskRxCoreError::Rejected { detail: e.0 })?;
     to_ffi_push_call(call)
 }
 
@@ -1940,7 +1940,7 @@ pub fn notice_delete_call(convex_id: String) -> Result<FfiPushCall, TaskRxCoreEr
 pub fn watch_source_create_call(payload_json: String) -> Result<FfiPushCall, TaskRxCoreError> {
     let val = parse_json(&payload_json)?;
     let call = crate::sync::push::watch_source_create_call(&val)
-        .map_err(|e| TaskRxCoreError::Rejected { message: e.0 })?;
+        .map_err(|e| TaskRxCoreError::Rejected { detail: e.0 })?;
     to_ffi_push_call(call)
 }
 
@@ -1951,7 +1951,7 @@ pub fn watch_source_update_call(
 ) -> Result<FfiPushCall, TaskRxCoreError> {
     let val = parse_json(&payload_json)?;
     let call = crate::sync::push::watch_source_update_call(&val, &convex_id)
-        .map_err(|e| TaskRxCoreError::Rejected { message: e.0 })?;
+        .map_err(|e| TaskRxCoreError::Rejected { detail: e.0 })?;
     to_ffi_push_call(call)
 }
 
@@ -2068,17 +2068,17 @@ pub fn instant_at_parts(
     let tz = resolve_tz(&zone_id)?;
     let d = to_date(date)?;
     let h = i8::try_from(hour).map_err(|_| TaskRxCoreError::InvalidArgument {
-        message: format!("Hour out of range: {hour}"),
+        detail: format!("Hour out of range: {hour}"),
     })?;
     let min = i8::try_from(minute).map_err(|_| TaskRxCoreError::InvalidArgument {
-        message: format!("Minute out of range: {minute}"),
+        detail: format!("Minute out of range: {minute}"),
     })?;
     let sec = i8::try_from(second).map_err(|_| TaskRxCoreError::InvalidArgument {
-        message: format!("Second out of range: {second}"),
+        detail: format!("Second out of range: {second}"),
     })?;
     if !(0..=23).contains(&h) || !(0..=59).contains(&min) || !(0..=59).contains(&sec) || !(0..=999).contains(&millisecond) {
         return Err(TaskRxCoreError::InvalidArgument {
-            message: format!("Invalid time parts: {hour}:{minute}:{second}.{millisecond}"),
+            detail: format!("Invalid time parts: {hour}:{minute}:{second}.{millisecond}"),
         });
     }
     Ok(crate::time::instant_at(d, h, min, sec, millisecond, &tz))

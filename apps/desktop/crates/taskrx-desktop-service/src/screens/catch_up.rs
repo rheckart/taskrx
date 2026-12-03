@@ -6,9 +6,9 @@
 //! would mark, which gives the rows the phone shows after its sweep.
 
 use jiff::tz::TimeZone;
-use taskrx_desktop_core::catchup::{CATCH_UP_WINDOW_MS, catch_up_days, needs_catch_up};
-use taskrx_desktop_core::domain::{InstanceStatus, is_answerable};
-use taskrx_desktop_core::timeline::{
+use taskrx_core::catchup::{CATCH_UP_WINDOW_MS, catch_up_days, needs_catch_up};
+use taskrx_core::domain::{InstanceStatus, is_answerable};
+use taskrx_core::timeline::{
     DEFAULT_MAX_OCCURRENCES_PER_REMINDER, ProjectTimelineInput, TimelineRow, TimelineWindow,
     project_timeline, timeline_row_key,
 };

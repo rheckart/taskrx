@@ -117,6 +117,18 @@ fn ffi_entrypoints_round_trip_cleanly() {
             zone_id: "invalid/zone".into()
         })
     );
+    assert!(matches!(
+        ffi::time_text(25, 0),
+        Err(TaskRxCoreError::InvalidArgument { .. })
+    ));
+    assert!(matches!(
+        ffi::server_reminders_to_pulled("{bad".into()),
+        Err(TaskRxCoreError::InvalidJson { .. })
+    ));
+    assert!(matches!(
+        ffi::reminder_create_call("{}".into()),
+        Err(TaskRxCoreError::Rejected { .. })
+    ));
     assert!(ffi::adherence_period(1_700_000_000_000, 7, "Z".into()).is_ok());
     assert!(ffi::adherence_period(1_700_000_000_000, 7, "UTC+05:30".into()).is_ok());
     assert!(ffi::adherence_period(1_700_000_000_000, 7, "America/New_York".into()).is_ok());

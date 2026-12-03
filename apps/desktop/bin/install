@@ -1,5 +1,6 @@
 #!/bin/bash
-# Builds the package and installs it, so TaskRx is in the app launcher (Super + Space).
+# Builds the package (taskrx-desktop-ffi + Qt6 desktop app) and installs it,
+# so TaskRx is in the app launcher (Super + Space).
 set -euo pipefail
 cd "$(dirname "$0")/../pkgbuild"
 makepkg -fsi "$@"

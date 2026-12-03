@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex, Weak};
 
-use taskrx_desktop_core::sync::push::PushCall;
+use taskrx_core::sync::push::PushCall;
 use taskrx_desktop_service::auth::loopback::{self, SIGN_IN_WAIT};
 use taskrx_desktop_service::auth::{KeyringStore, Session};
 use taskrx_desktop_service::config::Config;

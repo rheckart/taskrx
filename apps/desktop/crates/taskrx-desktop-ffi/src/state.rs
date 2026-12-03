@@ -1,5 +1,5 @@
 //! The Companion's state: what the service last said, and what the person has chosen to look at.
-//! Every domain rule is `taskrx-desktop-core` / `taskrx-desktop-service`'s; this keeps its
+//! Every domain rule is `taskrx_core` / `taskrx-desktop-service`'s; this keeps its
 //! answers and the person's choices.
 
 use std::collections::{HashMap, HashSet};
@@ -7,17 +7,21 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use jiff::tz::TimeZone;
-use taskrx_desktop_core::batch::{BatchAction, batch_slots};
-use taskrx_desktop_core::domain::{
+use taskrx_core::batch::{BatchAction, batch_slots};
+use taskrx_core::domain::{
     InstanceStatus, NoticeResolution, OccurrenceOverride, ReminderAction, ReminderKind,
-    ScheduleTimes, is_paused_at, move_refusal, with_override,
+    ScheduleTimes, with_override,
 };
-use taskrx_desktop_core::parser::{
+use taskrx_core::parser::{
     PhraseReading, ReminderDraft, is_savable_draft, read_phrase, with_kind, with_name,
 };
-use taskrx_desktop_core::snooze::{snooze_minutes_or_default, snooze_until};
-use taskrx_desktop_core::sync::push::PushCall;
-use taskrx_desktop_core::timeline::TimelineRow;
+use taskrx_core::snooze::{snooze_minutes_or_default, snooze_until};
+use taskrx_core::sweep::GRACE_PERIOD_MS;
+use taskrx_core::sync::push::PushCall;
+use taskrx_core::tasks::{
+    TaskRescheduleOutcome, TaskReschedulePlan, TaskRescheduleRefusal, plan_task_reschedule,
+};
+use taskrx_core::timeline::TimelineRow;
 use taskrx_desktop_service::connection::{Event, Table};
 use taskrx_desktop_service::data::{Data, Lists};
 use taskrx_desktop_service::screens::backlog::{RECORD_AGAIN_MS, just_recorded, last_record};
@@ -543,7 +547,7 @@ impl UiState {
         });
     }
 
-    /// Reschedules an open task occurrence to `target_ms`.
+    /// Reschedules an open task occurrence to `target_ms` via `taskrx_core::tasks::plan_task_reschedule`.
     pub fn reschedule_task(&mut self, reminder_id: &str, scheduled_time_ms: i64, target_ms: i64) {
         let key = row_key(reminder_id, scheduled_time_ms);
         if self.in_flight(&key) {
@@ -557,10 +561,6 @@ impl UiState {
             self.say("That isn't on the server yet", true);
             return;
         };
-        if reminder.kind != ReminderKind::Task {
-            self.say("Only tasks can be rescheduled", true);
-            return;
-        }
         let now = self.now();
         let at_moment: Vec<_> = data
             .instances
@@ -568,102 +568,92 @@ impl UiState {
             .filter(|i| i.reminder_id == reminder_id && i.scheduled_time == scheduled_time_ms)
             .cloned()
             .collect();
-        if at_moment
-            .iter()
-            .any(|i| matches!(i.status, InstanceStatus::Completed | InstanceStatus::Skipped))
-        {
-            self.say("That task is already answered", true);
-            return;
-        }
-        let current_moment = at_moment
-            .iter()
-            .find(|i| i.status == InstanceStatus::Snoozed)
-            .and_then(|i| i.snoozed_until)
-            .unwrap_or(scheduled_time_ms);
-        if target_ms == current_moment {
-            self.say("Choose a different time", true);
-            return;
-        }
-        if target_ms <= now {
-            self.say("That time has passed", true);
-            return;
-        }
-        if is_paused_at(&reminder.pauses, target_ms) {
-            self.say("That task is paused then", true);
-            return;
-        }
         let done = format!(
             "{} moved to {}, {}",
             reminder.name,
             words::day(target_ms, &self.zone),
             words::clock(target_ms, &self.zone)
         );
-        let base_from = reminder
-            .overrides
-            .iter()
-            .find(|o| o.to == scheduled_time_ms)
-            .map(|o| o.from)
-            .unwrap_or(scheduled_time_ms);
-        if move_refusal(&reminder, base_from, target_ms, now, &at_moment).is_none() {
-            let patch = ReminderPatch {
-                overrides: Some(with_override(
-                    &reminder.overrides,
-                    OccurrenceOverride {
-                        from: base_from,
-                        to: target_ms,
-                        notice_id: None,
-                    },
-                )),
-                ..ReminderPatch::default()
-            };
-            match reminder_patch_call(data, reminder_id, &patch, now) {
-                Ok(call) => {
-                    let _ = self.send_call(call, key, done);
-                }
-                Err(refusal) => self.refuse(&refusal),
+        let plan = match plan_task_reschedule(
+            &reminder,
+            scheduled_time_ms,
+            target_ms,
+            now,
+            &at_moment,
+            GRACE_PERIOD_MS,
+        ) {
+            TaskRescheduleOutcome::Allowed { plan } => plan,
+            TaskRescheduleOutcome::Refused { reason } => {
+                let msg = match reason {
+                    TaskRescheduleRefusal::NotATask => "Only tasks can be rescheduled",
+                    TaskRescheduleRefusal::AlreadyAnswered => "That task is already answered",
+                    TaskRescheduleRefusal::Unchanged => "Choose a different time",
+                    TaskRescheduleRefusal::InThePast => "That time has passed",
+                    TaskRescheduleRefusal::NotAfter => "Recurring tasks can't be moved earlier",
+                    TaskRescheduleRefusal::InAPause => "That task is paused then",
+                };
+                self.say(msg, true);
+                return;
             }
-            return;
-        }
-        if matches!(reminder.schedule, ScheduleTimes::Once { .. })
-            && at_moment.is_empty()
-            && target_ms < base_from
-        {
-            let patch = ReminderPatch {
-                schedule: Some(ScheduleTimes::Once { at: target_ms }),
-                ..ReminderPatch::default()
-            };
-            match reminder_patch_call(data, reminder_id, &patch, now) {
-                Ok(call) => {
-                    let _ = self.send_call(call, key, done);
-                }
-                Err(refusal) => self.refuse(&refusal),
-            }
-            return;
-        }
-        if target_ms < scheduled_time_ms {
-            self.say("Recurring tasks can't be moved earlier", true);
-            return;
-        }
-        let instance_id = self
-            .today()
-            .and_then(|t| {
-                t.overdue
-                    .into_iter()
-                    .chain(t.due_today)
-                    .chain(t.upcoming.into_iter().flat_map(|d| d.rows))
-                    .find(|r| {
-                        r.row.reminder_id == reminder_id
-                            && r.row.scheduled_time == scheduled_time_ms
-                    })
-                    .and_then(|r| r.row.instance_id)
-            })
-            .or_else(|| at_moment.first().map(|i| i.id.clone()));
-        let moment = Moment {
-            reminder_id,
-            scheduled_time: scheduled_time_ms,
-            instance_id: instance_id.as_deref(),
         };
-        let _ = self.send(&moment, Answer::Snooze { until: target_ms }, key, done);
+        match plan {
+            TaskReschedulePlan::MoveOverride { from, to } => {
+                let patch = ReminderPatch {
+                    overrides: Some(with_override(
+                        &reminder.overrides,
+                        OccurrenceOverride {
+                            from,
+                            to,
+                            notice_id: None,
+                        },
+                    )),
+                    ..ReminderPatch::default()
+                };
+                match reminder_patch_call(data, reminder_id, &patch, now) {
+                    Ok(call) => {
+                        let _ = self.send_call(call, key, done);
+                    }
+                    Err(refusal) => self.refuse(&refusal),
+                }
+            }
+            TaskReschedulePlan::RescheduleOnce { to } => {
+                let patch = ReminderPatch {
+                    schedule: Some(ScheduleTimes::Once { at: to }),
+                    ..ReminderPatch::default()
+                };
+                match reminder_patch_call(data, reminder_id, &patch, now) {
+                    Ok(call) => {
+                        let _ = self.send_call(call, key, done);
+                    }
+                    Err(refusal) => self.refuse(&refusal),
+                }
+            }
+            TaskReschedulePlan::DeferInstance {
+                scheduled_time,
+                until,
+            } => {
+                let instance_id = self
+                    .today()
+                    .and_then(|t| {
+                        t.overdue
+                            .into_iter()
+                            .chain(t.due_today)
+                            .chain(t.upcoming.into_iter().flat_map(|d| d.rows))
+                            .find(|r| {
+                                r.row.reminder_id == reminder_id
+                                    && r.row.scheduled_time == scheduled_time
+                            })
+                            .and_then(|r| r.row.instance_id)
+                    })
+                    .or_else(|| at_moment.first().map(|i| i.id.clone()));
+                let moment = Moment {
+                    reminder_id,
+                    scheduled_time,
+                    instance_id: instance_id.as_deref(),
+                };
+                let _ = self.send(&moment, Answer::Snooze { until }, key, done);
+            }
+        }
     }
 
     /// Records an as-needed dose as taken now. A dose taken in the last few minutes, here or on
