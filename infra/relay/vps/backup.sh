@@ -56,13 +56,9 @@ stamp() {
 }
 
 NOW=$(date -u +%Y%m%dT%H%M%SZ)
-CONTAINER_TMP=""
 
 cleanup() {
   rm -f "$WORK"/*.db "$WORK"/*.db.tmp
-  if [ -n "$CONTAINER_TMP" ]; then
-    docker exec "$RELAY_CONTAINER" rm -f "$CONTAINER_TMP" >/dev/null 2>&1 || true
-  fi
 }
 trap cleanup EXIT
 
@@ -70,13 +66,12 @@ dump() {
   local target="$1"
   local basename_target
   basename_target="$(basename "$target")"
-  CONTAINER_TMP="/tmp/relay-backup-$NOW.db"
+  local container_tmp="/tmp/relay-backup-$NOW.db"
 
+  # /tmp inside the container is a tmpfs mount, so docker cp cannot see it; stream via stdout instead.
   docker exec "$RELAY_CONTAINER" sh -c \
-    "rm -f '$CONTAINER_TMP' && sqlite3 /data/relay.db \"PRAGMA busy_timeout = 5000; VACUUM INTO '$CONTAINER_TMP';\""
-  docker cp "$RELAY_CONTAINER:$CONTAINER_TMP" "$target"
-  docker exec "$RELAY_CONTAINER" rm -f "$CONTAINER_TMP"
-  CONTAINER_TMP=""
+    "trap 'rm -f \"$container_tmp\"' EXIT && rm -f '$container_tmp' && sqlite3 /data/relay.db 'PRAGMA busy_timeout = 5000;' \"VACUUM INTO '$container_tmp';\" >/dev/null && cat '$container_tmp'" \
+    > "$target"
 
   [ -s "$target" ] || die "VACUUM INTO wrote nothing"
   local check
