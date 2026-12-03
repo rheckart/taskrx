@@ -298,8 +298,11 @@ class ParseScheduleTimesTest {
 
     @Test
     fun `an as-needed schedule writes its gap in minutes and leaves out a limit it does not have`() {
-        assertEquals("""{"${'$'}type":"AsNeededTimes","MinGapMinutes":240}""", wire(asNeededTimes(240)))
-        assertEquals("""{"${'$'}type":"AsNeededTimes","MinGapMinutes":240,"MaxPer24h":5}""", wire(asNeededTimes(240, 5)))
+        assertEquals(json("""{"${'$'}type":"AsNeededTimes","MinGapMinutes":240}"""), serializeScheduleTimes(asNeededTimes(240)))
+        assertEquals(
+            json("""{"${'$'}type":"AsNeededTimes","MinGapMinutes":240,"MaxPer24h":5}"""),
+            serializeScheduleTimes(asNeededTimes(240, 5)),
+        )
     }
 
     @Test

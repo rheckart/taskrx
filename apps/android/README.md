@@ -3,14 +3,22 @@
 The Kotlin app. It replaced the Expo app, which is preserved on the `archive/expo-rn` branch. Plan: `docs/specs/kotlin-and-self-hosted-convex.md`.
 Two Gradle modules:
 
-- `:core` - pure JVM. Every domain rule (parser, schedule, adherence, refill, sweep, notification
-  delivery, sync conflict, retry policy, the Convex call shapes). Gated at 100% line and branch
-  coverage by Kover. A rule never lives in `:app`.
-- `:app` - the Android application: Room storage, notifications, Compose screens, sign-in and sync.
+- `:core` - pure JVM Kotlin facade delegating every domain rule (parser, schedule, adherence,
+  refill, sweep, notification delivery, sync conflict, retry policy, the Convex call shapes) to
+  `packages/core` (`libtaskrx_core.so`) via UniFFI 0.29 (`uniffi.taskrx_core`). Gated at 100% line
+  and branch coverage on the Kotlin facade by Kover (excluding generated `uniffi.*` glue and
+  `@Serializable` wire-DTO classes). A rule never lives in `:app`.
+- `:app` - the Android application: Room storage, notifications, Compose screens, sign-in, sync, and
+  packaged `libtaskrx_core.so` ABI libraries (`arm64-v8a`, `armeabi-v7a`, `x86_64`) in
+  `app/src/main/jniLibs/`.
 
 Requirements: JDK 17, the Android SDK (`sdk.dir` in `local.properties`), `compileSdk` 36, `minSdk` 33
-(Android 13). The Convex client library needs 26; 33 was chosen so every device has the notification
-permission prompt and the exact-alarm permission, and the app carries no code for older releases.
+(Android 13), and Cargo/rustc (used by `:core:buildHostRustCore` to build the host `.so` for JVM and
+Robolectric tests). Regenerating UniFFI bindings and Android `jniLibs/` via
+`packages/core/scripts/build-uniffi.sh` also requires the Android NDK (`27.2.12479018`) and Rust
+Android targets (`aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android`). The
+Convex client library needs 26; 33 was chosen so every device has the notification permission prompt
+and the exact-alarm permission, and the app carries no code for older releases.
 
 ## Build
 

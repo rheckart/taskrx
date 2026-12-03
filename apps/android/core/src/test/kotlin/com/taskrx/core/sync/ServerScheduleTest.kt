@@ -115,7 +115,7 @@ class ScheduleToServerTest {
 
     @Test
     fun `writes the server's field names, not the local column's`() {
-        assertEquals("""{"type":"daily","times":["09:00"]}""", scheduleToServer(DailyTimes(listOf("09:00"))).toString())
-        assertEquals("""{"type":"asNeeded","minGapMinutes":240}""", scheduleToServer(AsNeededTimes(240, null)).toString())
+        assertEquals(Json.parseToJsonElement("""{"type":"daily","times":["09:00"]}"""), scheduleToServer(DailyTimes(listOf("09:00"))))
+        assertEquals(Json.parseToJsonElement("""{"type":"asNeeded","minGapMinutes":240}"""), scheduleToServer(AsNeededTimes(240, null)))
     }
 }

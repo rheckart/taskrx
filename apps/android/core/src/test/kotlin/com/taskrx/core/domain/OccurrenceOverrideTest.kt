@@ -86,8 +86,8 @@ class OccurrenceOverrideTest {
         assertEquals(overrides, overridesFromJson(overridesToJson(overrides)))
         assertEquals("""[{"from":100,"to":200}]""", overridesToJson(listOf(OccurrenceOverride(100, 200))).toString())
         assertEquals(
-            """[{"from":100,"to":200,"noticeId":"n1"}]""",
-            overridesToJson(listOf(OccurrenceOverride(100, 200, "n1"))).toString(),
+            Json.parseToJsonElement("""[{"from":100,"to":200,"noticeId":"n1"}]"""),
+            overridesToJson(listOf(OccurrenceOverride(100, 200, "n1"))),
         )
     }
 

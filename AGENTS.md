@@ -46,9 +46,11 @@ rtk pip list            rtk pnpm install        rtk npm run <script>
 
 ## The project
 
-TaskRx is offline-first medication and task reminders for Android.
+TaskRx is offline-first medication and task reminders for Android, paired with a desktop Companion (ADR 0016, 0019).
 
-- `apps/android` is the app: Kotlin, Jetpack Compose, Room, AlarmManager and WorkManager, built with Gradle. `:core` is pure JVM (no Android imports) and holds every domain rule, gated at 100% coverage by Kover; `:app` is the Android layer. See `apps/android/README.md`.
+- `packages/core` holds the unified Rust domain core (`taskrx_core`, ADR 0019), exported to Android via UniFFI 0.29 (`packages/core/scripts/build-uniffi.sh`) and used directly by the desktop crates.
+- `apps/android` is the app: Kotlin, Jetpack Compose, Room, AlarmManager and WorkManager, built with Gradle. `:core` is a pure-JVM Kotlin facade (no Android imports) calling `packages/core` (`libtaskrx_core.so` via UniFFI/JNA), gated at 100% line/branch coverage on the Kotlin facade by Kover; `:app` is the Android layer and packages the Android ABI `.so`s under `app/src/main/jniLibs/`. See `apps/android/README.md`.
+- `apps/desktop` is the desktop Companion: Rust (`taskrx-desktop-service` and `taskrx-desktop-ffi`) + C++20 / Qt6 Quick UI (`apps/desktop/qt/`). See `apps/desktop/README.md`.
 - `packages/convex` holds the Convex functions (TypeScript), the only TypeScript product code.
 - `infra/convex` runs Convex self-hosted on Postgres in Docker. See its README.
 - `docs/architecture.md` describes the data flow, local schema, sync and notifications. `CONTEXT.md` is the domain language.
@@ -58,7 +60,10 @@ TaskRx is offline-first medication and task reminders for Android.
 
 ```bash
 npm run verify    # from the repo root: typecheck, lint, packages/convex tests, harness guard check
+cd packages/core && cargo test
 cd apps/android && ./gradlew :core:test :core:koverVerify :app:testDebugUnitTest :app:assembleDebug
+cd apps/desktop && cargo test && cargo clippy --all-targets -- -D warnings
+apps/desktop/qt/bin/test
 ```
 
 Use `npm run typecheck`, never bare `npx tsc`, when the shell is zsh.

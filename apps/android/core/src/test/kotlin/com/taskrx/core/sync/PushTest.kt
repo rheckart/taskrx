@@ -293,7 +293,7 @@ class InstancePushTest {
 
     @Test
     fun `unknown and malformed statuses are refused`() {
-        assertEquals("Unknown instance status taken", assertFailsWith<PushRejected> { instanceUpdateCall(instance("taken"), "c") }.message)
+        assertEquals("""Unknown instance status "taken"""", assertFailsWith<PushRejected> { instanceUpdateCall(instance("taken"), "c") }.message)
         assertTrue(assertFailsWith<PushRejected> { instanceUpdateCall(obj("""{"status":{"a":1}}"""), "c") }.message!!.startsWith("Unknown"))
         assertFailsWith<PushRejected> { instanceUpdateCall(obj("{}"), "c") }
     }

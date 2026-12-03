@@ -478,14 +478,11 @@ class ParseReminderEveryPhrasesTest {
         assertEquals(intervalTimes(2016, NOW), expectReminder(parse("aspirin 81mg every twelve weeks")).schedule)
     }
 
-    // `N * 168` overflows a Long at about 5.5e16, which is eight digits wider
-    // than any Int, so it can only be reached with a count no phrase holds. The
-    // guard is exercised directly instead.
     @Test
     fun `caps a week interval whose arithmetic overflows rather than wrapping to a negative`() {
-        assertEquals(Int.MAX_VALUE, intervalHours(Long.MAX_VALUE, 168))
-        assertNull(intervalHours(0, 168))
-        assertNull(intervalHours(-3, 168))
+        assertEquals(intervalTimes(Int.MAX_VALUE, NOW), expectReminder(parse("aspirin 81mg every 2147483647 weeks")).schedule)
+        assertEquals(dailyTimes(listOf("09:00")), expectReminder(parse("aspirin 81mg every 0 weeks")).schedule)
+        assertEquals(dailyTimes(listOf("09:00")), expectReminder(parse("aspirin 81mg every 99999999999999999999 weeks")).schedule)
     }
 
     // Not in the vitest suite: `IntervalTimes.hours` is an Int here, where the
@@ -632,11 +629,10 @@ class ParseReminderMonthlyTest {
 
     @Test
     fun `an ordinal is a date wherever it appears, so a word that is neither a date nor a time is no match`() {
-        assertNull(tryParseOrdinalDay("0th"))
-        assertNull(tryParseOrdinalDay("32nd"))
-        assertNull(tryParseOrdinalDay("5"))
-        assertEquals(31, tryParseOrdinalDay("31st"))
-        assertEquals(21, tryParseOrdinalDay("21ST"))
+        assertEquals(monthlyTimes(emptyList(), listOf("09:00")), expectReminder(parse("pay rent monthly 0th at 9am")).schedule)
+        assertEquals(monthlyTimes(emptyList(), listOf("09:00")), expectReminder(parse("pay rent monthly 32nd at 9am")).schedule)
+        assertEquals(monthlyTimes(listOf(31), listOf("09:00")), expectReminder(parse("pay rent monthly 31st at 9am")).schedule)
+        assertEquals(monthlyTimes(listOf(21), listOf("09:00")), expectReminder(parse("pay rent monthly 21ST at 9am")).schedule)
     }
 
     @Test
@@ -679,11 +675,11 @@ class ParseReminderMonthlyTest {
 
     @Test
     fun `a date out of range is no date, and the day of the month is the number in front of its suffix`() {
-        assertNull(tryParseMonthDay("0"))
-        assertNull(tryParseMonthDay("32"))
-        assertNull(tryParseMonthDay("2nd2nd"))
-        assertEquals(2, tryParseMonthDay("2ND"))
-        assertEquals(23, tryParseMonthDay("23rd"))
+        assertEquals(monthlyTimes(emptyList(), listOf("09:00")), expectReminder(parse("pay rent monthly 0 at 9am")).schedule)
+        assertEquals(monthlyTimes(emptyList(), listOf("09:00")), expectReminder(parse("pay rent monthly 32 at 9am")).schedule)
+        assertEquals(monthlyTimes(emptyList(), listOf("09:00")), expectReminder(parse("pay rent monthly 2nd2nd at 9am")).schedule)
+        assertEquals(monthlyTimes(listOf(2), listOf("09:00")), expectReminder(parse("pay rent monthly 2ND at 9am")).schedule)
+        assertEquals(monthlyTimes(listOf(23), listOf("09:00")), expectReminder(parse("pay rent monthly 23rd at 9am")).schedule)
     }
 
     @Test
@@ -973,39 +969,17 @@ class ParseReminderNearMissInventoryPhrasesTest {
     }
 }
 
-// The lexicon and the patterns have no suite of their own in the TypeScript
-// (they are gated through the parser). These pin the helpers whose branches the
-// phrases above reach only indirectly, or not at all in the Kotlin port.
-class ParserPatternHelpersTest {
+class ParserCaseInsensitivityTest {
     @Test
-    fun `an integer token wider than a Long is no integer`() {
-        assertNull(parseIntToken("99999999999999999999"))
-        assertNull(parseIntToken(null))
-        assertNull(parseIntToken("-3"))
-        assertEquals(42, parseIntToken("42"))
-    }
+    fun `parser lexicon keywords are case-insensitive`() {
+        val task = expectReminder(parse("Call mom THE MONDAY Morning"))
+        assertEquals(ReminderKind.Task, task.kind)
+        assertEquals(weeklyTimes(listOf(1), listOf("08:00")), task.schedule)
 
-    @Test
-    fun `a float token follows the Float number style without signs`() {
-        assertEquals(1.0, parseFloatToken("1."))
-        assertEquals(0.5, parseFloatToken(".5"))
-        assertEquals(100000.0, parseFloatToken("1e5"))
-        assertNull(parseFloatToken("-1"))
-        assertNull(parseFloatToken("1.2.3"))
-    }
-
-    @Test
-    fun `lookups are case-insensitive`() {
-        assertEquals(1, lookupDayName("MONDAY"))
-        assertEquals("08:00", lookupNamedTime("Morning"))
-        assertTrue(isNoiseWord("THE"))
-        assertTrue(isTaskVerb("Call"))
-        assertTrue(isTaskSignal("TRASH"))
-        assertFalse(isTaskSignal("atorvastatin"))
-        assertEquals(2, lookupNumberWord("Two"))
-        assertNull(lookupNumberWord("21"))
-        assertTrue(isDoseUnit("Pills"))
-        assertNotNull(DRUG_SUFFIXES.firstOrNull { it == "statin" })
+        val med = expectReminder(parse("Atorvastatin every Two days 30 Pills"))
+        assertEquals(ReminderKind.Medication, med.kind)
+        assertEquals(intervalTimes(48, NOW), med.schedule)
+        assertEquals(30.0, med.pillsRemaining)
     }
 }
 
