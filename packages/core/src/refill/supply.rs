@@ -29,3 +29,33 @@ pub fn supply_after_dose(
         None
     }
 }
+
+/// The new `pills_remaining` after collecting a refill of `added` pills/units, or `None` when
+/// `added` is not a finite positive number or the reminder is not a medication.
+///
+/// An unrecorded supply (`None`) or a negative stored count starts from zero before adding,
+/// so collecting 30 into an empty or untracked bottle yields 30.
+pub fn supply_after_refill(
+    kind: ReminderKind,
+    pills_remaining: Option<f64>,
+    added: f64,
+) -> Option<f64> {
+    if kind != ReminderKind::Medication || !added.is_finite() || added <= 0.0 {
+        return None;
+    }
+    let current = pills_remaining
+        .filter(|p| p.is_finite() && *p > 0.0)
+        .unwrap_or(0.0);
+    let total = current + added;
+    if !total.is_finite() {
+        return None;
+    }
+    // Trim binary floating-point dust (e.g. 2.4 + 10.2 = 12.600000000000001) for normal
+    // human counts without ever overflowing large values or zeroing tiny positive amounts.
+    let cleaned = if total.abs() < 1e9 && added >= 1e-6 {
+        (total * 1_000_000.0).round() / 1_000_000.0
+    } else {
+        total
+    };
+    Some(cleaned)
+}

@@ -1219,6 +1219,8 @@ internal open class UniffiVTableCallbackInterfaceFfiIdGenerator(
 
 
 
+
+
 // For large crates we prevent `MethodTooLargeException` (see #2340)
 // N.B. the name of the extension is very misleading, since it is 
 // rather `InterfaceTooLargeException`, caused by too many methods 
@@ -1581,6 +1583,8 @@ fun uniffi_taskrx_core_checksum_func_source_kind_from_wire(
 fun uniffi_taskrx_core_checksum_func_source_kind_wire(
 ): Short
 fun uniffi_taskrx_core_checksum_func_supply_after_dose(
+): Short
+fun uniffi_taskrx_core_checksum_func_supply_after_refill(
 ): Short
 fun uniffi_taskrx_core_checksum_func_sweep_lookback_ms(
 ): Short
@@ -2201,6 +2205,8 @@ fun uniffi_taskrx_core_fn_func_source_kind_from_wire(`wire`: RustBuffer.ByValue,
 fun uniffi_taskrx_core_fn_func_source_kind_wire(`kind`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_supply_after_dose(`kind`: RustBuffer.ByValue,`from`: RustBuffer.ByValue,`to`: RustBuffer.ByValue,`pillsRemaining`: RustBuffer.ByValue,`pillsPerDose`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_taskrx_core_fn_func_supply_after_refill(`kind`: RustBuffer.ByValue,`pillsRemaining`: RustBuffer.ByValue,`added`: Double,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_sweep_lookback_ms(uniffi_out_err: UniffiRustCallStatus, 
 ): Long
@@ -2906,6 +2912,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_func_supply_after_dose() != 62225.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_taskrx_core_checksum_func_supply_after_refill() != 46228.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_func_sweep_lookback_ms() != 21060.toShort()) {
@@ -11690,6 +11699,15 @@ public object FfiConverterMapStringSequenceLong: FfiConverterRustBuffer<Map<kotl
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_supply_after_dose(
         FfiConverterTypeReminderKind.lower(`kind`),FfiConverterOptionalTypeInstanceStatus.lower(`from`),FfiConverterTypeInstanceStatus.lower(`to`),FfiConverterOptionalDouble.lower(`pillsRemaining`),FfiConverterOptionalDouble.lower(`pillsPerDose`),_status)
+}
+    )
+    }
+    
+ fun `supplyAfterRefill`(`kind`: ReminderKind, `pillsRemaining`: kotlin.Double?, `added`: kotlin.Double): kotlin.Double? {
+            return FfiConverterOptionalDouble.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_supply_after_refill(
+        FfiConverterTypeReminderKind.lower(`kind`),FfiConverterOptionalDouble.lower(`pillsRemaining`),FfiConverterDouble.lower(`added`),_status)
 }
     )
     }

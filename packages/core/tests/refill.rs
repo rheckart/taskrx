@@ -2,7 +2,7 @@ use jiff::tz::TimeZone;
 use taskrx_core::domain::{InstanceStatus, Priority, Reminder, ReminderKind, ScheduleTimes};
 use taskrx_core::refill::{
     PlanRefillOptions, ReconcileRefillsInput, RefillDecision, RefillReconciliation, plan_refill,
-    reconcile_refills, refill_reminder_name, supply_after_dose,
+    reconcile_refills, refill_reminder_name, supply_after_dose, supply_after_refill,
 };
 
 fn utc() -> TimeZone {
@@ -246,6 +246,58 @@ fn supply_after_dose_transitions() {
     );
     assert_eq!(
         supply_after_dose(ReminderKind::Medication, Some(InstanceStatus::Pending), InstanceStatus::Skipped, Some(30.0), Some(1.0)),
+        None
+    );
+}
+
+#[test]
+fn supply_after_refill_calculations() {
+    assert_eq!(
+        supply_after_refill(ReminderKind::Medication, Some(4.0), 30.0),
+        Some(34.0)
+    );
+    assert_eq!(
+        supply_after_refill(ReminderKind::Medication, Some(0.0), 30.0),
+        Some(30.0)
+    );
+    assert_eq!(
+        supply_after_refill(ReminderKind::Medication, None, 30.0),
+        Some(30.0)
+    );
+    assert_eq!(
+        supply_after_refill(ReminderKind::Medication, Some(-5.0), 30.0),
+        Some(30.0)
+    );
+    assert_eq!(
+        supply_after_refill(ReminderKind::Medication, Some(2.5), 30.0),
+        Some(32.5)
+    );
+    assert_eq!(
+        supply_after_refill(ReminderKind::Medication, Some(2.4), 10.2),
+        Some(12.6)
+    );
+    assert_eq!(
+        supply_after_refill(ReminderKind::Medication, Some(4.0), 0.0),
+        None
+    );
+    assert_eq!(
+        supply_after_refill(ReminderKind::Medication, Some(4.0), -10.0),
+        None
+    );
+    assert_eq!(
+        supply_after_refill(ReminderKind::Medication, Some(4.0), f64::NAN),
+        None
+    );
+    assert_eq!(
+        supply_after_refill(ReminderKind::Medication, Some(4.0), f64::INFINITY),
+        None
+    );
+    assert_eq!(
+        supply_after_refill(ReminderKind::Medication, Some(f64::MAX), f64::MAX),
+        None
+    );
+    assert_eq!(
+        supply_after_refill(ReminderKind::Task, Some(4.0), 30.0),
         None
     );
 }

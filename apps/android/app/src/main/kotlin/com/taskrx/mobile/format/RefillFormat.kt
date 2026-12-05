@@ -84,3 +84,23 @@ fun refillUrgency(projection: RefillProjection): RefillUrgency {
     if (projection !is RefillProjection.RefillOutlook || !projection.needsRefill) return RefillUrgency.None
     return if (projection.occurrencesRemaining == 0L) RefillUrgency.Out else RefillUrgency.Reorder
 }
+
+/**
+ * Formats a supply quantity for a person: whole counts have no ".0" ("30", not "30.0"),
+ * and fractional counts trim floating-point noise ("32.5", "12.6").
+ */
+fun formatSupplyCount(value: Double): String {
+    if (!value.isFinite()) return value.toString()
+    val normalized = if (value == 0.0) 0.0 else value
+    val clean =
+        if (kotlin.math.abs(normalized) < 1e9) {
+            kotlin.math.round(normalized * 1_000_000.0) / 1_000_000.0
+        } else {
+            normalized
+        }
+    return if (clean % 1.0 == 0.0 && kotlin.math.abs(clean) < Long.MAX_VALUE.toDouble()) {
+        clean.toLong().toString()
+    } else {
+        java.math.BigDecimal.valueOf(clean).stripTrailingZeros().toPlainString()
+    }
+}

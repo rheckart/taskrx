@@ -252,5 +252,14 @@ fn ffi_entrypoints_round_trip_cleanly() {
         }
     );
 
+    assert_eq!(
+        ffi::supply_after_refill(ReminderKind::Medication, Some(4.0), 30.0),
+        Some(34.0)
+    );
+    assert_eq!(
+        ffi::supply_after_refill(ReminderKind::Medication, Some(4.0), 0.0),
+        None
+    );
+
     let _ = InstanceStatus::Completed;
 }

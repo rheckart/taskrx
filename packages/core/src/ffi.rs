@@ -1368,6 +1368,15 @@ pub fn supply_after_dose(
     crate::refill::supply_after_dose(kind, from, to, pills_remaining, pills_per_dose)
 }
 
+#[uniffi::export]
+pub fn supply_after_refill(
+    kind: ReminderKind,
+    pills_remaining: Option<f64>,
+    added: f64,
+) -> Option<f64> {
+    crate::refill::supply_after_refill(kind, pills_remaining, added)
+}
+
 // ---- schedule -------------------------------------------------------------------------------
 
 #[uniffi::export]

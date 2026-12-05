@@ -187,4 +187,14 @@ class RefillFormatTest {
     fun `is louder once there is none left at all`() {
         assertEquals(RefillUrgency.Out, urgency(medication(pillsRemaining = 0.0, pillsPerDose = 1.0, refillReminderDays = 7)))
     }
+
+    @Test
+    fun `formats supply counts without trailing zero or floating-point dust`() {
+        assertEquals("30", formatSupplyCount(30.0))
+        assertEquals("0", formatSupplyCount(0.0))
+        assertEquals("0", formatSupplyCount(-0.0))
+        assertEquals("2.5", formatSupplyCount(2.5))
+        assertEquals("10.25", formatSupplyCount(10.25))
+        assertEquals("12.6", formatSupplyCount(2.4 + 10.2))
+    }
 }

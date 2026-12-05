@@ -5,11 +5,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.refill.RefillProjection
+import com.taskrx.core.refill.supplyAfterRefill
 import com.taskrx.core.time.atClockTimeOnDayOf
 import com.taskrx.mobile.AppContainer
 import com.taskrx.mobile.data.Change
 import com.taskrx.mobile.data.UpdateReminderPatch
 import com.taskrx.mobile.dose.RecordResult
+import com.taskrx.mobile.format.formatSupplyCount
 import com.taskrx.mobile.refill.RefillRow
 import com.taskrx.mobile.ui.components.ToastKind
 import com.taskrx.mobile.ui.components.ToastRequest
@@ -30,6 +32,12 @@ enum class SupplySort(val label: String) {
     DaysLeft("Days left"),
 }
 
+/** Whether the inline panel on a medication row is adding a refill or editing raw supply settings. */
+enum class SupplyEditMode(val label: String) {
+    Refill("Refill"),
+    Details("Supply details"),
+}
+
 data class SuppliesState(
     val rows: List<RefillRow> = emptyList(),
     val sort: SupplySort = SupplySort.Name,
@@ -39,6 +47,7 @@ data class SuppliesState(
     val retired: List<String> = emptyList(),
     /** The medication whose supply is being edited, if any. */
     val editingId: String? = null,
+    val editMode: SupplyEditMode = SupplyEditMode.Refill,
     val loading: Boolean = true,
     val refreshing: Boolean = false,
     val error: String? = null,
@@ -110,9 +119,48 @@ class SuppliesViewModel(
 
     fun sortBy(sort: SupplySort) = mutable.update { it.copy(sort = sort) }
 
-    fun edit(medicationId: String) = mutable.update { it.copy(editingId = medicationId) }
+    fun edit(medicationId: String, mode: SupplyEditMode = SupplyEditMode.Refill) =
+        mutable.update { it.copy(editingId = medicationId, editMode = mode) }
+
+    fun setEditMode(mode: SupplyEditMode) = mutable.update { it.copy(editMode = mode) }
 
     fun cancelEdit() = mutable.update { it.copy(editingId = null) }
+
+    /**
+     * Adds [added] pills/units onto the medication's freshest stored `pillsRemaining`, emitting
+     * only a `SupplySet` event and keeping dose size and warning window unchanged.
+     */
+    fun collectRefill(medicationId: String, added: Double): Job =
+        viewModelScope.launch {
+            if (!added.isFinite() || added <= 0.0) {
+                toast(ToastRequest("Enter an amount greater than 0", ToastKind.Error))
+                return@launch
+            }
+            mutable.update { it.copy(editingId = null) }
+            try {
+                val medication = app.reminders.get(medicationId)
+                if (medication == null) {
+                    toast(ToastRequest("Couldn't find that medication", ToastKind.Error))
+                    return@launch
+                }
+                val next = supplyAfterRefill(medication.kind, medication.pillsRemaining, added)
+                if (next == null) {
+                    toast(ToastRequest("Couldn't add that refill", ToastKind.Error))
+                    return@launch
+                }
+                app.reminders.update(
+                    medicationId,
+                    UpdateReminderPatch(pillsRemaining = Change.To(next)),
+                )
+                toast(ToastRequest("Added ${formatSupplyCount(added)} — ${formatSupplyCount(next)} remaining", ToastKind.Success))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toast(ToastRequest(e.message ?: "Couldn't save the refill", ToastKind.Error))
+                return@launch
+            }
+            loads.withLock { load() }
+        }
 
     /**
      * Every field is written, so clearing a box clears the column: "I no longer track this"
