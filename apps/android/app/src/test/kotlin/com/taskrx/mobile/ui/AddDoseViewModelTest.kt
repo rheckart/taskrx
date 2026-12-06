@@ -148,7 +148,7 @@ class AddDoseViewModelTest {
             val toasts = ToastLog()
             val logged = mutableListOf<String>()
             val vm = vm(toasts, logged)
-            database.openHelper.writableDatabase.execSQL("DROP TABLE reminder_instances")
+            breakStore()
 
             vm.record(med, 10, 0).join()
 
@@ -161,7 +161,7 @@ class AddDoseViewModelTest {
     fun `a list that cannot be read says so`() =
         withUi(MIDNIGHT + 12 * HOUR) {
             val vm = vm()
-            database.openHelper.writableDatabase.execSQL("DROP TABLE reminders")
+            breakStore()
 
             vm.refresh().join()
 

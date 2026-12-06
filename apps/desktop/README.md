@@ -1,53 +1,59 @@
 # TaskRx desktop Companion
 
-The desktop shows and answers; the phone delivers (ADR 0016). Rust, with the phone's `:core` as
-the reference (ADR 0017). The plan is `docs/plans/desktop-companion.md`.
+The desktop shows and answers; the phone delivers (ADR 0016). A single unified Rust domain core (`packages/core`, ADR 0019) powers both the Android app and the desktop Companion, presented through a native C++20 / Qt6 Quick (Material) window (`apps/desktop/qt/`).
 
-## Crates
+## Architecture
 
-- `crates/taskrx-desktop-core`: the rules, ported from `apps/android/core`. Pure: no clock, no
-  I/O. Every rule is held to the golden fixtures `:core:test` writes to
-  `apps/android/core/golden`, read in place by `tests/golden.rs`.
-- `crates/taskrx-desktop-service`: everything else that can be tested without a window. Sign-in
-  through the browser (Clerk OAuth, PKCE, a loopback port), the refresh token in the Secret
-  Service keyring, the Convex connection on its own thread and runtime, the data decoded as the
-  phone's pull decodes it, each screen's state, and which call an answer sends. Documents stay in
-  memory; the keyring entry is the only thing written to disk (ADR 0016).
-- `crates/taskrx-desktop`: the window, drawn with Rune (pinned to a `dev` revision; its patch
-  table is repeated in the workspace `Cargo.toml`). It draws the service's state, forwards
-  presses, and follows the Omarchy theme (`colors.toml`, re-read when it changes, and Hyprland's
-  rounding). It holds no rule. One copy runs at a time: two would each refresh the sign-in and
-  spend the other's refresh token.
+- `crates/taskrx-desktop-service`: Passwordless Relay email-code sign-in (`POST /v1/auth/start` + `POST /v1/auth/verify`), session token & `TRXK-...` Master Recovery Key persistence in the Secret Service keyring (`gnome-keyring` on Omarchy), offline-first encrypted local SQLite WAL `EventStore` in `$XDG_DATA_HOME/taskrx`, background HTTP + SSE sync over the E2EE Relay, screen projections, and domain event builders.
+- `crates/taskrx-desktop-ffi`: C-ABI bridge (`libtaskrx_desktop_ffi.so`, `include/taskrx_desktop_ffi.h`) exposing snapshot JSON, action dispatch JSON, clock tick, live startup, and the 14 headless scenes.
+- `qt/`: C++20 and Qt Quick QML (`Main.qml` + modular views) compiled with CMake. Follows `~/.local/state/omarchy/current/theme/colors.toml` (light and dark palettes with WCAG contrast-safe `accentForeground`) via `QFileSystemWatcher`, and Hyprland `decoration:rounding` via `hyprctl` + Hyprland's `configreloaded` socket event. One copy runs at a time via the `taskrx-desktop` abstract Unix socket so local window instances coordinate cleanly.
 
-## Installing it
+## Building & Testing
 
 ```bash
-bin/install    # makepkg -fsi in pkgbuild/: the binary, the launcher entry and the icon
+# Build the Rust FFI shared library
+cd apps/desktop
+cargo build --release --locked -p taskrx-desktop-ffi
+
+# Build and test the Qt6 desktop app offscreen
+cd apps/desktop/qt
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
+
+# Lint QML files
+/usr/lib/qt6/bin/qmllint --unqualified disable apps/desktop/qt/src/*.qml
 ```
 
-## Running it
-
-```bash
-cargo run -p taskrx-desktop                                  # the window
-cargo run -p taskrx-desktop -- --snap day.png --scene day    # headless, made-up data
-cargo run -p taskrx-desktop -- --list-scenes
-```
-
-The scenes (`day`, `all`, `tasks`, `catch-up`, `backlog`, `backlog-again`, `backlog-time`, `backlog-as-needed`, `today-taken`, `notices`, `add`, `reminders`, `signed-out`, `offline`) draw `crates/taskrx-desktop/scenes/day.json`,
-which is made up, with no network, keyring or sign-in. `--tree` and `--script` drive them as
-Rune's README describes. `TASKRX_DEPLOYMENT_URL` points the window at another deployment.
-
-## The gate
+You can also run the Rust gate from `apps/desktop/`:
 
 ```bash
 cargo test && cargo clippy --all-targets -- -D warnings
 ```
 
-`tests/golden.rs` fails on a fixture file it has no handler for, and on a `call` a handler does
-not know, unless the file is on its `PENDING` list: the rules not ported yet. Porting a rule
-takes its file off the list. Numbers are compared by value, since the fixtures spell a whole
-number with and without `.0` and Convex sends both as the same float64.
+## Installing it
 
-Time zones come from jiff's bundled database, so a rule answers the same on every machine. A
-wall-clock time in a spring-forward gap moves later by the gap, and one in a fall-back overlap
-takes the earlier offset, as `java.time` resolves them.
+```bash
+apps/desktop/bin/install    # makepkg -fsi in pkgbuild/: installs /usr/bin/taskrx-desktop, libtaskrx_desktop_ffi.so, .desktop, and icon
+```
+
+## Running it
+
+```bash
+taskrx-desktop                                      # live window
+taskrx-desktop --snap day.png --scene day           # headless offscreen screenshot with made-up data
+taskrx-desktop --list-scenes                        # list available headless scenes
+```
+
+The 14 scenes (`day`, `all`, `tasks`, `catch-up`, `backlog`, `backlog-again`, `backlog-time`, `backlog-as-needed`, `today-taken`, `notices`, `add`, `reminders`, `signed-out`, `offline`) draw `crates/taskrx-desktop-ffi/scenes/day.json`, which is made up with no network, keyring, or sign-in. `OMARCHY_LOOK_SCREENSHOT` is also supported for `omarchy agent look app`. `TASKRX_RELAY_URL` (falling back to `TASKRX_DEPLOYMENT_URL`) points the window at another Relay URL, and `TASKRX_DATA_DIR` overrides `$XDG_DATA_HOME/taskrx`.
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `1` – `6` | Switch screen (`Today`, `Catch up`, `Backlog`, `Notices`, `Reminders`, `Add`) |
+| `Ctrl+R` | Refresh Omarchy theme |
+| `?` / `F1` | Show or hide shortcuts overlay |
+| `Escape` | Close overlay or inline editor |
+| `Ctrl+W` | Close window |
+| `Ctrl+Q` | Quit |

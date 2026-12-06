@@ -1,19 +1,10 @@
 package com.taskrx.core.domain
 
-/*
- * The explicit lifecycle of a Reminder.
- *
- * A Reminder is in exactly one of three phases at any moment: Active, Paused or Stopped.
- * Before this file each surface derived that from `active` and `pauses` for itself — the
- * Reminders row looked for a live pause and separately tested the Kind and the Schedule
- * before offering Pause, and the repository's `pause`/`resume` trusted its caller. This
- * is the one place the phase and the actions it offers are decided.
- *
- * Pausing is a window, not a flag (ADR 0009), so [ReminderPhase.Paused] carries the live
- * window. A window is live from the moment it starts until it ends or until the person
- * resumes; one that has finished is not a phase any more, though it stays on the Reminder
- * because the Missed sweep still has to read it.
- */
+import com.taskrx.core.internal.toDomain
+import com.taskrx.core.internal.toFfi
+import uniffi.taskrx_core.canPause as ffiCanPause
+import uniffi.taskrx_core.reminderActions as ffiReminderActions
+import uniffi.taskrx_core.reminderPhase as ffiReminderPhase
 
 /** Where a Reminder is in its life, as of some instant. */
 sealed interface ReminderPhase {
@@ -39,49 +30,17 @@ enum class ReminderAction {
     Stop,
 }
 
-/**
- * The phase of [reminder] at [now].
- *
- * A stopped Reminder is Stopped even if it still carries a pause window: nothing about it
- * will ever run again, and a finished course with an open pause is still a finished course.
- * An active one is Paused from the first moment of a window up to its end, or for ever
- * while the window is open, and Active otherwise.
- */
+/** The phase of [reminder] at [now]. */
 fun reminderPhase(reminder: Reminder, now: Long): ReminderPhase =
-    when {
-        !reminder.active -> ReminderPhase.Stopped
-        else -> livePause(reminder.pauses, now)?.let(ReminderPhase::Paused) ?: ReminderPhase.Active
-    }
+    ffiReminderPhase(reminder.toFfi(), now).toDomain()
 
-/**
- * Whether [reminder] has moments a pause could hold back.
- *
- * Only a scheduled medication does. A task has no doses, and an as-needed medication has
- * no times at all (ADR 0010), so a pause on either would be a window with nothing inside
- * it. The rule lives here rather than in the Reminders row that used to spell it out.
- */
-fun canPause(reminder: Reminder): Boolean =
-    reminder.active &&
-        reminder.kind == ReminderKind.Medication &&
-        reminder.schedule !is AsNeededTimes
+/** Whether [reminder] has moments a pause could hold back. */
+fun canPause(reminder: Reminder): Boolean = ffiCanPause(reminder.toFfi())
 
-/**
- * What [reminder] offers while in [phase].
- *
- * Stop is offered in both live phases and never once Stopped. Pause is offered only while
- * Active and only when there is something to pause. Resume is offered exactly while
- * Paused: it covers both ending a running pause and cancelling one that has not started,
- * which the screen words as "Resume" or "Cancel pause".
- */
+/** What [reminder] offers while in [phase]. */
 fun reminderActions(reminder: Reminder, phase: ReminderPhase): Set<ReminderAction> =
-    buildSet {
-        when (phase) {
-            ReminderPhase.Active -> if (canPause(reminder)) add(ReminderAction.Pause)
-            is ReminderPhase.Paused -> add(ReminderAction.Resume)
-            ReminderPhase.Stopped -> Unit
-        }
-        if (phase != ReminderPhase.Stopped) add(ReminderAction.Stop)
-    }
+    ffiReminderActions(reminder.toFfi(), phase.toFfi()).mapTo(LinkedHashSet()) { it.toDomain() }
 
 /** [reminderActions] for the phase [reminder] is in at [now]. */
-fun reminderActions(reminder: Reminder, now: Long): Set<ReminderAction> = reminderActions(reminder, reminderPhase(reminder, now))
+fun reminderActions(reminder: Reminder, now: Long): Set<ReminderAction> =
+    reminderActions(reminder, reminderPhase(reminder, now))

@@ -1,0 +1,19 @@
+[package]
+name = "taskrx-desktop-ffi"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "C-ABI bridge for TaskRx Desktop (Qt6/QML frontend over taskrx-desktop-service)."
+
+[lib]
+name = "taskrx_desktop_ffi"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+taskrx_core = { path = "../../../../packages/core", default-features = false }
+taskrx-desktop-service = { path = "../taskrx-desktop-service" }
+jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread"] }

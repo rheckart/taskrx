@@ -102,4 +102,36 @@ class SupplyTest {
 
     @Test
     fun `a task spends nothing even if it carries a count`() = assertNull(spend(kind = ReminderKind.Task))
+
+    private fun refill(
+        kind: ReminderKind = ReminderKind.Medication,
+        remaining: Double? = 4.0,
+        added: Double = 30.0,
+    ) = supplyAfterRefill(kind, remaining, added)
+
+    @Test
+    fun `a refill adds to the current supply`() = assertEquals(34.0, refill())
+
+    @Test
+    fun `a refill into zero, unrecorded, or negative supply starts from zero`() {
+        assertEquals(30.0, refill(remaining = 0.0))
+        assertEquals(30.0, refill(remaining = null))
+        assertEquals(30.0, refill(remaining = -5.0))
+    }
+
+    @Test
+    fun `a refill keeps fractional counts and trims floating-point dust`() {
+        assertEquals(32.5, refill(remaining = 2.5, added = 30.0))
+        assertEquals(12.6, refill(remaining = 2.4, added = 10.2))
+    }
+
+    @Test
+    fun `a refill rejects non-positive, non-finite, overflowing, or task inputs`() {
+        assertNull(refill(added = 0.0))
+        assertNull(refill(added = -10.0))
+        assertNull(refill(added = Double.NaN))
+        assertNull(refill(added = Double.POSITIVE_INFINITY))
+        assertNull(refill(remaining = Double.MAX_VALUE, added = Double.MAX_VALUE))
+        assertNull(refill(kind = ReminderKind.Task, remaining = 4.0, added = 30.0))
+    }
 }

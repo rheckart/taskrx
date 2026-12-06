@@ -56,10 +56,23 @@ class HistoryViewModelTest {
     @Test
     fun `a record whose parent this device has not seen is named plainly, not hidden`() =
         withUi(NOW) {
-            reminder("med")
-            record("med", ReminderKind.Medication, NOW - HOUR)
-            database.openHelper.writableDatabase.execSQL("PRAGMA foreign_keys = OFF")
-            database.openHelper.writableDatabase.execSQL("DELETE FROM reminders")
+            container.eventStore.answerOccurrence(
+                com.taskrx.core.events.AnswerOccurrenceInput(
+                    instanceId = "orphan-1",
+                    reminderId = "missing-med",
+                    userId = USER,
+                    reminderKind = ReminderKind.Medication,
+                    scheduledTime = NOW - HOUR,
+                    status = com.taskrx.core.domain.InstanceStatus.Completed,
+                    completedAt = NOW - HOUR,
+                    snoozedUntil = null,
+                    snoozeCountDelta = 0,
+                    notes = null,
+                    createdAt = NOW,
+                    updatedAt = NOW,
+                ),
+                NOW,
+            )
             val vm = HistoryViewModel(container)
 
             vm.refresh().join()
@@ -71,7 +84,7 @@ class HistoryViewModelTest {
     fun `an unreadable history says so`() =
         withUi(NOW) {
             val vm = HistoryViewModel(container)
-            database.openHelper.writableDatabase.execSQL("DROP TABLE reminder_instances")
+            breakStore()
 
             vm.refresh().join()
 

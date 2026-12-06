@@ -4,19 +4,18 @@ import com.taskrx.core.domain.InstanceStatus
 import com.taskrx.core.domain.ReminderInstance
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.instanceIdFor
+import com.taskrx.core.events.EventStore
 import com.taskrx.mobile.USER
 import com.taskrx.mobile.withFixture
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.double
-import kotlinx.serialization.json.int
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.long
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
@@ -30,8 +29,11 @@ class ReminderInstancesRepositoryTest {
         kind: ReminderKind = ReminderKind.Medication,
     ) = CreateReminderInstanceInput(USER, reminderId, kind, scheduledTime)
 
+    private fun pendingEventCount(store: EventStore): Int =
+        Json.parseToJsonElement(store.pendingEventsJson()).jsonArray.size
+
     @Test
-    fun `create opens a pending Instance and enqueues a create`() =
+    fun `create opens a pending Instance and records a pending encrypted event`() =
         withFixture(T0) {
             reminder("m1")
 
@@ -54,27 +56,7 @@ class ReminderInstancesRepositoryTest {
                 ),
                 created,
             )
-            val entry = container.syncQueue.pending().last()
-            assertEquals(SyncEntityType.ReminderInstance, entry.entityType)
-            assertEquals(created.id, entry.entityId)
-            assertEquals(SyncOperation.Create, entry.operation)
-            val payload = queuePayloads().last()
-            assertEquals(
-                setOf(
-                    "localId", "userId", "reminderId", "reminderKind", "scheduledTime", "status", "completedAt",
-                    "snoozedUntil", "snoozeCount", "notes", "createdAt", "updatedAt",
-                ),
-                payload.keys,
-            )
-            assertEquals(created.id, payload["localId"]!!.jsonPrimitive.content)
-            assertEquals("m1", payload["reminderId"]!!.jsonPrimitive.content)
-            assertEquals("medication", payload["reminderKind"]!!.jsonPrimitive.content)
-            assertEquals(T0, payload["scheduledTime"]!!.jsonPrimitive.long)
-            assertEquals("pending", payload["status"]!!.jsonPrimitive.content)
-            assertEquals(0, payload["snoozeCount"]!!.jsonPrimitive.int)
-            assertEquals(JsonNull, payload["completedAt"])
-            assertEquals(JsonNull, payload["snoozedUntil"])
-            assertEquals(JsonNull, payload["notes"])
+            assertEquals(2L, container.eventStore.pendingCount())
         }
 
     @Test
@@ -93,7 +75,7 @@ class ReminderInstancesRepositoryTest {
             reminder("m1")
             val first = container.instances.create(open())
             container.instances.markSkipped(first.id)
-            val queued = container.syncQueue.pending().size
+            val pendingBefore = pendingEventCount(container.eventStore)
             now += 1
 
             val again = container.instances.create(open())
@@ -101,7 +83,7 @@ class ReminderInstancesRepositoryTest {
             assertEquals(first.id, again.id)
             assertEquals(InstanceStatus.Skipped, again.status)
             assertEquals(1, container.instances.allForOccurrence(USER, "m1", T0).size)
-            assertEquals(queued, container.syncQueue.pending().size)
+            assertEquals(pendingBefore, pendingEventCount(container.eventStore))
         }
 
     @Test
@@ -116,19 +98,11 @@ class ReminderInstancesRepositoryTest {
             assertEquals(InstanceStatus.Missed, missed.status)
             assertEquals(InstanceStatus.Completed, completed.status)
             assertEquals(T0 + 5, completed.completedAt)
-            assertEquals(T0 + 5, queuePayloads().last()["completedAt"]!!.jsonPrimitive.long)
-            assertEquals("missed", queuePayloads().first { it["scheduledTime"]?.jsonPrimitive?.long == T0 }["status"]!!.jsonPrimitive.content)
+            assertEquals(T0 + 5, container.instances.get(completed.id)!!.completedAt)
         }
 
     @Test
-    fun `an Instance cannot be opened against a Reminder that does not exist`() =
-        withFixture(T0) {
-            assertFailsWith<Exception> { container.instances.create(open("ghost")) }
-            assertEquals(0, container.syncQueue.pending().size)
-        }
-
-    @Test
-    fun `completing records the moment and the notes, and enqueues the post-write state`() =
+    fun `completing records the moment and the notes`() =
         withFixture(T0) {
             reminder("m1")
             val created = container.instances.create(open())
@@ -141,14 +115,6 @@ class ReminderInstancesRepositoryTest {
             assertEquals("with water", done.notes)
             assertEquals(T0 + 7, done.updatedAt)
             assertEquals(T0, done.createdAt)
-            val entry = container.syncQueue.pending().last()
-            assertEquals(SyncOperation.Update, entry.operation)
-            val payload = queuePayloads().last()
-            assertEquals("completed", payload["status"]!!.jsonPrimitive.content)
-            assertEquals(T0 + 5, payload["completedAt"]!!.jsonPrimitive.long)
-            assertEquals("with water", payload["notes"]!!.jsonPrimitive.content)
-            assertEquals(T0 + 7, payload["updatedAt"]!!.jsonPrimitive.long)
-            assertEquals(T0, payload["createdAt"]!!.jsonPrimitive.long)
         }
 
     @Test
@@ -164,8 +130,6 @@ class ReminderInstancesRepositoryTest {
             assertEquals(1, first.snoozeCount)
             assertEquals(2, second.snoozeCount)
             assertEquals(T0 + 1_200_000, second.snoozedUntil)
-            assertEquals(2, queuePayloads().last()["snoozeCount"]!!.jsonPrimitive.int)
-            assertEquals(T0 + 1_200_000, queuePayloads().last()["snoozedUntil"]!!.jsonPrimitive.long)
         }
 
     @Test
@@ -192,7 +156,6 @@ class ReminderInstancesRepositoryTest {
 
             assertEquals(InstanceStatus.Skipped, container.instances.markSkipped(a.id).status)
             assertEquals(InstanceStatus.Missed, container.instances.markMissed(b.id).status)
-            assertEquals(listOf("skipped", "missed"), queuePayloads().takeLast(2).map { it["status"]!!.jsonPrimitive.content })
         }
 
     @Test
@@ -215,7 +178,7 @@ class ReminderInstancesRepositoryTest {
         }
 
     @Test
-    fun `undoing a skip, a snooze or a take puts the row back to pending and syncs it as pending`() =
+    fun `undoing a skip, a snooze or a take puts the row back to pending and emits a reopen event`() =
         withFixture(T0) {
             reminder("m1")
             for ((i, answer) in listOf("skip", "snooze", "take").withIndex()) {
@@ -225,13 +188,14 @@ class ReminderInstancesRepositoryTest {
                     "snooze" -> container.instances.markSnoozed(row.id, T0 + 600_000)
                     else -> container.instances.markCompleted(row.id, T0 + 5)
                 }
+                val beforeReopen = pendingEventCount(container.eventStore)
 
                 val reopened = container.instances.reopen(row.id)
 
                 assertEquals(InstanceStatus.Pending, reopened.status, answer)
                 assertNull(reopened.completedAt, answer)
                 assertNull(reopened.snoozedUntil, answer)
-                assertEquals("pending", queuePayloads().last()["status"]!!.jsonPrimitive.content, answer)
+                assertEquals(beforeReopen + 1, pendingEventCount(container.eventStore), answer)
             }
         }
 
@@ -278,18 +242,18 @@ class ReminderInstancesRepositoryTest {
         }
 
     @Test
-    fun `a row that is not an answer cannot be reopened, and nothing is enqueued`() =
+    fun `a row that is not an answer cannot be reopened, and nothing is written`() =
         withFixture(T0) {
             reminder("m1")
             val pending = container.instances.create(open())
             val missed = container.instances.create(open(scheduledTime = T0 + 1))
             container.instances.markMissed(missed.id)
-            val queued = container.syncQueue.pending().size
+            val pendingBefore = pendingEventCount(container.eventStore)
 
             assertFailsWith<IllegalStateException> { container.instances.reopen(pending.id) }
             assertFailsWith<IllegalStateException> { container.instances.reopen(missed.id) }
             assertFailsWith<IllegalStateException> { container.instances.reopen("nope") }
-            assertEquals(queued, container.syncQueue.pending().size)
+            assertEquals(pendingBefore, pendingEventCount(container.eventStore))
         }
 
     @Test
@@ -298,50 +262,14 @@ class ReminderInstancesRepositoryTest {
             reminder("m1")
             val done = container.instances.create(open())
             container.instances.markCompleted(done.id, T0)
-            val queued = container.syncQueue.pending().size
+            val pendingBefore = pendingEventCount(container.eventStore)
 
             // A completed row is final until the person undoes it (ADR 0008): a later answer
             // path cannot rewrite it into a skip behind their back, and the sweep leaves it be.
             assertFailsWith<IllegalArgumentException> { container.instances.markSkipped(done.id) }
             assertEquals(InstanceStatus.Completed, container.instances.markMissed(done.id).status)
             assertEquals(InstanceStatus.Completed, container.instances.get(done.id)!!.status)
-            assertEquals(queued, container.syncQueue.pending().size)
-        }
-
-    @Test
-    fun `a change not pushed yet is known, and one that has been pushed is not`() =        withFixture(T0) {
-            reminder("m1")
-            val row = container.instances.create(open())
-            assertTrue(container.instances.hasUnpushedChange(row.id))
-
-            container.syncQueue.pending().forEach { container.syncQueue.remove(it.id) }
-
-            assertFalse(container.instances.hasUnpushedChange(row.id))
-        }
-
-    @Test
-    fun `a dead-lettered change still counts as unpushed, since the server has not taken it`() =
-        withFixture(T0) {
-            reminder("m1")
-            val row = container.instances.create(open())
-            container.syncQueue.pending().forEach { container.syncQueue.markDeadLettered(it.id) }
-
-            assertTrue(container.instances.hasUnpushedChange(row.id))
-        }
-
-    @Test
-    fun `a pull that lands after the planner looked but before the write cannot overwrite an unpushed change`() =
-        withFixture(T0) {
-            reminder("m1")
-            val row = container.instances.create(open())
-            now = T0 + 10
-            val skipped = container.instances.markSkipped(row.id)
-
-            // The pull judged this row before the skip was written, and wants to apply a completion.
-            val written = container.instances.upsertMany(listOf(PulledReminderInstance(skipped.copy(status = InstanceStatus.Completed, updatedAt = T0 + 900), "cid")))
-
-            assertEquals(1, written)
-            assertEquals(InstanceStatus.Skipped, container.instances.get(row.id)!!.status)
+            assertEquals(pendingBefore, pendingEventCount(container.eventStore))
         }
 
     @Test
@@ -359,10 +287,10 @@ class ReminderInstancesRepositoryTest {
         }
 
     @Test
-    fun `answering an unknown Instance fails and enqueues nothing`() =
+    fun `answering an unknown Instance fails and writes nothing`() =
         withFixture(T0) {
             assertFailsWith<IllegalStateException> { container.instances.markMissed("nope") }
-            assertEquals(0, container.syncQueue.pending().size)
+            assertEquals(0L, container.eventStore.pendingCount())
         }
 
     @Test
@@ -373,7 +301,7 @@ class ReminderInstancesRepositoryTest {
             val a = container.instances.create(open(scheduledTime = T0 + 10))
             val b = container.instances.create(open(scheduledTime = T0 + 30))
             val c = container.instances.create(open("t1", T0 + 20, ReminderKind.Task).copy(status = InstanceStatus.Completed))
-            database.reminderDao().insert(database.reminderDao().get("m1")!!.copy(id = "m2", userId = "other"))
+            reminder("m2") { it.copy(userId = "other") }
             container.instances.create(CreateReminderInstanceInput("other", "m2", ReminderKind.Medication, T0 + 40))
 
             fun ids(filter: InstanceFilter) = container.instances.let { repo -> kotlinx.coroutines.runBlocking { repo.list(filter) } }.map { it.id }
@@ -440,101 +368,47 @@ class ReminderInstancesRepositoryTest {
             assertEquals(a.id, container.instances.lastCompletedFor(USER, "m1")?.id)
         }
 
-    @Test
-    fun `enqueueExternalWrite chooses the operation from convex_id and describes the whole row`() =
-        withFixture(T0) {
-            reminder("m1")
-            val row = container.instances.create(open())
-            val before = container.syncQueue.pending().size
-
-            container.instances.enqueueExternalWrite(row.id)
-            container.instances.setConvexId(row.id, "cvx-9")
-            container.instances.enqueueExternalWrite(row.id)
-            container.instances.enqueueExternalWrite("absent")
-
-            val added = container.syncQueue.pending().drop(before)
-            assertEquals(listOf(SyncOperation.Create, SyncOperation.Update), added.map { it.operation })
-            assertEquals(row.id, queuePayloads().last()["localId"]!!.jsonPrimitive.content)
-            assertEquals("cvx-9", container.instances.getConvexId(row.id))
-            assertNull(container.instances.getConvexId("absent"))
-        }
-
-    @Test
-    fun `reconcilePending re-enqueues a pending row that lost its queue entry, once`() =
-        withFixture(T0) {
-            reminder("m1")
-            val lost = container.instances.create(open())
-            val dead = container.instances.create(open(scheduledTime = T0 + 1))
-            val live = container.instances.create(open(scheduledTime = T0 + 2))
-            val queue = container.syncQueue.pending()
-            container.syncQueue.remove(queue.first { it.entityId == lost.id }.id)
-            container.syncQueue.markDeadLettered(queue.first { it.entityId == dead.id }.id)
-
-            assertEquals(2, container.instances.reconcilePending())
-            assertEquals(0, container.instances.reconcilePending())
-            assertTrue(container.syncQueue.pending().any { it.entityId == live.id })
-        }
-
-    @Test
-    fun `sync status moves between pending, synced and error`() =
-        withFixture(T0) {
-            reminder("m1")
-            val row = container.instances.create(open())
-            val dao = database.reminderInstanceDao()
-
-            assertEquals("pending", dao.get(row.id)!!.syncStatus)
-            container.instances.markSynced(row.id)
-            assertEquals("synced", dao.get(row.id)!!.syncStatus)
-            container.instances.markError(row.id, "boom")
-            assertEquals("error", dao.get(row.id)!!.syncStatus)
-            container.instances.markCompleted(row.id, T0)
-            assertEquals("pending", dao.get(row.id)!!.syncStatus)
-        }
-
-
     private suspend fun com.taskrx.mobile.Fixture.pills(id: String = "m1") = container.reminders.get(id)!!.pillsRemaining
 
     private suspend fun com.taskrx.mobile.Fixture.bottle(remaining: Double = 30.0, perDose: Double? = null, id: String = "m1") =
         reminder(id) { it.copy(pillsRemaining = remaining, pillsPerDose = perDose) }
 
     @Test
-    fun `taking a dose spends its pills on screen and pushes no count, as the server spends it`() =
+    fun `taking a dose spends its pills in the local projection and emits only the answer event`() =
         withFixture(T0) {
             bottle(30.0, perDose = 2.0)
             val dose = container.instances.create(open())
-            container.syncQueue.pending().forEach { container.syncQueue.remove(it.id) }
+            val ackIds = Json.parseToJsonElement(container.eventStore.pendingEventsJson()).jsonArray
+                .map { it.jsonObject["eventId"]!!.jsonPrimitive.content }
+            container.eventStore.markPushedJson(
+                Json.encodeToString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), ackIds),
+            )
+            container.eventStore.setLastServerSeq(1L)
             val before = container.reminders.get("m1")!!
-            val statusBefore = database.reminderDao().get("m1")!!.syncStatus
             now += 60_000
 
             container.instances.markCompleted(dose.id, T0)
 
             assertEquals(28.0, pills())
-            // Only the answer goes up: a count is not mergeable, so the server spends the dose.
-            assertEquals(listOf(dose.id), container.syncQueue.pending().map { it.entityId })
-            // Neither newer than the server's count nor waiting to be pushed.
+            // Only the OccurrenceAnswered event is queued; the CRDT PN-counter computes pillsRemaining on each peer.
+            assertEquals(1L, container.eventStore.pendingCount())
             assertEquals(before.updatedAt, container.reminders.get("m1")!!.updatedAt)
-            assertEquals(statusBefore, database.reminderDao().get("m1")!!.syncStatus)
         }
 
     @Test
-    fun `changing when a dose was taken keeps it completed, spends nothing more and syncs as an update`() =
+    fun `changing when a dose was taken keeps it completed, spends nothing more and emits an update event`() =
         withFixture(T0) {
             bottle(30.0)
             val dose = container.instances.create(open())
             container.instances.markCompleted(dose.id, T0)
-            container.syncQueue.pending().forEach { container.syncQueue.remove(it.id) }
+            val pendingBefore = pendingEventCount(container.eventStore)
 
             val changed = container.instances.changeCompletedAt(dose.id, T0 - 60_000)
 
             assertEquals(InstanceStatus.Completed, changed.status)
             assertEquals(T0 - 60_000, changed.completedAt)
             assertEquals(29.0, pills())
-            val queued = container.syncQueue.pending().single()
-            assertEquals(SyncOperation.Update, queued.operation)
-            val payload = queuePayloads().single()
-            assertEquals("completed", payload["status"]!!.jsonPrimitive.content)
-            assertEquals(T0 - 60_000, payload["completedAt"]!!.jsonPrimitive.long)
+            assertEquals(pendingBefore + 1, pendingEventCount(container.eventStore))
         }
 
     @Test
@@ -603,80 +477,35 @@ class ReminderInstancesRepositoryTest {
         }
 
     @Test
-    fun `a medication with no count, and a task, spend nothing and queue no Reminder update`() =
+    fun `a medication with no count, and a task, spend nothing`() =
         withFixture(T0) {
             reminder("m1")
             reminder("t1", ReminderKind.Task)
-            container.syncQueue.pending().forEach { container.syncQueue.remove(it.id) }
 
             container.instances.markCompleted(container.instances.create(open("m1")).id, T0)
             container.instances.markCompleted(container.instances.create(open("t1", kind = ReminderKind.Task)).id, T0)
 
             assertNull(pills("m1"))
-            assertTrue(container.syncQueue.pending().none { it.entityType == SyncEntityType.Reminder })
         }
 
     @Test
-    fun `a Completed dose pulled from the server spends nothing here`() =
+    fun `remote answer event settles local pending row and applies CRDT lattice consistently`() =
         withFixture(T0) {
-            bottle(30.0)
-            val pulled = com.taskrx.core.domain.createReminderInstance(
-                id = "i1", reminderId = "m1", userId = USER, reminderKind = ReminderKind.Medication,
-                scheduledTime = T0, createdAt = 1, updatedAt = 2, status = InstanceStatus.Completed, completedAt = 3,
-            )
-
-            container.instances.upsertMany(listOf(PulledReminderInstance(pulled, "cvx-1")))
-
-            assertEquals(30.0, pills())
-        }
-
-
-    @Test
-    fun `upsertMany writes pulled rows as synced with no enqueue, and updates in place`() =
-        withFixture(T0) {
-            reminder("m1")
-            val pulled = com.taskrx.core.domain.createReminderInstance(
-                id = "i1", reminderId = "m1", userId = USER, reminderKind = ReminderKind.Medication,
-                scheduledTime = T0, createdAt = 1, updatedAt = 2, status = InstanceStatus.Skipped,
-                completedAt = 3, snoozedUntil = 4, snoozeCount = 2, notes = "n",
-            )
-            val before = container.syncQueue.pending().size
-
-            assertEquals(1, container.instances.upsertMany(listOf(PulledReminderInstance(pulled, "cvx-1"))))
-
-            assertEquals(pulled, container.instances.get("i1"))
-            assertEquals("cvx-1", container.instances.getConvexId("i1"))
-            assertEquals("synced", database.reminderInstanceDao().get("i1")!!.syncStatus)
-            assertEquals(before, container.syncQueue.pending().size)
-
-            container.instances.upsertMany(listOf(PulledReminderInstance(pulled.copy(notes = "edited", updatedAt = 3), "cvx-1")))
-            assertEquals("edited", container.instances.get("i1")!!.notes)
-            assertEquals(1, container.instances.list(InstanceFilter(USER)).size)
-        }
-
-    @Test
-    fun `upsertMany does not overwrite a Completed row recorded after the pull judged it`() =
-        withFixture(T0) {
-            reminder("m1")
+            bottle(30.0, perDose = 2.0)
             val row = container.instances.create(open())
-            val remote = container.instances.get(row.id)!!.copy(updatedAt = row.updatedAt + 1_000)
-            // The answer lands between the pull's read and its write.
-            container.instances.markCompleted(row.id, T0 + 5)
+            val peer = EventStore.openInMemory(container.keyStore.getOrCreateRecoveryKey(), "peer-device")
+            try {
+                val peerRepo = ReminderInstancesRepository(peer, clock = { T0 + 5_000 })
+                peer.ingestRemoteEventsJson(container.eventStore.pendingEventsJson())
+                peerRepo.markCompleted(row.id, completedAt = T0 + 5_000)
 
-            container.instances.upsertMany(listOf(PulledReminderInstance(remote, "cvx-1")))
-
-            assertEquals(InstanceStatus.Completed, container.instances.get(row.id)!!.status)
-        }
-
-    @Test
-    fun `an unreadable stored status reads as pending rather than failing`() =
-        withFixture(T0) {
-            reminder("m1")
-            val row = container.instances.create(open())
-            database.reminderInstanceDao().update(database.reminderInstanceDao().get(row.id)!!.copy(status = "taken", reminderKind = "weird"))
-
-            val read = container.instances.get(row.id)!!
-            assertEquals(InstanceStatus.Pending, read.status)
-            assertEquals(ReminderKind.Task, read.reminderKind)
+                val report = container.eventStore.ingestRemoteEventsJson(peer.pendingEventsJson())
+                assertEquals(1, report.accepted)
+                assertEquals(InstanceStatus.Completed, container.instances.get(row.id)!!.status)
+                // Both peers see the exact same CRDT-projected supply balance.
+                assertEquals(28.0, pills())
+            } finally {
+                peer.close()
+            }
         }
 }

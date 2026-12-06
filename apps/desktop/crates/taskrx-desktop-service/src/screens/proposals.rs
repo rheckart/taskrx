@@ -4,14 +4,14 @@
 
 use jiff::ToSpan;
 use jiff::tz::TimeZone;
-use taskrx_desktop_core::domain::{
+use taskrx_core::domain::{
     MoveRefusal, Notice, NoticeResolution, OccurrenceOverride, ReminderKind, move_refusal,
     with_override,
 };
-use taskrx_desktop_core::notices::{
+use taskrx_core::notices::{
     DEFAULT_NOTICE_HOUR, Proposal, ReadDate, notice_text, proposals_for, read_notice_date,
 };
-use taskrx_desktop_core::time::{instant_at, local_date};
+use taskrx_core::time::{instant_at, local_date};
 
 use crate::data::Data;
 use crate::writes::{Refusal, ReminderPatch};
@@ -117,7 +117,7 @@ pub fn apply_patch(
     let from = proposal.from.ok_or(Refusal::NotAllowed)?;
     let reminder = data
         .reminder(&proposal.reminder_id)
-        .ok_or(Refusal::NotOnServer)?;
+        .ok_or(Refusal::NotFound)?;
     let at_moment: Vec<_> = data
         .instances
         .iter()
@@ -148,8 +148,8 @@ pub fn apply_patch(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::Lists;
-    use serde_json::json;
+    use taskrx_core::domain::{Priority, ScheduleTimes, SourceKind};
+    use taskrx_core::events::{LegacyNotice, LegacyReminder, LegacySnapshot};
 
     fn at(local: &str) -> i64 {
         format!("{local}[America/New_York]")
@@ -160,38 +160,86 @@ mod tests {
     }
 
     fn data() -> Data {
-        Data::decode(&Lists {
-            reminders: Some(json!([{
-                "_id": "srv_r1", "localId": "r1", "userId": "u", "kind": "task",
-                "name": "Pick up prescription",
-                "schedule": { "type": "weekly", "daysOfWeek": [5], "times": ["17:00"] },
-                "priority": "normal", "active": true, "createdAt": 1.0, "updatedAt": 1.0,
-                "noticeRules": [{ "sourceKind": "email", "sourceValue": "pharmacy@example.com", "terms": [] }]
-            }])),
-            instances: Some(json!([])),
-            notices: Some(json!([
-                {
-                    "_id": "srv_n1", "localId": "n1", "userId": "u", "sourceKind": "email",
-                    "sourceValue": "pharmacy@example.com", "title": "Your order is ready",
-                    "sentence": "Your prescription will be ready on November 25 at 3pm.",
-                    "receivedAt": at("2026-11-18T08:00") as f64, "resolution": "none",
-                    "createdAt": 1.0, "updatedAt": 1.0
+        let snapshot = LegacySnapshot {
+            reminders: vec![LegacyReminder {
+                id: "r1".into(),
+                user_id: "u".into(),
+                kind: ReminderKind::Task,
+                name: "Pick up prescription".into(),
+                rxcui: None,
+                dosage: None,
+                instructions: None,
+                schedule: ScheduleTimes::Weekly {
+                    days_of_week: vec![5],
+                    times: vec!["17:00".into()],
                 },
-                {
-                    "_id": "srv_n2", "localId": "n2", "userId": "u", "sourceKind": "email",
-                    "sourceValue": "other@example.com", "title": "Newsletter",
-                    "receivedAt": at("2026-11-18T09:00") as f64, "resolution": "none",
-                    "createdAt": 1.0, "updatedAt": 1.0
+                priority: Priority::Normal,
+                tags: Vec::new(),
+                pills_remaining: None,
+                pills_per_dose: None,
+                refill_reminder_days: None,
+                caregiver_ids: Vec::new(),
+                active: true,
+                created_at: 1,
+                updated_at: 1,
+                pauses: Vec::new(),
+                overrides: Vec::new(),
+                notice_rules: vec![taskrx_core::domain::NoticeRule {
+                    source_kind: SourceKind::Email,
+                    source_value: "pharmacy@example.com".into(),
+                    terms: Vec::new(),
+                }],
+            }],
+            instances: Vec::new(),
+            notices: vec![
+                LegacyNotice {
+                    id: "n1".into(),
+                    user_id: "u".into(),
+                    source_kind: SourceKind::Email,
+                    source_value: "pharmacy@example.com".into(),
+                    title: "Your order is ready".into(),
+                    sentence: Some(
+                        "Your prescription will be ready on November 25 at 3pm.".into(),
+                    ),
+                    received_at: at("2026-11-18T08:00"),
+                    external_id: None,
+                    resolution: NoticeResolution::None,
+                    resolved_at: None,
+                    created_at: 1,
+                    updated_at: 1,
                 },
-                {
-                    "_id": "srv_n3", "localId": "n3", "userId": "u", "sourceKind": "email",
-                    "sourceValue": "pharmacy@example.com", "title": "Old",
-                    "receivedAt": 1.0, "resolution": "dismissed", "createdAt": 1.0, "updatedAt": 1.0
-                }
-            ])),
-            ..Lists::default()
-        })
-        .unwrap()
+                LegacyNotice {
+                    id: "n2".into(),
+                    user_id: "u".into(),
+                    source_kind: SourceKind::Email,
+                    source_value: "other@example.com".into(),
+                    title: "Newsletter".into(),
+                    sentence: None,
+                    received_at: at("2026-11-18T09:00"),
+                    external_id: None,
+                    resolution: NoticeResolution::None,
+                    resolved_at: None,
+                    created_at: 1,
+                    updated_at: 1,
+                },
+                LegacyNotice {
+                    id: "n3".into(),
+                    user_id: "u".into(),
+                    source_kind: SourceKind::Email,
+                    source_value: "pharmacy@example.com".into(),
+                    title: "Old".into(),
+                    sentence: None,
+                    received_at: 1,
+                    external_id: None,
+                    resolution: NoticeResolution::Dismissed,
+                    resolved_at: Some(1),
+                    created_at: 1,
+                    updated_at: 1,
+                },
+            ],
+            watch_sources: Vec::new(),
+        };
+        Data::from_legacy_snapshot(&snapshot, "u", 10).unwrap()
     }
 
     #[test]

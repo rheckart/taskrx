@@ -10,9 +10,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -27,27 +30,40 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.refill.DEFAULT_REFILL_REMINDER_DAYS
 import com.taskrx.core.refill.RefillProjection
+import com.taskrx.core.refill.projectRefill
+import com.taskrx.core.refill.supplyAfterRefill
 import com.taskrx.mobile.format.RefillUrgency
+import com.taskrx.mobile.format.formatSupplyCount
 import com.taskrx.mobile.format.refillDetail
 import com.taskrx.mobile.format.refillHeadline
 import com.taskrx.mobile.format.refillUrgency
 import com.taskrx.mobile.refill.RefillRow
 import com.taskrx.mobile.ui.TaskRxColors
+import com.taskrx.mobile.ui.components.ChoiceRow
 import com.taskrx.mobile.ui.components.EmptyState
+import com.taskrx.mobile.ui.components.ErrorText
+import com.taskrx.mobile.ui.components.FieldLabel
 import com.taskrx.mobile.ui.components.HintText
 import com.taskrx.mobile.ui.components.ListScaffold
 import com.taskrx.mobile.ui.components.NumberField
 import com.taskrx.mobile.ui.dose.RecordDialog
+import java.time.ZoneId
+
+private val REFILL_PRESETS = listOf(30, 60, 90)
 
 data class SuppliesActions(
     val onRefresh: () -> Unit,
     val onSort: (SupplySort) -> Unit,
-    val onEdit: (String) -> Unit,
+    val onEdit: (String, SupplyEditMode) -> Unit,
+    val onEditMode: (SupplyEditMode) -> Unit,
     val onCancelEdit: () -> Unit,
+    val onCollectRefill: (String, Double) -> Unit,
     val onSave: (String, SupplyDraft) -> Unit,
     val onOpenBacklog: () -> Unit,
     val onRecordDose: (Reminder, Int, Int) -> Unit,
@@ -88,7 +104,7 @@ fun SuppliesContent(state: SuppliesState, actions: SuppliesActions, now: () -> L
         } else {
             item(key = "sort") { SortChips(state.sort, actions.onSort) }
             items(state.sortedRows, key = { it.medication.id }) { row ->
-                MedicationRow(row, editing = state.editingId == row.medication.id, actions, now)
+                MedicationRow(row, editing = state.editingId == row.medication.id, editMode = state.editMode, actions, now)
             }
         }
     }
@@ -129,8 +145,15 @@ private fun BacklogChanges(raised: List<String>, retired: List<String>, onOpenBa
     HorizontalDivider(color = TaskRxColors.Divider)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MedicationRow(row: RefillRow, editing: Boolean, actions: SuppliesActions, now: () -> Long) {
+private fun MedicationRow(
+    row: RefillRow,
+    editing: Boolean,
+    editMode: SupplyEditMode,
+    actions: SuppliesActions,
+    now: () -> Long,
+) {
     val medication = row.medication
     val headline = refillHeadline(medication, row.projection)
     val detail = refillDetail(medication, row.projection)
@@ -154,12 +177,18 @@ private fun MedicationRow(row: RefillRow, editing: Boolean, actions: SuppliesAct
             Text(detail, Modifier.padding(top = 2.dp), color = TaskRxColors.BodyText, style = MaterialTheme.typography.bodySmall)
         }
         if (editing) {
-            SupplyEditor(row, actions)
+            SupplyEditorPanel(row, editMode, actions, now)
         } else {
-            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = { recording = true }) { Text("Record a dose") }
-                // Named for the act rather than the fields: someone opens this because they have just come back from the pharmacy.
-                TextButton(onClick = { actions.onEdit(medication.id) }) { Text("I collected a refill") }
+                val doseSize = medication.pillsPerDose
+                val hasDoseSize = doseSize != null && doseSize > 0.0
+                if (hasDoseSize) {
+                    // Named for the act rather than the fields: someone opens this because they have just come back from the pharmacy.
+                    TextButton(onClick = { actions.onEdit(medication.id, SupplyEditMode.Refill) }) { Text("I collected a refill") }
+                } else {
+                    TextButton(onClick = { actions.onEdit(medication.id, SupplyEditMode.Details) }) { Text("Set up supply") }
+                }
                 TextButton(
                     onClick = { actions.onEditMedication(medication) },
                     modifier = Modifier.semantics { contentDescription = "Edit ${medication.name}" },
@@ -191,7 +220,119 @@ private fun RefillBadge(urgency: RefillUrgency) {
 }
 
 @Composable
-private fun SupplyEditor(row: RefillRow, actions: SuppliesActions) {
+private fun SupplyEditorPanel(
+    row: RefillRow,
+    editMode: SupplyEditMode,
+    actions: SuppliesActions,
+    now: () -> Long,
+) {
+    Column(Modifier.padding(top = 8.dp)) {
+        ChoiceRow(
+            SupplyEditMode.entries.map { it to it.label },
+            editMode,
+            actions.onEditMode,
+        )
+        when (editMode) {
+            SupplyEditMode.Refill -> RefillEditor(row, actions, now)
+            SupplyEditMode.Details -> SupplyDetailsEditor(row, actions)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RefillEditor(
+    row: RefillRow,
+    actions: SuppliesActions,
+    now: () -> Long,
+) {
+    val medication = row.medication
+    val currentSupply = medication.pillsRemaining
+    var amountText by remember(medication.id) { mutableStateOf("") }
+    val parsed = amountText.trim().toDoubleOrNull()?.takeIf { it.isFinite() }
+    val newTotal = parsed?.let { supplyAfterRefill(medication.kind, currentSupply, it) }
+    val at = remember(medication.id) { now() }
+
+    Column(Modifier.padding(top = 12.dp)) {
+        Text(
+            if (currentSupply != null) {
+                "Currently on hand: ${formatSupplyCount(currentSupply.coerceAtLeast(0.0))}"
+            } else {
+                "No current supply recorded"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = TaskRxColors.Secondary,
+        )
+        FieldLabel("Amount received", Modifier.padding(top = 8.dp))
+        OutlinedTextField(
+            value = amountText,
+            onValueChange = { amountText = it },
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            singleLine = true,
+            placeholder = { Text("e.g. 30") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { if (parsed != null && newTotal != null) actions.onCollectRefill(medication.id, parsed) }),
+        )
+        FlowRow(
+            Modifier.fillMaxWidth().padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for (preset in REFILL_PRESETS) {
+                FilterChip(
+                    selected = parsed == preset.toDouble(),
+                    onClick = { amountText = preset.toString() },
+                    label = { Text("+$preset") },
+                )
+            }
+        }
+        if (amountText.isBlank()) {
+            HintText("Type how many you received — it will be added to what you have.")
+        } else if (parsed == null || newTotal == null) {
+            ErrorText("Enter an amount greater than 0.")
+        } else {
+            val previewMedication = medication.copy(pillsRemaining = newTotal)
+            val previewProjection = remember(previewMedication, at) { projectRefill(previewMedication, at, ZoneId.systemDefault()) }
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(TaskRxColors.NextTint)
+                    .padding(12.dp)
+                    .semantics(mergeDescendants = true) {},
+            ) {
+                Text(
+                    if (currentSupply != null) {
+                        "${formatSupplyCount(currentSupply.coerceAtLeast(0.0))} + ${formatSupplyCount(parsed)} = ${formatSupplyCount(newTotal)} remaining"
+                    } else {
+                        "New total: ${formatSupplyCount(newTotal)} remaining"
+                    },
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    if (previewProjection is RefillProjection.RefillOutlook) {
+                        "${refillHeadline(previewMedication, previewProjection)} — ${refillDetail(previewMedication, previewProjection)}"
+                    } else {
+                        "Set pills per dose under Supply details to see how long it lasts."
+                    },
+                    Modifier.padding(top = 2.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TaskRxColors.BodyText,
+                )
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = actions.onCancelEdit) { Text("Cancel") }
+            TextButton(
+                onClick = { parsed?.let { actions.onCollectRefill(medication.id, it) } },
+                enabled = newTotal != null,
+            ) { Text("Add refill", fontWeight = FontWeight.Bold) }
+        }
+    }
+}
+
+@Composable
+private fun SupplyDetailsEditor(row: RefillRow, actions: SuppliesActions) {
     val medication = row.medication
     var draft by remember(medication.id) {
         mutableStateOf(SupplyDraft(medication.pillsRemaining, medication.pillsPerDose, medication.refillReminderDays))

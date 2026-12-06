@@ -160,4 +160,17 @@ class AuthViewModelTest {
         vm.sendCode()
         assertEquals("Sign-in is not configured in this build.", vm.state.value.error)
     }
+
+    @Test
+    fun `optional recovery key is passed through during verification`() {
+        val vm = vm()
+        vm.setEmail("me@example.com")
+        vm.sendCode()
+        vm.setCode("123456")
+        vm.setRecoveryKey("  TRXK-ABCD-EFGH-JKLM  ")
+        vm.verify()
+
+        assertEquals("completeSignIn:123456:TRXK-ABCD-EFGH-JKLM", auth.calls.last())
+        assertEquals(AuthStatus.SignedIn("user_clerk_1"), auth.state.value)
+    }
 }

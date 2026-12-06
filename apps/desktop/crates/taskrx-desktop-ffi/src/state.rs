@@ -1,0 +1,1445 @@
+//! The Companion's state: projected local encrypted `EventStore` data, offline-first writes,
+//! and Relay auth/sync status.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Instant;
+
+use jiff::tz::TimeZone;
+use taskrx_core::batch::{BatchAction, batch_slots};
+use taskrx_core::domain::{
+    InstanceStatus, NoticeResolution, OccurrenceOverride, ReminderAction, ReminderKind,
+    ScheduleTimes, with_override,
+};
+use taskrx_core::events::{DomainEvent, MasterKey};
+use taskrx_core::parser::{
+    PhraseReading, ReminderDraft, is_savable_draft, read_phrase, with_kind, with_name,
+};
+use taskrx_core::snooze::{snooze_minutes_or_default, snooze_until};
+use taskrx_core::sweep::GRACE_PERIOD_MS;
+use taskrx_core::tasks::{
+    TaskRescheduleOutcome, TaskReschedulePlan, TaskRescheduleRefusal, plan_task_reschedule,
+};
+use taskrx_core::timeline::TimelineRow;
+use taskrx_desktop_service::connection::Event;
+use taskrx_desktop_service::data::Data;
+use taskrx_desktop_service::screens::backlog::{RECORD_AGAIN_MS, just_recorded, last_record};
+use taskrx_desktop_service::screens::catch_up::catch_up;
+use taskrx_desktop_service::screens::proposals::{apply_patch, proposals};
+use taskrx_desktop_service::screens::timing::{
+    GapUnit, IntervalUnit, TimingForm, TimingKind, form_for, read_form,
+};
+use taskrx_desktop_service::screens::today::{Row, Today, TodayInput, today};
+use taskrx_desktop_service::writes::{
+    Answer, Moment, NewReminder, Refusal, ReminderPatch, WriteAction, answer_events,
+    notice_resolve_events, reminder_action_patch, reminder_create_events, reminder_patch_events,
+    take_back_record_events,
+};
+
+use crate::host::Backend;
+use crate::words;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Phase {
+    /// Reading the keyring.
+    Starting,
+    SignedOut {
+        problem: Option<String>,
+    },
+    SignedIn,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AuthState {
+    pub email: String,
+    pub code: String,
+    pub recovery_key: String,
+    pub code_sent: bool,
+    pub busy: bool,
+    pub problem: Option<String>,
+}
+
+/// The screen shown once signed in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    Today,
+    CatchUp,
+    Backlog,
+    Proposals,
+    Add,
+    Reminders,
+}
+
+/// The Add screen: the phrase typed, and once read, the draft with its editable fields.
+#[derive(Debug, Default)]
+pub struct Adding {
+    pub phrase: String,
+    pub reading: Option<PhraseReading>,
+    pub name: String,
+    pub dosage: String,
+    pub instructions: String,
+}
+
+/// "Give it a time" on a Backlog item: which item, and the picker's fields as typed.
+pub struct Timing {
+    /// The item whose picker is open; one at a time.
+    pub reminder: Option<String>,
+    pub kind: TimingKind,
+    pub times: String,
+    pub days_of_week: Vec<i32>,
+    pub days_of_month: String,
+    pub every: String,
+    pub unit: IntervalUnit,
+    pub date: String,
+    pub at: String,
+    pub gap: String,
+    pub gap_unit: GapUnit,
+    pub limit: String,
+}
+
+impl Timing {
+    pub fn closed() -> Timing {
+        Timing::starting(None, form_for(TimingKind::Daily, 0, &TimeZone::UTC))
+    }
+
+    pub fn starting(reminder: Option<String>, f: TimingForm) -> Timing {
+        Timing {
+            reminder,
+            kind: f.kind,
+            times: f.times,
+            days_of_week: f.days_of_week,
+            days_of_month: f.days_of_month,
+            every: f.every,
+            unit: f.unit,
+            date: f.date,
+            at: f.at,
+            gap: f.gap,
+            gap_unit: f.gap_unit,
+            limit: f.limit,
+        }
+    }
+
+    /// The fields as the service reads them.
+    pub fn form(&self) -> TimingForm {
+        TimingForm {
+            kind: self.kind,
+            times: self.times.clone(),
+            days_of_week: self.days_of_week.clone(),
+            days_of_month: self.days_of_month.clone(),
+            every: self.every.clone(),
+            unit: self.unit,
+            date: self.date.clone(),
+            at: self.at.clone(),
+            gap: self.gap.clone(),
+            gap_unit: self.gap_unit,
+            limit: self.limit.clone(),
+        }
+    }
+}
+
+/// How long after a press-twice button asks that a press counts as the answer. A double-click
+/// lands both presses well inside it; a person who reads the question takes longer.
+pub const SETTLE_MS: i64 = 1_000;
+
+fn confirmed(slot: &mut Option<String>, armed_at: &mut i64, id: &str, now: i64) -> bool {
+    if slot.as_deref() != Some(id) {
+        *slot = Some(id.to_string());
+        *armed_at = now;
+        return false;
+    }
+    if now - *armed_at < SETTLE_MS {
+        return false;
+    }
+    *slot = None;
+    true
+}
+
+/// The last bulk answer of Catch up, so one press takes it all back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BulkUndo {
+    pub message: String,
+    pub moments: Vec<(String, i64)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Toast {
+    pub text: String,
+    pub failed: bool,
+    /// Seconds since `start_instant`.
+    pub until: f64,
+}
+
+pub struct UiState {
+    pub phase: Phase,
+    pub auth: AuthState,
+    pub backend: Option<Arc<dyn Backend>>,
+    pub already_running: bool,
+    pub connected: bool,
+    pub data: Option<Data>,
+    pub pending_count: usize,
+    pub last_data_seq: u64,
+    pub user_email: Option<String>,
+    pub recovery_key: Option<String>,
+    pub problem: Option<String>,
+    pub sync_warning: Option<String>,
+    pub screen: Screen,
+    pub adding: Adding,
+    /// The Reminder whose Stop was pressed once: a second press stops it for good.
+    pub confirm_stop: Option<String>,
+    pub armed_at: i64,
+    pub kind: Option<ReminderKind>,
+    pub recorded: HashMap<String, i64>,
+    /// The Backlog item whose Record again was pressed once: a second press records it.
+    pub confirm_again: Option<String>,
+    pub timing: Timing,
+    pub bulk_undo: Option<BulkUndo>,
+    pub day_offset: i32,
+    pub hide_done: bool,
+    pub toast: Option<Toast>,
+    pub zone: TimeZone,
+    /// A fixed clock for headless scenes; the wall clock otherwise.
+    pub fixed_now: Option<i64>,
+    pub start_instant: Instant,
+    pub clock: f64,
+    pub drawn_tick: i64,
+}
+
+/// A row's identity on screen: its Reminder and moment.
+pub fn row_key(reminder_id: &str, scheduled_time: i64) -> String {
+    format!("row-{reminder_id}-{scheduled_time}")
+}
+
+pub const TOAST_SECONDS: f64 = 4.0;
+
+impl Default for UiState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl UiState {
+    pub fn new() -> UiState {
+        UiState {
+            phase: Phase::Starting,
+            auth: AuthState::default(),
+            backend: None,
+            already_running: false,
+            connected: false,
+            data: None,
+            pending_count: 0,
+            last_data_seq: 0,
+            user_email: None,
+            recovery_key: None,
+            problem: None,
+            sync_warning: None,
+            screen: Screen::Today,
+            adding: Adding::default(),
+            confirm_stop: None,
+            armed_at: 0,
+            kind: None,
+            recorded: HashMap::new(),
+            confirm_again: None,
+            timing: Timing::closed(),
+            bulk_undo: None,
+            day_offset: 0,
+            hide_done: true,
+            toast: None,
+            zone: TimeZone::system(),
+            fixed_now: None,
+            start_instant: Instant::now(),
+            clock: 0.0,
+            drawn_tick: 0,
+        }
+    }
+
+    /// Resets transient/UI state for deterministic headless scene loading.
+    pub fn reset_for_scene(&mut self) {
+        let backend = self.backend.take();
+        drop(backend);
+        *self = UiState::new();
+    }
+
+    pub fn now(&self) -> i64 {
+        self.fixed_now
+            .unwrap_or_else(|| jiff::Timestamp::now().as_millisecond())
+    }
+
+    pub fn today(&self) -> Option<Today> {
+        let data = self.data.as_ref()?;
+        Some(today(&TodayInput {
+            data,
+            now: self.now(),
+            zone: &self.zone,
+            day_offset: self.day_offset,
+        }))
+    }
+
+    pub fn tab(&self, today: &Today) -> ReminderKind {
+        self.kind.unwrap_or(today.opens_on)
+    }
+
+    pub fn say(&mut self, text: impl Into<String>, failed: bool) {
+        self.clock = self.start_instant.elapsed().as_secs_f64();
+        self.toast = Some(Toast {
+            text: text.into(),
+            failed,
+            until: self.clock + TOAST_SECONDS,
+        });
+    }
+
+    /// Advances monotonic/wall clock: expires finished toasts and detects 30s timeline rollovers.
+    pub fn tick(&mut self) -> bool {
+        let clock = self.start_instant.elapsed().as_secs_f64();
+        self.clock = clock;
+        let mut changed = false;
+        if self.toast.as_ref().is_some_and(|t| clock >= t.until) {
+            self.toast = None;
+            changed = true;
+        }
+        let tick = self.now() / 30_000;
+        if tick != self.drawn_tick {
+            self.drawn_tick = tick;
+            changed = true;
+        }
+        changed
+    }
+
+    /// Handles background connection/sync events from `taskrx-desktop-service`.
+    pub fn on_event(&mut self, event: Event) {
+        match event {
+            Event::Connected(up) => self.connected = up,
+            Event::Data {
+                data,
+                pending_count,
+                seq,
+            } => {
+                if seq >= self.last_data_seq {
+                    self.last_data_seq = seq;
+                    self.pending_count = pending_count;
+                    self.data = Some(data);
+                    self.problem = None;
+                }
+            }
+            Event::SyncWarning(warning) => self.sync_warning = warning,
+            Event::SignedOut => {
+                self.signed_out(Some("Session ended — please sign in again".to_string()));
+            }
+            Event::Wrote { ticket: _, result } => {
+                if let Err(e) = result {
+                    self.say(format!("Couldn't save that: {e}"), true);
+                }
+            }
+        }
+    }
+
+    /// Requests a 6-digit email passcode from the Relay.
+    pub fn send_code(&mut self, email: Option<String>) {
+        if let Some(e) = email {
+            self.auth.email = e;
+        }
+        let trimmed = self.auth.email.trim().to_string();
+        if trimmed.is_empty() || !trimmed.contains('@') {
+            self.auth.problem = Some("Enter a valid email address".to_string());
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            self.auth.problem = Some("Sign in is unavailable in this preview scene".to_string());
+            return;
+        };
+        self.auth.email = trimmed.clone();
+        self.auth.busy = true;
+        self.auth.problem = None;
+        backend.send_code(trimmed);
+    }
+
+    /// Verifies the email passcode (+ optional Recovery Key) with the Relay.
+    pub fn verify_code(
+        &mut self,
+        email: Option<String>,
+        code: Option<String>,
+        recovery_key: Option<String>,
+    ) {
+        if let Some(e) = email {
+            self.auth.email = e;
+        }
+        if let Some(c) = code {
+            self.auth.code = c;
+        }
+        if let Some(rk) = recovery_key {
+            self.auth.recovery_key = rk;
+        }
+        let trimmed_email = self.auth.email.trim().to_string();
+        if trimmed_email.is_empty() || !trimmed_email.contains('@') {
+            self.auth.problem = Some("Enter a valid email address".to_string());
+            return;
+        }
+        let cleaned_code: String = self
+            .auth
+            .code
+            .chars()
+            .filter(|c| !c.is_ascii_whitespace())
+            .collect();
+        if cleaned_code.is_empty() {
+            self.auth.problem = Some("Enter the 6-digit passcode from your email".to_string());
+            return;
+        }
+        let rk = self.auth.recovery_key.trim().to_string();
+        if !rk.is_empty()
+            && let Err(e) = MasterKey::from_recovery_key(&rk)
+        {
+            self.auth.problem = Some(e.to_string());
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            self.auth.problem = Some("Sign in is unavailable in this preview scene".to_string());
+            return;
+        };
+        self.auth.busy = true;
+        self.auth.problem = None;
+        backend.verify_code(trimmed_email, cleaned_code, (!rk.is_empty()).then_some(rk));
+    }
+
+    /// Returns to Step 1 of email-code auth and cancels any in-flight auth request.
+    pub fn change_email(&mut self) {
+        if let Some(backend) = self.backend.clone() {
+            backend.cancel_sign_in();
+        }
+        self.auth.code_sent = false;
+        self.auth.code.clear();
+        self.auth.recovery_key.clear();
+        self.auth.busy = false;
+        self.auth.problem = None;
+        self.phase = Phase::SignedOut { problem: None };
+    }
+
+    /// Back to the sign-in screen, forgetting in-memory state (never wipes `events-*.db`).
+    pub fn signed_out(&mut self, problem: Option<String>) {
+        if let Some(backend) = &self.backend {
+            backend.disconnect();
+        }
+        self.phase = Phase::SignedOut { problem };
+        self.auth = AuthState::default();
+        self.data = None;
+        self.pending_count = 0;
+        self.last_data_seq = 0;
+        self.user_email = None;
+        self.recovery_key = None;
+        self.problem = None;
+        self.sync_warning = None;
+        self.connected = false;
+        self.recorded.clear();
+        self.confirm_again = None;
+        self.confirm_stop = None;
+        self.timing = Timing::closed();
+        self.bulk_undo = None;
+        self.adding = Adding::default();
+        self.screen = Screen::Today;
+    }
+
+    fn execute_writes(&mut self, writes: Vec<WriteAction>, done: String) -> bool {
+        if writes.is_empty() {
+            if !done.is_empty() {
+                self.say(done, false);
+            }
+            return true;
+        }
+        let Some(backend) = self.backend.clone() else {
+            self.say("Not signed in", true);
+            return false;
+        };
+        match backend.write(writes, self.now()) {
+            Ok(outcome) => {
+                if outcome.seq >= self.last_data_seq {
+                    self.last_data_seq = outcome.seq;
+                    self.pending_count = outcome.pending_count;
+                    self.data = Some(outcome.data);
+                    self.problem = None;
+                }
+                if !done.is_empty() {
+                    self.say(done, false);
+                }
+                true
+            }
+            Err(e) => {
+                self.say(format!("Couldn't save that: {e}"), true);
+                false
+            }
+        }
+    }
+
+    /// Answers one row immediately in the local `EventStore`.
+    pub fn answer(&mut self, row: &Row, answer: Answer, done: String) {
+        let moment = Moment {
+            reminder_id: &row.row.reminder_id,
+            scheduled_time: row.row.scheduled_time,
+            instance_id: row.row.instance_id.as_deref(),
+        };
+        let _ = self.send_moment(&moment, answer, done);
+    }
+
+    /// Answers all answerable medication rows sharing `scheduled_time_ms` as one offline-first batch.
+    pub fn answer_batch_slot(&mut self, scheduled_time_ms: i64, action: BatchAction) {
+        let Some(today) = self.today() else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let med_rows: Vec<TimelineRow> = today.medications.iter().map(|r| r.row.clone()).collect();
+        let Some((_, rows)) = batch_slots(&med_rows)
+            .into_iter()
+            .find(|(t, _)| *t == scheduled_time_ms)
+        else {
+            return;
+        };
+        let (Some(data), Some(user)) = (self.data.as_ref(), self.user_id()) else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let now = self.now();
+        let snooze = self.snooze_until();
+        let mut writes = Vec::with_capacity(rows.len());
+        for r in &rows {
+            let moment = Moment {
+                reminder_id: &r.reminder_id,
+                scheduled_time: r.scheduled_time,
+                instance_id: r.instance_id.as_deref(),
+            };
+            let answer = match action {
+                BatchAction::Take => Answer::Take { at: now },
+                BatchAction::Snooze => Answer::Snooze { until: snooze },
+                BatchAction::Skip => Answer::Skip,
+            };
+            match answer_events(data, &user, &moment, answer, now) {
+                Ok(w) => writes.push(w),
+                Err(refusal) => {
+                    self.refuse(&refusal);
+                    return;
+                }
+            }
+        }
+        if writes.is_empty() {
+            return;
+        }
+        let count = writes.len();
+        let word = match action {
+            BatchAction::Take => "taken",
+            BatchAction::Snooze => "snoozed",
+            BatchAction::Skip => "skipped",
+        };
+        let _ = self.execute_writes(writes, format!("{count} {word}"));
+    }
+
+    /// Reschedules an open task occurrence to `target_ms` via `taskrx_core::tasks::plan_task_reschedule`.
+    pub fn reschedule_task(&mut self, reminder_id: &str, scheduled_time_ms: i64, target_ms: i64) {
+        let Some(data) = self.data.as_ref() else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let Some(reminder) = data.reminder(reminder_id).cloned() else {
+            self.say("That reminder wasn't found", true);
+            return;
+        };
+        let now = self.now();
+        let at_moment: Vec<_> = data
+            .instances
+            .iter()
+            .filter(|i| i.reminder_id == reminder_id && i.scheduled_time == scheduled_time_ms)
+            .cloned()
+            .collect();
+        let done = format!(
+            "{} moved to {}, {}",
+            reminder.name,
+            words::day(target_ms, &self.zone),
+            words::clock(target_ms, &self.zone)
+        );
+        let plan = match plan_task_reschedule(
+            &reminder,
+            scheduled_time_ms,
+            target_ms,
+            now,
+            &at_moment,
+            GRACE_PERIOD_MS,
+        ) {
+            TaskRescheduleOutcome::Allowed { plan } => plan,
+            TaskRescheduleOutcome::Refused { reason } => {
+                let msg = match reason {
+                    TaskRescheduleRefusal::NotATask => "Only tasks can be rescheduled",
+                    TaskRescheduleRefusal::AlreadyAnswered => "That task is already answered",
+                    TaskRescheduleRefusal::Unchanged => "Choose a different time",
+                    TaskRescheduleRefusal::InThePast => "That time has passed",
+                    TaskRescheduleRefusal::NotAfter => "Recurring tasks can't be moved earlier",
+                    TaskRescheduleRefusal::InAPause => "That task is paused then",
+                };
+                self.say(msg, true);
+                return;
+            }
+        };
+        match plan {
+            TaskReschedulePlan::MoveOverride { from, to } => {
+                let patch = ReminderPatch {
+                    overrides: Some(with_override(
+                        &reminder.overrides,
+                        OccurrenceOverride {
+                            from,
+                            to,
+                            notice_id: None,
+                        },
+                    )),
+                    ..ReminderPatch::default()
+                };
+                match reminder_patch_events(data, reminder_id, &patch, now) {
+                    Ok(events) => {
+                        let _ = self.execute_writes(vec![WriteAction::Events(events)], done);
+                    }
+                    Err(refusal) => self.refuse(&refusal),
+                }
+            }
+            TaskReschedulePlan::RescheduleOnce { to } => {
+                let patch = ReminderPatch {
+                    schedule: Some(ScheduleTimes::Once { at: to }),
+                    ..ReminderPatch::default()
+                };
+                match reminder_patch_events(data, reminder_id, &patch, now) {
+                    Ok(events) => {
+                        let _ = self.execute_writes(vec![WriteAction::Events(events)], done);
+                    }
+                    Err(refusal) => self.refuse(&refusal),
+                }
+            }
+            TaskReschedulePlan::DeferInstance {
+                scheduled_time,
+                until,
+            } => {
+                let instance_id = self
+                    .today()
+                    .and_then(|t| {
+                        t.overdue
+                            .into_iter()
+                            .chain(t.due_today)
+                            .chain(t.upcoming.into_iter().flat_map(|d| d.rows))
+                            .find(|r| {
+                                r.row.reminder_id == reminder_id
+                                    && r.row.scheduled_time == scheduled_time
+                            })
+                            .and_then(|r| r.row.instance_id)
+                    })
+                    .or_else(|| at_moment.first().map(|i| i.id.clone()));
+                let moment = Moment {
+                    reminder_id,
+                    scheduled_time,
+                    instance_id: instance_id.as_deref(),
+                };
+                let _ = self.send_moment(&moment, Answer::Snooze { until }, done);
+            }
+        }
+    }
+
+    /// Records an as-needed dose as taken now.
+    pub fn take_as_needed(&mut self, reminder_id: &str, name: &str) {
+        if !self.armed_to_record(reminder_id) {
+            return;
+        }
+        let now = self.now();
+        let moment = Moment {
+            reminder_id,
+            scheduled_time: now,
+            instance_id: None,
+        };
+        if self.send_moment(
+            &moment,
+            Answer::Take { at: now },
+            format!("{name} recorded as taken"),
+        ) {
+            self.recorded.insert(reminder_id.to_string(), now);
+        }
+    }
+
+    fn armed_to_record(&mut self, reminder_id: &str) -> bool {
+        if self.recently_recorded(reminder_id).is_none() {
+            self.confirm_again = None;
+            return true;
+        }
+        let now = self.now();
+        confirmed(
+            &mut self.confirm_again,
+            &mut self.armed_at,
+            reminder_id,
+            now,
+        )
+    }
+
+    pub fn stop_confirmed(&mut self, reminder_id: &str) -> bool {
+        let now = self.now();
+        confirmed(&mut self.confirm_stop, &mut self.armed_at, reminder_id, now)
+    }
+
+    pub fn go(&mut self, screen: Screen) {
+        self.screen = screen;
+        self.confirm_again = None;
+        self.confirm_stop = None;
+    }
+
+    pub fn recently_recorded(&self, reminder_id: &str) -> Option<i64> {
+        let now = self.now();
+        let here = self
+            .recorded
+            .get(reminder_id)
+            .copied()
+            .filter(|at| now - at < RECORD_AGAIN_MS);
+        let stored = self
+            .data
+            .as_ref()
+            .and_then(|data| last_record(data, reminder_id))
+            .map(|(at, _)| at)
+            .filter(|at| now - at < RECORD_AGAIN_MS);
+        here.max(stored)
+    }
+
+    pub fn complete_backlog(&mut self, reminder_id: &str, name: &str, medication: bool) {
+        if !self.armed_to_record(reminder_id) {
+            return;
+        }
+        let now = self.now();
+        let moment = Moment {
+            reminder_id,
+            scheduled_time: now,
+            instance_id: None,
+        };
+        let done = if medication {
+            format!("{name} recorded as taken")
+        } else {
+            format!("{name} recorded as done")
+        };
+        if self.send_moment(&moment, Answer::Take { at: now }, done) {
+            self.recorded.insert(reminder_id.to_string(), now);
+        }
+    }
+
+    pub fn toggle_timing(&mut self, reminder_id: &str) {
+        if self.timing.reminder.as_deref() == Some(reminder_id) {
+            self.timing = Timing::closed();
+        } else {
+            let f = form_for(TimingKind::Daily, self.now(), &self.zone);
+            self.timing = Timing::starting(Some(reminder_id.to_string()), f);
+        }
+    }
+
+    pub fn set_timing_kind(&mut self, kind: TimingKind) {
+        if kind == TimingKind::AsNeeded && !self.timing_is_medication() {
+            return;
+        }
+        let f = form_for(kind, self.now(), &self.zone);
+        self.timing = Timing::starting(self.timing.reminder.take(), f);
+    }
+
+    pub fn timing_is_medication(&self) -> bool {
+        let id = self.timing.reminder.as_deref();
+        self.data
+            .as_ref()
+            .zip(id)
+            .and_then(|(data, id)| data.reminder(id))
+            .is_some_and(|r| r.kind == ReminderKind::Medication)
+    }
+
+    pub fn move_to_timeline(&mut self) {
+        let Some(id) = self.timing.reminder.clone() else {
+            return;
+        };
+        if self.timing.kind == TimingKind::AsNeeded && !self.timing_is_medication() {
+            self.say("Only a medication can be taken as needed", true);
+            return;
+        }
+        let now = self.now();
+        let schedule = match read_form(&self.timing.form(), now, &self.zone) {
+            Ok(schedule) => schedule,
+            Err(problem) => {
+                self.say(problem.words(), true);
+                return;
+            }
+        };
+        let Some(data) = self.data.as_ref() else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let name = data
+            .reminder(&id)
+            .map(|r| r.name.clone())
+            .unwrap_or_default();
+        let patch = ReminderPatch {
+            schedule: Some(schedule),
+            ..ReminderPatch::default()
+        };
+        match reminder_patch_events(data, &id, &patch, now) {
+            Ok(events) => {
+                let done = if self.timing.kind == TimingKind::AsNeeded {
+                    format!("{name} is now taken as needed: Take now is on Today")
+                } else {
+                    format!("{name} moved to your timeline")
+                };
+                if self.execute_writes(vec![WriteAction::Events(events)], done) {
+                    self.timing = Timing::closed();
+                }
+            }
+            Err(refusal) => self.refuse(&refusal),
+        }
+    }
+
+    pub fn undo_record(&mut self, reminder_id: &str, instance_id: &str, name: &str) {
+        let Some(data) = self.data.as_ref() else {
+            self.say("Not signed in", true);
+            return;
+        };
+        match take_back_record_events(data, instance_id, self.now()) {
+            Ok(writes) => {
+                self.confirm_again = None;
+                self.recorded.remove(reminder_id);
+                let _ = self.execute_writes(writes, format!("{name} taken back"));
+            }
+            Err(refusal) => self.refuse(&refusal),
+        }
+    }
+
+    pub fn undo_recent(&mut self, reminder_id: &str) {
+        let now = self.now();
+        let Some(data) = self.data.as_ref() else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let Some((instance_id, _)) = just_recorded(data, reminder_id, now) else {
+            self.say("Nothing to take back", true);
+            return;
+        };
+        let name = data
+            .reminder(reminder_id)
+            .map(|r| r.name.clone())
+            .unwrap_or_default();
+        self.undo_record(reminder_id, &instance_id, &name);
+    }
+
+    pub fn answer_late(&mut self, rows: &[TimelineRow], take: bool) {
+        let (Some(data), Some(user)) = (self.data.as_ref(), self.user_id()) else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let now = self.now();
+        let mut writes = Vec::with_capacity(rows.len());
+        let mut moments = Vec::with_capacity(rows.len());
+        for r in rows {
+            let moment = Moment {
+                reminder_id: &r.reminder_id,
+                scheduled_time: r.scheduled_time,
+                instance_id: r.instance_id.as_deref(),
+            };
+            let answer = if take {
+                Answer::Take {
+                    at: r.scheduled_time,
+                }
+            } else {
+                Answer::Skip
+            };
+            match answer_events(data, &user, &moment, answer, now) {
+                Ok(w) => {
+                    writes.push(w);
+                    moments.push((r.reminder_id.clone(), r.scheduled_time));
+                }
+                Err(refusal) => {
+                    self.refuse(&refusal);
+                    return;
+                }
+            }
+        }
+        if writes.is_empty() {
+            return;
+        }
+        let count = writes.len();
+        let word = match (
+            take,
+            rows.iter().all(|r| r.kind == ReminderKind::Medication),
+        ) {
+            (false, _) => "skipped",
+            (true, true) => "taken",
+            (true, false) => "done",
+        };
+        let message = match rows {
+            [one] => format!("{} {word}", one.name),
+            _ => format!("{count} {word}"),
+        };
+        if self.execute_writes(writes, message.clone()) {
+            self.bulk_undo = Some(BulkUndo { message, moments });
+        }
+    }
+
+    pub fn undo_late(&mut self) {
+        let Some(last) = self.bulk_undo.take() else {
+            return;
+        };
+        let Some(data) = self.data.as_ref() else {
+            return;
+        };
+        let now = self.now();
+        let found: Vec<(String, i64, String)> = last
+            .moments
+            .iter()
+            .filter_map(|(reminder, time)| {
+                data.instances
+                    .iter()
+                    .find(|i| {
+                        &i.reminder_id == reminder
+                            && i.scheduled_time == *time
+                            && i.status != InstanceStatus::Pending
+                    })
+                    .map(|i| (reminder.clone(), *time, i.id.clone()))
+            })
+            .collect();
+        let mut writes = Vec::with_capacity(found.len());
+        for (reminder_id, time, instance_id) in &found {
+            let moment = Moment {
+                reminder_id,
+                scheduled_time: *time,
+                instance_id: Some(instance_id),
+            };
+            if let Ok(w) = answer_events(data, "", &moment, Answer::Reopen, now) {
+                writes.push(w);
+            }
+        }
+        if writes.is_empty() {
+            self.say("Nothing to take back yet", true);
+            return;
+        }
+        let _ = self.execute_writes(writes, "Taken back".to_string());
+    }
+
+    pub fn answer_catch_up_all(&mut self, take: bool) {
+        let Some(data) = self.data.as_ref() else {
+            return;
+        };
+        let rows: Vec<TimelineRow> = catch_up(data, self.now(), &self.zone)
+            .into_iter()
+            .flat_map(|d| d.rows)
+            .collect();
+        if !rows.is_empty() {
+            self.answer_late(&rows, take);
+        }
+    }
+
+    pub fn answer_catch_up_day(&mut self, day_start_ms: i64, take: bool) {
+        let Some(data) = self.data.as_ref() else {
+            return;
+        };
+        let rows: Vec<TimelineRow> = catch_up(data, self.now(), &self.zone)
+            .into_iter()
+            .find(|d| d.day_start == day_start_ms)
+            .map(|d| d.rows)
+            .unwrap_or_default();
+        if !rows.is_empty() {
+            self.answer_late(&rows, take);
+        }
+    }
+
+    pub fn answer_catch_up_row(&mut self, reminder_id: &str, scheduled_time_ms: i64, take: bool) {
+        let Some(data) = self.data.as_ref() else {
+            return;
+        };
+        let row = catch_up(data, self.now(), &self.zone)
+            .into_iter()
+            .flat_map(|d| d.rows)
+            .find(|r| r.reminder_id == reminder_id && r.scheduled_time == scheduled_time_ms);
+        if let Some(row) = row {
+            self.answer_late(&[row], take);
+        }
+    }
+
+    pub fn proposal_apply(&mut self, notice_id: &str, reminder_id: &str) {
+        let now = self.now();
+        let Some(data) = self.data.as_ref() else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let views = proposals(data, now, &self.zone);
+        let Some(offer) = views
+            .iter()
+            .find(|v| v.notice.id == notice_id)
+            .and_then(|v| {
+                v.offers
+                    .iter()
+                    .find(|o| o.proposal.reminder_id == reminder_id)
+            })
+        else {
+            return;
+        };
+        let events: Result<Vec<DomainEvent>, Refusal> =
+            apply_patch(data, notice_id, &offer.proposal, now).and_then(|patch| {
+                let mut evs = reminder_patch_events(data, &offer.proposal.reminder_id, &patch, now)?;
+                evs.extend(notice_resolve_events(
+                    data,
+                    notice_id,
+                    NoticeResolution::Applied,
+                    now,
+                )?);
+                Ok(evs)
+            });
+        let task_name = offer.task_name.clone();
+        match events {
+            Ok(evs) => {
+                let _ = self.execute_writes(
+                    vec![WriteAction::Events(evs)],
+                    format!("{task_name} moved"),
+                );
+            }
+            Err(refusal) => self.refuse(&refusal),
+        }
+    }
+
+    pub fn proposal_new_task(&mut self, notice_id: &str) {
+        let now = self.now();
+        let Some(user) = self.user_id() else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let Some(data) = self.data.as_ref() else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let views = proposals(data, now, &self.zone);
+        let Some(view) = views.iter().find(|v| v.notice.id == notice_id) else {
+            return;
+        };
+        let name = if view.notice.title.trim().is_empty() {
+            "From a notice".to_string()
+        } else {
+            view.notice.title.trim().to_string()
+        };
+        let new = NewReminder::task(name, view.notice.sentence.clone(), view.new_task_at);
+        let events: Result<Vec<DomainEvent>, Refusal> =
+            reminder_create_events(&user, &new, now).and_then(|(_, mut evs)| {
+                evs.extend(notice_resolve_events(
+                    data,
+                    notice_id,
+                    NoticeResolution::NewTask,
+                    now,
+                )?);
+                Ok(evs)
+            });
+        match events {
+            Ok(evs) => {
+                let _ = self.execute_writes(vec![WriteAction::Events(evs)], "Task added".into());
+            }
+            Err(refusal) => self.refuse(&refusal),
+        }
+    }
+
+    pub fn proposal_dismiss(&mut self, notice_id: &str) {
+        let now = self.now();
+        let Some(data) = self.data.as_ref() else {
+            self.say("Not signed in", true);
+            return;
+        };
+        match notice_resolve_events(data, notice_id, NoticeResolution::Dismissed, now) {
+            Ok(events) => {
+                let _ = self.execute_writes(
+                    vec![WriteAction::Events(events)],
+                    "Notice dismissed".into(),
+                );
+            }
+            Err(refusal) => self.refuse(&refusal),
+        }
+    }
+
+    pub fn reminder_action(&mut self, reminder_id: &str, action: ReminderAction) {
+        if action == ReminderAction::Stop && !self.stop_confirmed(reminder_id) {
+            return;
+        }
+        self.confirm_stop = None;
+        let now = self.now();
+        let Some(data) = self.data.as_ref() else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let Some(reminder) = data.reminder(reminder_id) else {
+            self.say("That reminder wasn't found", true);
+            return;
+        };
+        let name = reminder.name.clone();
+        let events = reminder_action_patch(reminder, action, now)
+            .and_then(|patch| reminder_patch_events(data, reminder_id, &patch, now));
+        let done = match action {
+            ReminderAction::Pause => format!("{name} paused"),
+            ReminderAction::Resume => format!("{name} resumed"),
+            ReminderAction::Stop => format!("{name} stopped"),
+        };
+        match events {
+            Ok(evs) => {
+                let _ = self.execute_writes(vec![WriteAction::Events(evs)], done);
+            }
+            Err(refusal) => self.refuse(&refusal),
+        }
+    }
+
+    fn send_moment(&mut self, moment: &Moment, answer: Answer, done: String) -> bool {
+        let (Some(data), Some(user)) = (self.data.as_ref(), self.user_id()) else {
+            self.say("Not signed in", true);
+            return false;
+        };
+        match answer_events(data, &user, moment, answer, self.now()) {
+            Ok(write) => self.execute_writes(vec![write], done),
+            Err(refusal) => {
+                self.say(refused(&refusal), true);
+                false
+            }
+        }
+    }
+
+    pub fn read_phrase(&mut self) {
+        if self.adding.phrase.trim().is_empty() {
+            self.adding.reading = None;
+            self.adding.name.clear();
+            self.adding.dosage.clear();
+            self.adding.instructions.clear();
+            return;
+        }
+        let reading = read_phrase(&self.adding.phrase, self.now());
+        self.adding.name = reading.draft.name.clone();
+        self.adding.dosage = reading.draft.dosage.clone().unwrap_or_default();
+        self.adding.instructions = reading.draft.instructions.clone().unwrap_or_default();
+        self.adding.reading = Some(reading);
+    }
+
+    pub fn draft(&self) -> Option<ReminderDraft> {
+        let reading = self.adding.reading.as_ref()?;
+        let mut draft = reading.draft.clone();
+        if self.adding.name != draft.name {
+            draft = with_name(&draft, &self.adding.name);
+        }
+        let text = |s: &str| Some(s.to_string()).filter(|t| !t.trim().is_empty());
+        draft.dosage = text(&self.adding.dosage);
+        draft.instructions = text(&self.adding.instructions);
+        Some(draft)
+    }
+
+    pub fn set_kind(&mut self, kind: ReminderKind) {
+        if let Some(reading) = self.adding.reading.as_mut() {
+            reading.draft = with_kind(&reading.draft, kind);
+            self.adding.dosage = reading.draft.dosage.clone().unwrap_or_default();
+        }
+    }
+
+    pub fn can_save(&self) -> bool {
+        self.draft().is_some_and(|d| is_savable_draft(&d))
+    }
+
+    pub fn save_new(&mut self) {
+        if !self.can_save() {
+            return;
+        }
+        let (Some(draft), Some(user)) = (self.draft(), self.user_id()) else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let new = NewReminder::from_draft(&draft);
+        let done = match new.kind {
+            ReminderKind::Medication => format!("{} added", new.name),
+            ReminderKind::Task => "Task added".to_string(),
+        };
+        match reminder_create_events(&user, &new, self.now()) {
+            Ok((_, events)) => {
+                if self.execute_writes(vec![WriteAction::Events(events)], done) {
+                    self.adding = Adding::default();
+                    self.screen = Screen::Today;
+                }
+            }
+            Err(refusal) => self.refuse(&refusal),
+        }
+    }
+
+    pub fn refuse(&mut self, refusal: &Refusal) {
+        self.say(refused(refusal), true);
+    }
+
+    pub fn user_id(&self) -> Option<String> {
+        self.backend.as_ref().and_then(|b| b.user_id())
+    }
+
+    pub fn snooze_until(&self) -> i64 {
+        snooze_until(self.now(), snooze_minutes_or_default(None))
+    }
+}
+
+fn refused(refusal: &Refusal) -> String {
+    match refusal {
+        Refusal::NotAllowed => "That can't be done from here".into(),
+        Refusal::NothingToReopen => "Nothing to take back".into(),
+        Refusal::NotFound => "That wasn't found".into(),
+        Refusal::Rejected(why) => format!("Couldn't save that: {why}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host::SceneBackend;
+    use taskrx_core::domain::Priority;
+    use taskrx_core::events::{LegacyInstance, LegacyReminder, LegacySnapshot, generate_recovery_key};
+
+    fn ui() -> UiState {
+        let mut ui = UiState::new();
+        ui.zone = TimeZone::get("America/New_York").unwrap();
+        ui
+    }
+
+    const NOW: i64 = 1_795_548_600_000;
+
+    fn ui_with(kind: ReminderKind, schedule: ScheduleTimes, ago: Option<i64>) -> UiState {
+        let mut ui = ui();
+        ui.fixed_now = Some(NOW);
+        let instances = ago
+            .map(|ago| {
+                let at = NOW - ago;
+                LegacyInstance {
+                    id: "i1".into(),
+                    reminder_id: "r1".into(),
+                    user_id: "u".into(),
+                    reminder_kind: kind,
+                    scheduled_time: at,
+                    status: InstanceStatus::Completed,
+                    completed_at: Some(at),
+                    snoozed_until: None,
+                    snooze_count: 0,
+                    notes: None,
+                    created_at: at,
+                    updated_at: at,
+                }
+            })
+            .into_iter()
+            .collect();
+        let snap = LegacySnapshot {
+            reminders: vec![LegacyReminder {
+                id: "r1".into(),
+                user_id: "u".into(),
+                kind,
+                name: "Meclizine".into(),
+                rxcui: None,
+                dosage: None,
+                instructions: None,
+                schedule,
+                priority: Priority::Normal,
+                tags: Vec::new(),
+                pills_remaining: None,
+                pills_per_dose: None,
+                refill_reminder_days: None,
+                caregiver_ids: Vec::new(),
+                active: true,
+                created_at: 1,
+                updated_at: 1,
+                pauses: Vec::new(),
+                overrides: Vec::new(),
+                notice_rules: Vec::new(),
+            }],
+            instances,
+            ..LegacySnapshot::default()
+        };
+        let rk = generate_recovery_key();
+        let (backend, initial) =
+            SceneBackend::from_snapshot("u", "u@example.com", rk.clone(), &snap, NOW).unwrap();
+        ui.phase = Phase::SignedIn;
+        ui.backend = Some(backend);
+        ui.user_email = Some("u@example.com".into());
+        ui.recovery_key = Some(rk);
+        ui.data = Some(initial.data);
+        ui.pending_count = initial.pending_count;
+        ui.last_data_seq = initial.seq;
+        ui
+    }
+
+    fn backlog_ui(ago: Option<i64>) -> UiState {
+        ui_with(ReminderKind::Medication, ScheduleTimes::None, ago)
+    }
+
+    fn as_needed() -> ScheduleTimes {
+        ScheduleTimes::AsNeeded {
+            min_gap_minutes: 240,
+            max_per_24h: None,
+        }
+    }
+
+    #[test]
+    fn signing_out_forgets_the_data_and_resets_auth() {
+        let mut ui = backlog_ui(None);
+        ui.on_event(Event::Connected(true));
+        assert!(ui.data.is_some());
+        ui.on_event(Event::SignedOut);
+        assert!(matches!(ui.phase, Phase::SignedOut { problem: Some(_) }));
+        assert!(ui.data.is_none());
+        assert_eq!(ui.pending_count, 0);
+        assert!(ui.user_email.is_none());
+        assert!(ui.recovery_key.is_none());
+        assert!(!ui.connected);
+    }
+
+    #[test]
+    fn stale_background_data_event_does_not_overwrite_newer_local_write() {
+        let mut ui = backlog_ui(None);
+        let stale = ui.data.clone().unwrap();
+        ui.complete_backlog("r1", "Meclizine", true);
+        assert_eq!(ui.pending_count, 1);
+        assert_eq!(ui.data.as_ref().unwrap().instances.len(), 1);
+
+        // Deliver an older seq = 1 event after seq = 2 local write.
+        ui.on_event(Event::Data {
+            data: stale,
+            pending_count: 0,
+            seq: 1,
+        });
+        assert_eq!(ui.pending_count, 1);
+        assert_eq!(ui.data.as_ref().unwrap().instances.len(), 1);
+    }
+
+    #[test]
+    fn a_backlog_item_recorded_minutes_ago_asks_before_recording_again() {
+        let mut ui = backlog_ui(Some(60_000));
+        assert_eq!(ui.recently_recorded("r1"), Some(NOW - 60_000));
+        ui.complete_backlog("r1", "Meclizine", true);
+        assert_eq!(ui.confirm_again.as_deref(), Some("r1"));
+        assert!(ui.toast.is_none(), "the first press only asks");
+        ui.fixed_now = Some(NOW + SETTLE_MS);
+        ui.complete_backlog("r1", "Meclizine", true);
+        assert!(ui.confirm_again.is_none());
+        assert_eq!(
+            ui.toast.as_ref().unwrap().text,
+            "Meclizine recorded as taken"
+        );
+        assert_eq!(ui.pending_count, 1);
+    }
+
+    #[test]
+    fn a_backlog_item_recorded_long_ago_records_on_the_first_press() {
+        let mut ui = backlog_ui(Some(RECORD_AGAIN_MS));
+        assert_eq!(ui.recently_recorded("r1"), None);
+        ui.complete_backlog("r1", "Meclizine", true);
+        assert!(ui.confirm_again.is_none());
+        assert_eq!(
+            ui.toast.as_ref().unwrap().text,
+            "Meclizine recorded as taken"
+        );
+        assert_eq!(ui.pending_count, 1);
+    }
+
+    #[test]
+    fn offline_write_works_even_when_disconnected() {
+        let mut ui = ui_with(ReminderKind::Medication, as_needed(), None);
+        ui.connected = false;
+        ui.take_as_needed("r1", "Meclizine");
+        assert_eq!(
+            ui.toast.as_ref().unwrap().text,
+            "Meclizine recorded as taken"
+        );
+        assert_eq!(ui.pending_count, 1);
+    }
+
+    #[test]
+    fn without_a_backend_nothing_is_written() {
+        let mut ui = ui();
+        ui.take_as_needed("r1", "Advil");
+        assert_eq!(ui.toast.as_ref().unwrap().text, "Not signed in");
+    }
+
+    #[test]
+    fn a_dose_taken_minutes_ago_on_any_device_asks_before_take_now_records_another() {
+        let mut ui = ui_with(ReminderKind::Medication, as_needed(), Some(2 * 60_000));
+        assert!(ui.recorded.is_empty());
+        ui.take_as_needed("r1", "Meclizine");
+        assert_eq!(ui.confirm_again.as_deref(), Some("r1"));
+        assert!(ui.toast.is_none(), "the first press only asks");
+        ui.fixed_now = Some(NOW + SETTLE_MS);
+        ui.take_as_needed("r1", "Meclizine");
+        assert!(ui.confirm_again.is_none());
+        assert_eq!(
+            ui.toast.as_ref().unwrap().text,
+            "Meclizine recorded as taken"
+        );
+    }
+
+    #[test]
+    fn give_it_a_time_opens_on_one_item_and_starts_daily_at_nine() {
+        let mut ui = backlog_ui(None);
+        ui.toggle_timing("r1");
+        assert_eq!(ui.timing.reminder.as_deref(), Some("r1"));
+        assert_eq!(ui.timing.kind, TimingKind::Daily);
+        assert_eq!(ui.timing.times, "9:00 AM");
+        ui.set_timing_kind(TimingKind::Once);
+        assert_eq!(ui.timing.reminder.as_deref(), Some("r1"));
+        assert_eq!(ui.timing.date, "today");
+        assert_eq!(ui.timing.at, "3:30 PM");
+        ui.toggle_timing("r1");
+        assert!(ui.timing.reminder.is_none());
+    }
+
+    #[test]
+    fn an_unreadable_time_is_said_and_nothing_is_written() {
+        let mut ui = backlog_ui(None);
+        ui.toggle_timing("r1");
+        ui.timing.times = "nine-ish".to_string();
+        ui.move_to_timeline();
+        assert!(
+            ui.toast
+                .as_ref()
+                .unwrap()
+                .text
+                .starts_with("Type one or more times")
+        );
+        assert_eq!(ui.pending_count, 0);
+        assert_eq!(ui.timing.reminder.as_deref(), Some("r1"));
+    }
+
+    #[test]
+    fn as_needed_is_offered_for_a_medication() {
+        let mut ui = backlog_ui(None);
+        ui.toggle_timing("r1");
+        ui.set_timing_kind(TimingKind::AsNeeded);
+        assert_eq!(ui.timing.kind, TimingKind::AsNeeded);
+        assert_eq!(ui.timing.gap, "4");
+        assert_eq!(ui.timing.gap_unit, GapUnit::Hours);
+        assert_eq!(ui.timing.limit, "");
+    }
+
+    #[test]
+    fn a_task_is_never_made_as_needed() {
+        let mut ui = ui_with(ReminderKind::Task, ScheduleTimes::None, None);
+        ui.toggle_timing("r1");
+        ui.set_timing_kind(TimingKind::AsNeeded);
+        assert_eq!(ui.timing.kind, TimingKind::Daily);
+        ui.timing.kind = TimingKind::AsNeeded;
+        ui.move_to_timeline();
+        assert_eq!(
+            ui.toast.as_ref().unwrap().text,
+            "Only a medication can be taken as needed"
+        );
+    }
+
+    #[test]
+    fn a_double_click_on_a_press_twice_button_only_asks() {
+        let mut ui = ui_with(ReminderKind::Medication, as_needed(), Some(60_000));
+        ui.take_as_needed("r1", "Meclizine");
+        ui.fixed_now = Some(NOW + 150);
+        ui.take_as_needed("r1", "Meclizine");
+        assert_eq!(ui.confirm_again.as_deref(), Some("r1"));
+        assert!(ui.toast.is_none());
+        ui.fixed_now = Some(NOW + SETTLE_MS);
+        ui.take_as_needed("r1", "Meclizine");
+        assert!(ui.confirm_again.is_none());
+        assert_eq!(
+            ui.toast.as_ref().unwrap().text,
+            "Meclizine recorded as taken"
+        );
+    }
+
+    #[test]
+    fn a_double_click_on_stop_only_asks() {
+        let mut ui = backlog_ui(None);
+        assert!(!ui.stop_confirmed("r1"));
+        assert_eq!(ui.confirm_stop.as_deref(), Some("r1"));
+        ui.fixed_now = Some(NOW + 150);
+        assert!(!ui.stop_confirmed("r1"));
+        ui.fixed_now = Some(NOW + SETTLE_MS);
+        assert!(ui.stop_confirmed("r1"));
+        assert!(ui.confirm_stop.is_none());
+    }
+}

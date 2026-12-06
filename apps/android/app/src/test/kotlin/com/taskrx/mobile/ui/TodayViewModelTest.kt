@@ -458,7 +458,7 @@ class TodayViewModelTest {
             val vm = TodayViewModel(container, zone = { UTC }, log = { _, _ -> }, toast = toasts::add)
             vm.refresh().join()
             val rows = vm.state.value.rows
-            database.openHelper.writableDatabase.execSQL("DROP TABLE reminder_instances")
+            breakStore()
 
             vm.answerSlot(rows, BatchAction.Take).join()
 
@@ -508,7 +508,7 @@ class TodayViewModelTest {
     fun `a day that cannot be read says so instead of showing an empty one`() =
         withUi(MIDNIGHT + 8 * HOUR) {
             val vm = vm()
-            database.openHelper.writableDatabase.execSQL("DROP TABLE reminders")
+            breakStore()
 
             vm.refresh().join()
 

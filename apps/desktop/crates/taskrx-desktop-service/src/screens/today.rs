@@ -7,20 +7,20 @@
 use std::collections::{BTreeSet, HashSet};
 
 use jiff::tz::TimeZone;
-use taskrx_desktop_core::asneeded::{AsNeededStatus, as_needed_of, as_needed_status, takings};
-use taskrx_desktop_core::domain::{
+use taskrx_core::asneeded::{AsNeededStatus, as_needed_of, as_needed_status, takings};
+use taskrx_core::domain::{
     InstanceStatus, Reminder, ReminderKind, ScheduleTimes, is_answerable,
 };
-use taskrx_desktop_core::sweep::{
+use taskrx_core::sweep::{
     GRACE_PERIOD_MS, PlanMissedSweepInput, SWEEP_LOOKBACK_MS, plan_missed_sweep,
 };
-use taskrx_desktop_core::tasks::{TasksTabInput, assemble_tasks_tab, task_window};
-use taskrx_desktop_core::time::local_day_bounds;
-use taskrx_desktop_core::timeline::{
+use taskrx_core::tasks::{TasksTabInput, assemble_tasks_tab, task_window};
+use taskrx_core::time::local_day_bounds;
+use taskrx_core::timeline::{
     DEFAULT_MAX_OCCURRENCES_PER_REMINDER, ProjectTimelineInput, TimelineRow, TimelineWindow,
     project_timeline, timeline_row_key,
 };
-use taskrx_desktop_core::undo::undoable_instance_ids;
+use taskrx_core::undo::undoable_instance_ids;
 
 use crate::data::Data;
 
@@ -253,8 +253,8 @@ fn as_needed(reminders: &[Reminder], data: &Data, now: i64) -> Vec<AsNeeded> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::Lists;
-    use serde_json::{Value, json};
+    use taskrx_core::domain::Priority;
+    use taskrx_core::events::{LegacyInstance, LegacyReminder, LegacySnapshot};
 
     fn at(local: &str) -> i64 {
         format!("{local}[America/New_York]")
@@ -264,70 +264,105 @@ mod tests {
             .as_millisecond()
     }
 
-    fn reminder(local_id: &str, kind: &str, name: &str, schedule: Value) -> Value {
-        json!({
-            "_id": format!("srv_{local_id}"), "localId": local_id, "userId": "user_1",
-            "kind": kind, "name": name, "schedule": schedule, "priority": "normal",
-            "active": true, "createdAt": at("2026-11-01T00:00") as f64, "updatedAt": 1.0
-        })
+    fn reminder(local_id: &str, kind: ReminderKind, name: &str, schedule: ScheduleTimes) -> LegacyReminder {
+        LegacyReminder {
+            id: local_id.into(),
+            user_id: "user_1".into(),
+            kind,
+            name: name.into(),
+            rxcui: None,
+            dosage: None,
+            instructions: None,
+            schedule,
+            priority: Priority::Normal,
+            tags: Vec::new(),
+            pills_remaining: None,
+            pills_per_dose: None,
+            refill_reminder_days: None,
+            caregiver_ids: Vec::new(),
+            active: true,
+            created_at: at("2026-11-01T00:00"),
+            updated_at: 1,
+            pauses: Vec::new(),
+            overrides: Vec::new(),
+            notice_rules: Vec::new(),
+        }
     }
 
     fn instance(
         local_id: &str,
         parent: &str,
         scheduled: i64,
-        status: &str,
+        status: InstanceStatus,
         completed: Option<i64>,
-    ) -> Value {
-        json!({
-            "_id": format!("srv_{local_id}"), "localId": local_id, "userId": "user_1",
-            "reminderId": format!("srv_{parent}"), "reminderKind": "medication",
-            "scheduledTime": scheduled as f64, "status": status,
-            "completedAt": completed.map(|c| c as f64), "snoozeCount": 0.0,
-            "createdAt": 1.0, "updatedAt": 2.0
-        })
+    ) -> LegacyInstance {
+        LegacyInstance {
+            id: local_id.into(),
+            reminder_id: parent.into(),
+            user_id: "user_1".into(),
+            reminder_kind: ReminderKind::Medication,
+            scheduled_time: scheduled,
+            status,
+            completed_at: completed,
+            snoozed_until: None,
+            snooze_count: 0,
+            notes: None,
+            created_at: 1,
+            updated_at: 2,
+        }
     }
 
     fn data() -> Data {
-        Data::decode(&Lists {
-            reminders: Some(json!([
-                reminder(
-                    "r1",
-                    "medication",
-                    "Flonase",
-                    json!({ "type": "daily", "times": ["09:00", "21:00"] })
-                ),
-                reminder(
-                    "r2",
-                    "medication",
-                    "advil",
-                    json!({ "type": "asNeeded", "minGapMinutes": 240 })
-                ),
-                reminder(
-                    "r3",
-                    "medication",
-                    "Zinc",
-                    json!({ "type": "daily", "times": ["13:00"] })
-                ),
-            ])),
-            instances: Some(json!([
-                instance(
-                    "i1",
-                    "r3",
-                    at("2026-11-18T13:00"),
-                    "completed",
-                    Some(at("2026-11-18T13:05"))
-                ),
-                instance(
-                    "i2",
-                    "r2",
-                    at("2026-11-18T20:00"),
-                    "completed",
-                    Some(at("2026-11-18T20:00"))
-                ),
-            ])),
-            ..Lists::default()
-        })
+        Data::from_legacy_snapshot(
+            &LegacySnapshot {
+                reminders: vec![
+                    reminder(
+                        "r1",
+                        ReminderKind::Medication,
+                        "Flonase",
+                        ScheduleTimes::Daily {
+                            times: vec!["09:00".into(), "21:00".into()],
+                        },
+                    ),
+                    reminder(
+                        "r2",
+                        ReminderKind::Medication,
+                        "advil",
+                        ScheduleTimes::AsNeeded {
+                            min_gap_minutes: 240,
+                            max_per_24h: None,
+                        },
+                    ),
+                    reminder(
+                        "r3",
+                        ReminderKind::Medication,
+                        "Zinc",
+                        ScheduleTimes::Daily {
+                            times: vec!["13:00".into()],
+                        },
+                    ),
+                ],
+                instances: vec![
+                    instance(
+                        "i1",
+                        "r3",
+                        at("2026-11-18T13:00"),
+                        InstanceStatus::Completed,
+                        Some(at("2026-11-18T13:05")),
+                    ),
+                    instance(
+                        "i2",
+                        "r2",
+                        at("2026-11-18T20:00"),
+                        InstanceStatus::Completed,
+                        Some(at("2026-11-18T20:00")),
+                    ),
+                ],
+                ..LegacySnapshot::default()
+            },
+            "user_1",
+            at("2026-11-18T22:00"),
+        )
         .unwrap()
     }
 

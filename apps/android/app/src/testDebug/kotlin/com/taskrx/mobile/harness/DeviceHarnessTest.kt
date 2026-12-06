@@ -79,7 +79,7 @@ class DeviceHarnessTest {
     @Test
     fun `an action that throws is reported as an error rather than swallowed`() =
         withNotifs(NOW) {
-            fx.database.openHelper.writableDatabase.execSQL("DROP TABLE sync_queue")
+            fx.breakStore()
 
             send("taskrx:///harness/queue-count/x/0/n1", this)
 

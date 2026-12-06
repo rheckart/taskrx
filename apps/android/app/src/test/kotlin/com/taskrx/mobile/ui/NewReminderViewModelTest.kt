@@ -153,7 +153,7 @@ class NewReminderViewModelTest {
         withUi(NOW) {
             val vm = vm(ReminderKind.Task)
             vm.setName("Call")
-            database.openHelper.writableDatabase.execSQL("ALTER TABLE reminders RENAME TO reminders_gone")
+            breakStore()
 
             vm.save().join()
 

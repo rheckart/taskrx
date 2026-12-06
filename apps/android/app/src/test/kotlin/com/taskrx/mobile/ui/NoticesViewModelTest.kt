@@ -316,7 +316,7 @@ class NoticesViewModelTest {
     fun `an unreadable notices table says so`() =
         withUi(NOW) {
             val vm = NoticesViewModel(container, zone = { ZONE })
-            database.openHelper.writableDatabase.execSQL("DROP TABLE notices")
+            breakStore()
 
             vm.refresh().join()
 

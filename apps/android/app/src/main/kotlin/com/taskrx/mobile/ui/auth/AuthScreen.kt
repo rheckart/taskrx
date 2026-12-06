@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -19,13 +20,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.text.KeyboardOptions
 import com.taskrx.mobile.ui.TaskRxColors
 import com.taskrx.mobile.ui.components.PrimaryButton
 
 /**
- * Sign in / sign up with an emailed passcode. Mirrors the Expo `(auth)/sign-in` and
- * `sign-up` screens: one email field, then a six-digit code.
+ * Sign in / sign up with an emailed passcode plus an optional E2EE Recovery Key (`TRXK-...`)
+ * when linking an existing encrypted account from another device.
  */
 @Composable
 fun AuthContent(state: AuthState, actions: AuthActions, modifier: Modifier = Modifier) {
@@ -67,6 +67,16 @@ fun AuthContent(state: AuthState, actions: AuthActions, modifier: Modifier = Mod
                 placeholder = { Text("000000") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
             )
+            OutlinedTextField(
+                value = state.recoveryKey,
+                onValueChange = actions.onRecoveryKey,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !state.busy,
+                singleLine = true,
+                label = { Text("Recovery key (optional)") },
+                placeholder = { Text("TRXK-...") },
+                supportingText = { Text("Paste your recovery key if linking an existing encrypted account.") },
+            )
             PrimaryButton("Verify", actions.onVerify, busy = state.busy)
             TextButton(onClick = actions.onChangeEmail, enabled = !state.busy) { Text("Use a different email") }
         } else {
@@ -88,4 +98,5 @@ data class AuthActions(
     val onVerify: () -> Unit,
     val onChangeEmail: () -> Unit,
     val onMode: (AuthMode) -> Unit,
+    val onRecoveryKey: (String) -> Unit = {},
 )

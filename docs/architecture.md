@@ -1,80 +1,66 @@
 # TaskRx Architecture
 
-TaskRx is a native Kotlin Android app that keeps its data in SQLite on the device and syncs it to a self-hosted Convex backend. Sign-in is Clerk. The reasons for this stack are in `docs/specs/kotlin-and-self-hosted-convex.md`. The earlier React Native + Expo app is preserved on the `archive/expo-rn` branch (with the TypeScript domain package `packages/shared` that `apps/android/core` was ported from).
+TaskRx has two native clients sharing one Rust domain core and E2EE HLC SQLite event store (`packages/core`, crate `taskrx_core`, ADR 0019, 0020), syncing opaque encrypted envelopes through a self-hosted Rust + SQLite WAL relay (`apps/relay`, `infra/relay`) with passwordless email sign-in:
+
+- **Android (`apps/android`)**: offline-first Kotlin app (Jetpack Compose, `EventStore` SQLite WAL + Room v4 migrator, AlarmManager, WorkManager) that calls `packages/core` through a pure-JVM UniFFI 0.29 Kotlin facade (`:core`). The reasons for the move from Expo/React Native (`archive/expo-rn`) are in `docs/specs/kotlin-and-self-hosted-convex.md`; the move off Convex and Clerk is in `docs/adr/0020-self-hosted-e2ee-event-relay.md`.
+- **Desktop Companion (`apps/desktop`)**: offline-first Linux/Omarchy desktop client built in C++20 and Qt6 Quick (`apps/desktop/qt/`), wired via `taskrx-desktop-ffi` and `taskrx-desktop-service` directly to `packages/core` and a local encrypted SQLite WAL `EventStore` (ADR 0016, 0019, 0020). It renders cached state before any network call completes, commits writes locally, and syncs in the background; the phone stays the sole notification deliverer.
 
 ## High-level diagram
 
 ```
-┌────────────────────────────────────┐         ┌──────────────────────────────┐
-│  Android app (apps/android)        │         │ Convex (infra/convex)        │
-│                                    │         │  self-hosted, on Postgres    │
-│  ┌──────────────────────────────┐  │         │                              │
-│  │ Room / SQLite (source of     │  │         │ Schema:                      │
-│  │  truth on device)            │  │         │  - reminders                 │
-│  │  - reminders                 │  │         │  - reminderInstances         │
-│  │  - reminder_instances        │  │         │  - notices                   │
-│  │  - notices                   │  │         │  - watchSources              │
-│  │  - watch_sources             │  │         │  - mailboxState              │
-│  │  - sync_queue + dead_letter  │  │         │                              │
-│  └──────────────────────────────┘  │         │ Functions (packages/convex): │
-│           │                        │         │  - reminders.{list,create..} │
-│           ▼                        │         │  - reminderInstances.{...}   │
-│  ┌──────────────────────────────┐  │         │  - notices / watchSources    │
-│  │ :core (pure Kotlin/JVM)      │  │         │  - rxnorm.search (Action)    │
-│  │  - schedule + horizons       │  │         │  - mailbox.poll (cron, JMAP) │
-│  │    (64 doses, 32 tasks)      │  │         │                              │
-│  │  - timeline, sweep planner   │  │         │ Clerk JWT verifier:          │
-│  │  - adherence, refill, parser │  │         │  - enforces userId on all    │
-│  │  - conflict rules, retry     │  │         │    reads/writes              │
-│  │  - permission-state          │  │         └──────────────┬───────────────┘
-│  │  - notice dates + proposals  │  │                        │
-│  └──────────────────────────────┘  │                        │
-│           │                        │                        │
-│           ▼                        │                        │
-│  ┌──────────────────────────────┐  │                        │
-│  │ Android notification APIs    │  │                        │
-│  │  - AlarmManager.             │  │                        │
-│  │    setAlarmClock for doses   │  │                        │
-│  │  - WorkManager for tasks     │  │                        │
-│  │  - diff-based reschedule     │  │                        │
-│  │  - boot receiver re-arms     │  │                        │
-│  └──────────────────────────────┘  │                        │
-│           │                        │                        │
-│           ▼                        │  HTTPS (Convex client) │
-│  ┌──────────────────────────────┐  │                        │
-│  │ PushWorker / PullSync        │──┼───────────────────────▶│
-│  │  - drains sync_queue         │  │                        │
-│  │  - retries + dead-letter     │  │◀────── realtime ───────│
-│  │  - live subscriptions        │  │                        │
-│  └──────────────────────────────┘  │                        │
-│                                    │                        │
-│  ┌──────────────────────────────┐  │                        │  ┌──────────────────────────────┐
-│  │ Notice roads (:app)          │  │                        ├──│ Mailbox poll (Convex cron)   │
-│  │  - share sheet               │  │                        │  │ JMAP → watched senders only  │
-│  │  - notification listener     │  │                        │  └──────────────────────────────┘
-│  │  - NoticeIntake funnel       │  │                        │
-│  └──────────────────────────────┘  │                        │
-│                                    │                        │
-│  Clerk (auth) ─────────────────────┼───────────────────────▶│
-│  (JWT attached to Convex requests) │                        │
-└────────────────────────────────────┘                        │
-                                                 Fastmail (api.fastmail.com)
+┌──────────────────────────────────────────────┐        ┌──────────────────────────────────┐
+│  Android app (apps/android)                  │        │ Self-hosted Relay (apps/relay)   │
+│                                              │        │  Rust + SQLite WAL (infra/relay) │
+│  ┌────────────────────────────────────────┐  │        │                                  │
+│  │ EventStore SQLite WAL (events.db)      │  │        │ SQLite tables:                   │
+│  │  - encrypted WireEvents + projection   │  │        │  - users, auth_challenges        │
+│  │  - MasterKeyStore (AndroidKeyStore)    │  │        │  - sessions (SHA-256 token hash) │
+│  │  - RoomToEventStoreMigrator (v1->v4)   │  │        │  - events (opaque e2ee_v1 /      │
+│  └────────────────────────────────────────┘  │        │    sealed_notice_v1 envelopes)   │
+│           │                                  │        │  - mailbox_watch_senders         │
+│           ▼                                  │        │  - mailbox_state, _seen_emails   │
+│  ┌────────────────────────────────────────┐  │        │                                  │
+│  │ :core (JVM Kotlin facade)              │  │        │ HTTP + SSE API:                  │
+│  │   └─ UniFFI 0.29 ────────────────────┐ │  │        │  - POST /v1/auth/{start,verify}  │
+│  │      packages/core (Rust)            │ │  │        │  - GET  /v1/auth/me, /revoke     │
+│  │  - events (HLC, ChaCha20-Poly1305,   │ │  │        │  - POST/GET /v1/events           │
+│  │    X25519 sealed notices, CRDT)      │ │  │        │  - GET  /v1/stream (SSE deltas)  │
+│  │  - schedule + horizons (64/32)       │ │  │        │  - PUT  /v1/mailbox/config       │
+│  │  - timeline, sweep, adherence,       │ │  │        │  - GET  /v1/rxnorm/{search,...}  │
+│  │    refill, parser, notices, sync     │ │  │        └───────────┬──────────────────────┘
+│  └────────────────────────────────────────┘  │                    │
+│           │                                  │                    │
+│           ├──▶ AlarmManager / WorkManager    │                    │ 5-min JMAP poller
+│           │    (setAlarmClock / OneTimeWork) │                    │ (seals with X25519
+│           │                                  │                    │  mailbox_pubkey)
+│  ┌────────┴───────────────────────────────┐  │  HTTPS + SSE       │
+│  │ RelaySyncCoordinator + FireTimeCheck   │◀─┼────────────────────┼───▶ Fastmail JMAP
+│  │  - POST/GET /v1/events, /v1/stream     │  │  Bearer token      │     & NIH RxNorm
+│  └────────────────────────────────────────┘  │                    ▲
+└──────────────────────────────────────────────┘                    │
+                                                                    │ HTTPS + SSE
+┌──────────────────────────────────────────────┐                    │
+│  Desktop Companion (apps/desktop)            │────────────────────┘
+│  - Qt6 Quick UI + taskrx-desktop-ffi         │
+│  - taskrx-desktop-service + EventStore WAL   │
+│  - Secret Service keyring (token + TRXK-...) │
+│  - zero notifications delivered (ADR 0016)   │
+└──────────────────────────────────────────────┘
 ```
 
-The app is split into two Gradle modules. `:core` is pure Kotlin/JVM with no Android imports and holds every domain rule; Kover gates it at 100% line and branch coverage. `:app` is the Android application: Room storage, notifications, Compose screens, sign-in and sync. A rule never lives in `:app`.
+Shared pure domain rules and the E2EE HLC event store live in `packages/core` (`taskrx_core`, Rust). The Android project is split into two Gradle modules: `:core` is pure JVM with no Android imports and acts as a thin Kotlin facade calling generated `uniffi.taskrx_core` bindings over JNA (`libtaskrx_core.so`), with Kover gating the Kotlin facade at 100% line and branch coverage (`uniffi.*` generated glue excluded). `:app` is the Android application: `EventStore` repositories, `MasterKeyStore`, non-destructive Room v4 migration, notifications, Compose screens, passwordless Relay auth, HTTP/SSE sync, and packaged ABI libraries in `app/src/main/jniLibs/`. A domain rule never lives in `:app`, and the desktop Companion links `packages/core` directly through `apps/desktop/crates/taskrx-desktop-service` and `apps/desktop/crates/taskrx-desktop-ffi` into the C++20/Qt6 Quick UI (`apps/desktop/qt/`).
 
 ## Data-flow rules
 
-1. **Local SQLite is the source of truth on device.** All reads and writes go through repositories that hit Room first.
-2. **Convex is the source of truth in the cloud.** Sync pushes local changes up and pulls remote changes in.
-3. **The notification scheduler reads from SQLite, never from Convex.** This is why reminders fire offline.
+1. **Local encrypted SQLite WAL (`EventStore`) is the source of truth on device.** Both Android (`events.db`) and Desktop (`events-<user>.db`) append local `DomainEvent`s encrypted into `WireEvent` rows before any network call.
+2. **The Relay (`taskrx-relay`) stores only opaque encrypted envelopes.** The client holds the 256-bit Master Recovery Key (`TRXK-...`), derives the `e2ee_v1` ChaCha20-Poly1305 subkey and `mailbox_x25519_secret` via HKDF-SHA256, and never sends plaintext domain data or decryption keys to the server.
+3. **The notification scheduler reads from local `EventStore`, never from the network.** This is why reminders fire offline.
 4. **Schedule computation is pure and deterministic.** Given a reminder config and the current time, `:core` returns the next N occurrences. No storage calls inside it.
 5. **Notification horizon is global, not per-reminder, and there is one per Tier.** `selectMedicationHorizon` picks the 64 soonest occurrences across ALL active *medication* reminders; when both A@21:00 and B@10min-from-now exist, B always wins over A regardless of what A already had scheduled. `selectTaskHorizon` does the same for tasks on a separate budget of 32. The two read disjoint sets of Reminders, so neither can shorten the other (ADR 0003), and they are armed through different OS subsystems, so neither can exhaust the other's capacity (ADR 0007). A full task budget costs a dose nothing.
-6. **The sync queue drains until MAX_ATTEMPTS (5) failures; then dead-letters.** Dead-lettered entries are retained (never deleted) for inspection and manual requeue.
-7. **The supply is spent by the server.** The mutation that records a dose as Completed, or undoes one, adjusts `pillsRemaining` in the same transaction (ADR 0018). A device applies `supplyAfterDose` to its own row for the screen but pushes no count after a dose, because a count cannot be merged across devices; a Reminder update carries one only when the person typed it.
-8. **Conflict resolution rules live in one tested place.** `core/sync/Conflict.kt`: local wins ties, a row with a change not yet pushed is never overwritten by a pull, and a locally `completed` instance is replaced only by a newer remote `pending`, the person's own undo (ADR 0008).
-9. **An unanswered Occurrence becomes Missed by a sweep, not by a query.** Instances are minted lazily, so a moment nobody answers has no row at all. The sweep planner in `:core` (`core/sweep/Planner.kt`) decides which moments have run out of time; `MissedSweepRunner` in `:app` persists the verdicts, serialized so two foregrounds cannot mint one moment twice. The Grace Period (2h) and lookback (7 days) are ADR 0005.
-10. **A Reminder with no Schedule never reaches the timeline.** `none` produces no Occurrences, so the Backlog screen is rendered from `reminders` rows; completing one mints its Instance at the moment of the act, with `scheduledTime = completedAt` (ADR 0002).
+6. **Causal ordering and conflict convergence are deterministic.** Events are totally ordered by `(Hlc { wall_ms, counter, device_id }, event_id)` in `packages/core/src/events/`. Reminder mutations project via per-field LWW patches (`ReminderEventPatch`), `OccurrenceReopened` causally supersedes earlier answer events (ADR 0008), and `core/sync/Conflict.kt` + `Policy.kt` (`MAX_ATTEMPTS = 5`, backoff `1s..30s`) remain tested under `:core`.
+7. **Medication supply is a deterministic PN-counter.** `SupplySet` sets an anchor `pills_remaining`, and every active (non-superseded) `Completed` medication `OccurrenceAnswered` deducts `pills_per_dose` (default `1.0`). Reopening an occurrence (`OccurrenceReopened`) restores the count cleanly, and replaying events across devices never double-deducts.
+8. **An unanswered Occurrence becomes Missed by a sweep, not by a query.** Instances are minted lazily, so a moment nobody answers has no row at all. The sweep planner in `:core` (`core/sweep/Planner.kt`) decides which moments have run out of time; `MissedSweepRunner` in `:app` persists the verdicts via `EventStore`, serialized so two foregrounds cannot mint one moment twice. The Grace Period (2h) and lookback (7 days) are ADR 0005.
+9. **A Reminder with no Schedule never reaches the timeline.** `none` produces no Occurrences, so the Backlog screen is rendered from `reminders` projection rows; completing one mints its Instance at the moment of the act, with `scheduledTime = completedAt` (ADR 0002).
 
 ## State machines
 
@@ -99,157 +85,53 @@ is offered for a state, and the rewrites the store accepts. `ANSWERABLE_STATUSES
 `UNDOABLE_STATUSES` are derived from the Instance table, and `ReminderInstancesRepository`
 refuses any status change the table does not have.
 
-## Local SQLite schema
+## Local E2EE EventStore & Room v4 migration
 
-Room entities in `apps/android/app/src/main/kotlin/com/taskrx/mobile/data/db/Entities.kt`. There is one fresh schema. The Kotlin app has no migration from the Expo app's database, because that app never shipped a release build or held user data.
+Both clients store events in SQLite WAL (`packages/core/src/events/store.rs`):
 
-### `reminders`
+- `events` (`event_id` PK, `hlc_wall_ms`, `hlc_counter`, `device_id`, `server_seq`, `kind`, `nonce`, `ciphertext`, `pushed`)
+- `meta` (`key` PK, `value`) storing `last_server_seq`, `hlc_last_wall_ms`, `hlc_last_counter`, `mailbox_pubkey`, and Android migration markers (`migrated_room_v4`, `legacy_room_user_ids`).
 
-| Column | Type | Notes |
-|---|---|---|
-| `id` | TEXT PK | UUID v4 generated on device |
-| `user_id` | TEXT | Clerk user ID |
-| `kind` | TEXT | `medication` or `task` — the axis the POC shape lacked |
-| `name` | TEXT | Display name |
-| `rxcui` | TEXT | Optional RxNorm CUI. Storage-only; not on the domain type |
-| `dosage` | TEXT | Optional free text |
-| `instructions` | TEXT | Optional free text |
-| `schedule` | TEXT | JSON `ScheduleTimes` — `daily`, `interval`, `weekly`, `monthly`, `once` or `none` |
-| `priority` | TEXT | `critical`, `high`, `normal`, `low`. Read by no scheduling decision |
-| `tags` | TEXT | JSON string array |
-| `pills_remaining` | INTEGER | Refill tracking, nullable |
-| `pills_per_dose` | REAL | Refill tracking, nullable |
-| `refill_reminder_days` | INTEGER | Refill tracking, nullable |
-| `caregiver_ids` | TEXT | JSON string array |
-| `active` | INTEGER | 1 = active |
-| `pauses` | TEXT | JSON array of `{from, until?}` windows (ADR 0009). `[]` when never paused. Added in database version 2 |
-| `overrides` | TEXT | JSON array of `{from, to, noticeId?}`: one occurrence moved off the moment its Schedule produced (ADR 0013). `[]` when never moved. Added in database version 3 |
-| `notice_rules` | TEXT | JSON array of `{sourceKind, sourceValue, terms}`: which notices may be proposed against this reminder. `[]` when none |
-| `created_at` | INTEGER | Unix ms |
-| `updated_at` | INTEGER | Unix ms |
-| `sync_status` | TEXT | `pending`, `synced`, or `error` |
-| `convex_id` | TEXT | Local↔Convex ID bridge |
+Projected state (`ProjectionState` in `packages/core/src/events/projection.rs`) reconstructs:
 
-### `reminder_instances`
+- **Reminders** (`id`, `user_id`, `kind`, `name`, `dosage`, `instructions`, `schedule`, `priority`, `tags`, `pills_remaining`, `pills_per_dose`, `refill_reminder_days`, `caregiver_ids`, `active`, `pauses`, `overrides`, `notice_rules`, `created_at`, `updated_at`, plus optional `rxcui`).
+- **Reminder Instances** (`id` deterministic UUIDv5 via `instance_id_for`, `reminder_id`, `user_id`, `reminder_kind`, `scheduled_time`, `status`, `completed_at`, `snoozed_until`, `snooze_count`, `notes`, `created_at`, `updated_at`). `completed` is what a medication-only model would call "taken", and `completed_at` is the ingestion timestamp on a medication (ADR 0001).
+- **Notices** (`id`, `user_id`, `source_kind`, `source_value`, `title`, `sentence`, `received_at`, `external_id`, `resolution`, `resolved_at`, `created_at`, `updated_at`).
+- **Watched Sources** (`id`, `user_id`, `kind`, `value`, `label`, `created_at`, `updated_at`).
 
-One row per occurrence the user acted on, or that the sweep judged missed.
+On Android, `RoomToEventStoreMigrator` checks on startup whether legacy `taskrx.db` exists and has not yet been imported. When present, it opens `TaskRxDatabase` through `MIGRATION_1_2`, `MIGRATION_2_3`, and `MIGRATION_3_4` so upgrades from any prior Room schema preserve every row, exports a `LegacySnapshot` into `EventStore.importLegacySnapshotJson`, verifies entity counts, records `legacy_room_user_ids` for `LocalAdoption`, and leaves `taskrx.db` intact on disk.
 
-| Column | Type | Notes |
-|---|---|---|
-| `id` | TEXT PK | UUID v4 generated on device |
-| `reminder_id` | TEXT | FK to `reminders(id)` ON DELETE CASCADE |
-| `user_id` | TEXT | Clerk user ID |
-| `reminder_kind` | TEXT | Denormalized from the parent so adherence filters without a join |
-| `scheduled_time` | INTEGER | Unix ms — the instant this instance occupied |
-| `status` | TEXT | `pending`, `completed`, `snoozed`, `skipped`, `missed` |
-| `completed_at` | INTEGER | Unix ms, nullable |
-| `snoozed_until` | INTEGER | Unix ms, nullable |
-| `snooze_count` | INTEGER | Defaults to 0 |
-| `notes` | TEXT | Optional |
-| `created_at` | INTEGER | Unix ms |
-| `updated_at` | INTEGER | Unix ms |
-| `sync_status` | TEXT | `pending`, `synced`, or `error` |
-| `convex_id` | TEXT | Local↔Convex ID bridge |
+## Relay schema (`apps/relay/src/db.rs`)
 
-`completed` is what a medication-only model would call "taken", and
-`completed_at` is the ingestion timestamp on a medication. Both Kinds share this
-table, and a task is never taken — see ADR 0001. The UI still *displays*
-"Taken" for a medication.
+`taskrx-relay` stores seven tables in SQLite WAL (`relay.db`):
 
-### `sync_queue`
+- `users`: `user_id` PK, normalized `email` UNIQUE, optional X25519 `mailbox_pubkey`, timestamps.
+- `auth_challenges`: `email` PK, SHA-256 `code_hash`, `expires_at` (10 min), `attempts` (max 5).
+- `sessions`: `session_id` PK, `user_id`, `device_id`, `device_name`, SHA-256 `token_hash` UNIQUE, `revoked_at`.
+- `events`: `(user_id, server_seq)` PK, `UNIQUE(user_id, event_id)`, `hlc_wall_ms`, `hlc_counter`, `device_id`, `kind`, `nonce`, `ciphertext`, `created_at`. The relay never decrypts `ciphertext`.
+- `mailbox_watch_senders`: `(user_id, email)` PK for watched-sender routing in the JMAP poller.
+- `mailbox_state`: singleton cursor (`id = 1`) for the Fastmail JMAP mailbox poll.
+- `mailbox_seen_emails`: `(user_id, external_id)` PK preventing duplicate sealed notice emission.
 
-| Column | Type | Notes |
-|---|---|---|
-| `id` | INTEGER PK AUTOINCREMENT | |
-| `entity_type` | TEXT | `reminder`, `reminder_instance`, `watch_source` or `notice` |
-| `entity_id` | TEXT | Local entity ID |
-| `operation` | TEXT | `create`, `update`, or `delete` |
-| `payload` | TEXT | JSON snapshot at enqueue time |
-| `attempts` | INTEGER | Retry counter |
-| `last_error` | TEXT | Last failure message |
-| `created_at` | INTEGER | Unix ms |
-| `dead_letter` | INTEGER | 0 = pending; 1 = terminally failed after MAX_ATTEMPTS. Filtered out of `pending()`; retained for inspection and requeue. |
-
-### `notices`
-
-One row per outside message a watched source admitted.
-
-| Column | Type | Notes |
-|---|---|---|
-| `id` | TEXT PK | UUID v4 on device, or derived from the email id for the mailbox road |
-| `user_id` | TEXT | Clerk user ID |
-| `source_kind` | TEXT | `email`, `app` or `share` |
-| `source_value` | TEXT | Sender address, package name, or the share's own id |
-| `title` | TEXT | The subject line, or the notification's title |
-| `sentence` | TEXT | The kept sentence(s); nullable. The body itself is never stored |
-| `received_at` | INTEGER | Unix ms |
-| `external_id` | TEXT | De-duplication key: JMAP email id, `notification:<pkg>:<key>:<postTime>`, share hash. Nullable |
-| `resolution` | TEXT | `none`, `applied` or `dismissed` |
-| `resolved_at` | INTEGER | Unix ms, nullable |
-| `created_at` | INTEGER | Unix ms |
-| `updated_at` | INTEGER | Unix ms |
-| `sync_status` | TEXT | `pending`, `synced`, or `error` |
-| `convex_id` | TEXT | Local↔Convex ID bridge |
-
-### `watch_sources`
-
-The senders and apps whose notices may be kept at all. A share is never one.
-
-| Column | Type | Notes |
-|---|---|---|
-| `id` | TEXT PK | UUID v4 on device |
-| `user_id` | TEXT | Clerk user ID |
-| `kind` | TEXT | `email` or `app` |
-| `value` | TEXT | Sender address (lower-cased) or package name |
-| `label` | TEXT | Display name |
-| `created_at` | INTEGER | Unix ms |
-| `updated_at` | INTEGER | Unix ms |
-| `sync_status` | TEXT | `pending`, `synced`, or `error` |
-| `convex_id` | TEXT | Local↔Convex ID bridge |
-
-## Convex schema
-
-See `packages/convex/convex/schema.ts`.
-
-- `reminders` mirrors the local `reminders` rows, keyed by `userId`. `pauses` is an optional array of `{from, until?}` windows. `overrides` is an optional array of `{from, to, noticeId?}` (ADR 0013). `noticeRules` is an optional array of `{sourceKind, sourceValue, terms}`. `schedule` is a union, one member of which is `{type: "asNeeded", minGapMinutes, maxPer24h?}` (ADR 0010).
-- `reminderInstances` mirrors the local instance rows, with the parent named by its Convex document id.
-- `notices` holds a notice's narrow retention — source, subject, one to two sentences, received time, de-duplication id, resolution. `by_user_external_id` is the de-duplication lookup, which is why the mailbox poll and the device's intake can share one key.
-- `watchSources` is the gate on what is kept at all, and it syncs *because* the server-side mailbox poll filters by it.
-- `mailboxState` is a single row holding the mailbox poll's cursor. One mailbox for the deployment (D15), so one cursor.
-- Soft deletes use `deletedAt` on Convex; local rows are marked inactive or hard-deleted depending on the flow.
-- The `schedule` validator accepts every variant the device can express — `daily`, `interval`, `weekly`, `monthly` (`daysOfMonth`, 1 to 31), `once`, `none` and `asNeeded` — and rejects malformed payloads.
-
-The functions are TypeScript, the only TypeScript product code in the repo. They are tested with `convex-test` against an in-memory deployment (`npm test`) and deployed to the self-hosted backend with `infra/convex/deploy.sh`.
+Existing Convex deployments can migrate once via `taskrx-relay migrate-convex` (`apps/relay/src/migrate.rs`), which imports `npx convex export` tables (`<table>/documents.jsonl`) or JSON snapshots, maps Convex `_id` references to `localId`, encrypts all events with the user's `TRXK-...` key, verifies counts and `pillsRemaining` parity, and idempotently populates `relay.db` (see `infra/relay/README.md`).
 
 ## Sync implementation
 
-### Push (`PushWorker`)
+### Android (`RelaySyncCoordinator`, `BackgroundPullWorker`, `FireTimeCheck`)
 
-1. Triggered on app foreground and when connectivity returns. One drain runs at a time.
-2. Drains `sync_queue` oldest first, excluding dead-lettered rows.
-3. For each entry, calls the matching Convex mutation with the payload, through `ConvexGateway` (the seam the tests fake).
-4. On success: deletes the queue entry and marks the source row `sync_status = 'synced'`.
-5. On error: increments `attempts`, applies exponential backoff (1s to 30s cap), and after 5 failed attempts marks the source row `sync_status = 'error'` and the queue entry `dead_letter = 1`. A dead-lettered entry is not processed again until it is requeued.
-6. A push refused for want of a token spends no attempt; the app logs in again and retries.
+1. `RelaySyncCoordinator` watches `AuthGateway.status`, `Connectivity.connected`, local writes, and foreground events.
+2. **Push:** reads `EventStore.pendingEventsJson()` and posts batches to `POST /v1/events`, calling `EventStore.markPushedJson` with server `PushAck`s.
+3. **Pull & SSE stream:** pages `GET /v1/events?after=<lastServerSeq>&limit=200`, subscribes to `GET /v1/stream?after=<lastServerSeq>` for real-time `event: delta` pushes with exponential backoff (`backoffMillis`), ingests remote envelopes via `EventStore.ingestRemoteEventsJson`, updates `last_server_seq`, and triggers notification callbacks:
+   - `onNoticesApplied`: surfaces heads-up pings for newly matched notices.
+   - `onScheduleApplied`: re-arms local `AlarmManager` / `WorkManager` horizons.
+   - `onAnswersApplied`: dismisses notifications already answered on another device (`NotificationsModule.dismissAnsweredElsewhere`).
+4. **Mailbox config sync:** pushes the local X25519 `mailbox_pubkey` and normalized watched email addresses via `PUT /v1/mailbox/config`.
+5. **Closed-app sync:** `BackgroundPullWorker` (periodic `WorkManager` job every 15 minutes with network) runs `RelaySyncCoordinator.pullOnce` so desktop edits reach the phone's alarms without opening the app (ADR 0016). `TaskRxApplication.workManagerConfiguration` raises the WorkManager scheduler limit to 50 jobs so Task-Tier work requests never starve the periodic pull.
+6. `core/sync/Badge.kt` derives the `synced | pending | syncing | offline | error` status badge.
 
-The retry policy and the Convex call shapes live in `:core` (`core/sync/Policy.kt`, `core/sync/Push.kt`).
+### Desktop Companion (`taskrx-desktop-service`)
 
-### Pull (`PullSync`)
-
-Live subscriptions to `reminders.list` and `reminderInstances.list` mirror changes into Room. Reminders are applied first and awaited, then each instance resolves its parent through the reminder's `convex_id` before it is written. One coordinator does both halves rather than two independent ones: an instance names its parent by Convex document id, and splitting the halves raced the parent write and stranded the rows it skipped. `core/sync/Badge.kt` derives the `synced | pending | syncing | offline | error` badge.
-
-A pass that writes a Reminder or an Instance re-arms notifications, so an answer from another device disarms its moment here, a snooze of that moment included (the reschedule cancels a snooze once every row at its moment is an answer). A notification already in the shade for such a moment is taken down too (`NotificationsModule.dismissAnsweredElsewhere`), with its batch rebuilt and any stale "take another dose" prompt removed. The subscriptions live only while the process does, so `BackgroundPullWorker` (a WorkManager periodic job, every 15 minutes with a network) pushes what is waiting and pulls once with the app closed (`SyncCoordinator.pullOnce`, `PullSync.once`, bounded at two minutes): edits from the desktop Companion reach the phone's alarms without opening the app (ADR 0016). WorkManager hands the system at most 50 jobs at once (`TaskRxApplication.workManagerConfiguration`; the default of 20 let the Horizon's tasks crowd the pull out while the app was closed), so the default startup initializer is removed in the manifest, and each launch re-registers the pull with `UPDATE`, which hands it to the system again without moving its next run. A pull that cannot run is retried and changes nothing armed; alarms are armed from Room and fire offline either way.
-
-### Conflict resolution (`core/sync/Conflict.kt`)
-
-Two pure functions consumed by both repository upsert paths:
-
-- `shouldApplyRemoteReminder(local, remote, localHasUnpushedChange)`: false when the local row has an edit not yet pushed (the server stamps a Reminder itself when it spends a dose, so a delivery could otherwise overwrite an edit queued offline); otherwise false when `local.updatedAt >= remote.updatedAt` (local wins ties).
-- `shouldApplyRemoteReminderInstance(local, remote, localHasUnpushedChange)`: false when the local row has a change not yet pushed; false when local is `completed` unless the remote is a newer `pending` (an undo, ADR 0008); true when remote is `completed`; true when local is `missed` and remote is `skipped` or `snoozed`, since the server keeps an answer over a sweep verdict (ADR 0018); otherwise last-write-wins with local winning ties.
-
-The server's stamps only move forward: an edit, a supply spend or a refused write stamps after the stored `updatedAt` (and a refusal after the refused write's own), so the device that wrote last always receives the merged row as newer. `PullSync.reapply` re-runs the last delivered pass after each drain, because the server's answer can arrive while the refused or superseded push is still queued.
-
-The truth table, including the safety-critical completed-instance preservation, is covered by `:core` tests and sits under the Kover gate.
+`connection.rs` opens the per-user `EventStore` at `$XDG_DATA_HOME/taskrx/events-<user>.db` immediately upon reading credentials from the OS Secret Service keyring (`service: "taskrx-desktop"`, `account: "relay-session"`). Initial UI snapshots render immediately from SQLite WAL (`< 1 ms`), local user actions commit directly to `EventStore` and update the Qt6 UI immediately, and the background Tokio worker pushes/pulls `/v1/events`, syncs `/v1/mailbox/config`, and streams `/v1/stream` SSE deltas.
 
 ## External notices
 
@@ -257,18 +139,18 @@ Outside messages — a share, an app notification, an email — can *propose* a 
 task. Nothing applies itself; ADR 0014 has the full reasoning and the retention decision.
 
 ```
-   share sheet ─────┐
-   app notification ─┼──▶ NoticeIntake (device) ──▶ notices (Room) ──▶ sync ──▶ notices (Convex)
-   mailbox (JMAP) ───┘            │                                              │
-                                  │ watched? → dedup? → keep a sentence           │ pull
-                                  ▼                                              ▼
+   share sheet ──────┐
+   app notification ─┼──▶ NoticeIntake (device) ──▶ EventStore (e2ee_v1) ──▶ Relay
+   mailbox (JMAP) ───┘            │                                           │
+                                  │ watched? → dedup? → keep a sentence       │ sealed_notice_v1
+                                  ▼                                           ▼ (X25519)
                           Notice + Proposal ──▶ person answers ──▶ OccurrenceOverride
 ```
 
-**The device funnel** (`app/notices/NoticeIntake.kt`) is the one place every road ends. In
+**The device funnel** (`app/notices/NoticeIntake.kt`) is the one place device-captured roads end. In
 order: normalise the source value and check it against `watch_sources`; de-duplicate on
 `external_id`; trim title and body; choose the kept sentence with `core/notices/Intake.kt`;
-write the notice and enqueue a push. When a rule makes a move available, the same heads-up the
+write `NoticeRecorded` to `EventStore`. When a rule makes a move available, the same heads-up the
 pull path posts follows the write, so a notice caught on the phone announces itself exactly as
 a mailbox notice does. It never parses a date — the extractor runs when the
 Proposals screen reads the row, so there is one implementation.
@@ -280,13 +162,14 @@ watched app source. That is the whole reason for the two-step design: an unappro
 notification leaves nothing behind but its name. Android may withhold text, so a notice with a
 title and no date is a normal state.
 
-**The mailbox** (`packages/convex/convex/mailbox.ts`, on a five-minute cron in `crons.ts`) is
-the only road that runs with no phone. It reads `JMAP_TOKEN` from the environment; absent, it
-returns `no_token` and writes nothing. It asks Fastmail for messages received after the
-`mailboxState` cursor (minus a ten-minute overlap), keeps only those from a watched sender,
-and writes one notice per watching person, de-duplicated on the email id. **The server keeps
-at most two spans containing a month name or a digit and does no date parsing** — the Kotlin
-reader stays the only implementation. The body is discarded after the spans are chosen.
+**The mailbox poller** (`apps/relay/src/mailbox.rs`, polling every 5 minutes) is the only road
+that runs with no phone. It reads `JMAP_TOKEN` from the server environment; absent, it returns
+`PollStatus::NoToken` and stores nothing. It asks Fastmail for messages received after
+`mailbox_state.cursor` (minus a ten-minute overlap), keeps only those from a sender in
+`mailbox_watch_senders` (including unwrapped forwarded senders), keeps at most two spans containing
+a month name or digit without parsing dates, discards the body, seals a `DomainEvent::NoticeRecorded`
+envelope to each watching user's X25519 `mailbox_pubkey` via `seal_notice_envelope`, and publishes
+it to the user's SSE stream.
 
 Proposals and the refusals live in `core/notices/Proposal.kt`: a notice may be applied to a
 task by hand or by a rule, a move is an `OccurrenceOverride` (ADR 0013), medications never
@@ -296,8 +179,8 @@ move, and an answered, opened or past-grace occurrence never moves.
 
 ### Scheduling
 
-1. User saves a medication → repo writes to SQLite and enqueues a sync entry.
-2. `NotificationScheduler` reads all active reminders from Room, plus the Instances already Completed or Skipped for a moment still ahead (a dose taken early). Those moments are left out of both desired sets, because the Schedule only predicts moments and cannot know they were answered. Each selection asks for that many extra first, so the budget stays full.
+1. User saves a medication → repo appends to `EventStore` (SQLite WAL) and triggers sync.
+2. `NotificationScheduler` reads all active reminders from `EventStore`, plus the Instances already Completed or Skipped for a moment still ahead (a dose taken early). Those moments are left out of both desired sets, because the Schedule only predicts moments and cannot know they were answered. Each selection asks for that many extra first, so the budget stays full.
 3. Each Tier's desired set is computed from its own budget: `selectMedicationHorizon(reminders, now, 64)` returns the 64 soonest occurrences **across all medication reminders**, and `selectTaskHorizon(reminders, now, 32)` the 32 soonest across all tasks. Both are global rather than per-reminder, so a reminder with a closer next occurrence always displaces one with a farther next occurrence regardless of how many triggers the farther reminder already has. Neither selection sees the other Kind's reminders at all.
 4. **Diff, don't rebuild — in one pass over both Tiers:** read the currently armed ids from both Tiers, compare against the union of the two desired sets:
    - Cancel only the notifications that are in neither desired set.
@@ -305,9 +188,9 @@ move, and an answered, opened or past-grace occurrence never moves.
    - Deterministic IDs `${reminderId}-${scheduledTime}` for a dose and `task-${reminderId}-${scheduledTime}` for a task make the diff safe. The namespaces must stay disjoint: the diff sees both Tiers' armed ids, so a pass that knew about only one Tier would cancel the other's as stale.
    - Idempotent: two consecutive reschedules with unchanged data cancel and create nothing.
 5. A dose is armed with `AlarmManager.setAlarmClock` (`AlarmClockGateway`); see the decision below. A task is armed as a WorkManager `OneTimeWorkRequest` (`WorkRequestGateway`); see ADR 0007. `RearmReceiver` re-arms both Tiers after boot.
-6. When a dose's alarm fires, `AlarmReceiver` first asks the server whether that moment was already answered on another device (`FireTimeCheck`: `reminderInstances:list` at the one instant, this reminder's rows, `isMomentAnswered`), and stays quiet only on that positive answer (ADR 0016). `FireGate` bounds the wait at four seconds and fails open: signed out, no network, a refused or slow server, a store or library that will not load, all post the dose. The bound and the read are per moment, not per dose: Android delivers a process's alarms one at a time, each held until the last receiver finishes, so the doses of one instant share one read of it and one four-second clock, counted from the first alarm (`FireGate.process`; a later dose gets at least `LATE_FLOOR_MS`). The read is kept for 30 seconds, so a snoozed dose firing again for the same instant reads afresh. It goes over Convex's HTTP API (`MomentReader`, `ConvexHttp`) with Clerk's `convex` token, not over the app's Convex connection: Android blocks a background app's network five seconds after it leaves the foreground, so after an idle spell that connection is down and recovers on its own backoff, while one request retried every 250 ms gets through as soon as the alarm lifts the block. A refused token is fetched fresh for the next attempt; every attempt is logged. The check runs in a scope of its own and the wait is what times out, because building the app graph blocks its thread. Before the check starts, the receiver arms a `DoseBackup`: the same spec on the same alarm primitive, 15 seconds out, cancelled once the dose has posted or the server has answered. If the process dies during the check, the backup fires and posts without asking. A "take another dose" prompt posts without asking and arms no backup. Every outcome is logged under `alarm`.
+6. When a dose's alarm fires, `AlarmReceiver` first checks whether that moment was already answered on another device (`FireTimeCheck` calling `GET /v1/events?after=<lastSeq>&limit=200` over `RelayTransport` with the Bearer token, ingesting any new events into `EventStore`, and checking `isMomentAnswered`), and stays quiet only on that positive answer (ADR 0016). `FireGate` bounds the wait at four seconds and fails open: signed out, no network, a refused or slow server, a store or library that will not load, all post the dose. The bound and the read are per moment, not per dose: Android delivers a process's alarms one at a time, each held until the last receiver finishes, so the doses of one instant share one read of it and one four-second clock, counted from the first alarm (`FireGate.process`; a later dose gets at least `LATE_FLOOR_MS`). The read is kept for 30 seconds, so a snoozed dose firing again for the same instant reads afresh. Before the check starts, the receiver arms a `DoseBackup`: the same spec on the same alarm primitive, 15 seconds out, cancelled once the dose has posted or the server has answered. If the process dies during the check, the backup fires and posts without asking. A "take another dose" prompt posts without asking and arms no backup. Every outcome is logged under `alarm`.
 7. When a notification fires and the user taps it, `TapHandler` opens the answer screen with the reminder id and `scheduledTime` (`core/notifications/Tap.kt`). It is Kind-neutral: a task tap lands on the same answer screen, which already speaks both Kinds.
-8. Answering writes a Reminder Instance to SQLite and enqueues sync. Its id is derived from the Occurrence (`core/domain/InstanceId.kt`, ADR 0018), so another device answering the same moment writes the same row; the server refuses a sweep verdict or a fresh mint over an answer and re-stamps the answer it kept, and the coordinator re-runs the last pull pass after each drain so a refused push converges.
+8. Answering writes an `OccurrenceAnswered` event to `EventStore` and triggers sync. Its id is derived from the Occurrence (`core/domain/InstanceId.kt`, ADR 0018), and CRDT projection converges identically across devices.
 
 ### The Today screen
 
@@ -360,9 +243,11 @@ Neither half is allowed to be silent. A `blocking` gap (POST_NOTIFICATIONS refus
 
 ## Testing
 
-- `apps/android/core`: JUnit 5 tests run at `TZ=UTC`, with Kover enforcing 100% line and branch coverage on the gated classes (`./gradlew :core:test :core:koverVerify`). They include the DST cases for `core/time/LocalDay.kt`.
-- `apps/android/app`: JVM unit tests with Robolectric and in-memory Room (`./gradlew :app:testDebugUnitTest`). They cover the reschedule diff and which Tier each Kind is armed through, the push worker, the missed sweep's persistence pass, the Adherence and Refill reads, and the permission gate. They never load the Convex native library.
-- `packages/convex`: `convex-test` cases run against an in-memory deployment (`npm test`), including the schedule validator's variants and the malformed payloads it must reject, and the mailbox poll end to end against a stubbed JMAP endpoint (watched sender stored, unwatched dropped, replayed poll not stored twice, sentence spans chosen without parsing).
+- `packages/core`: pure Rust domain, golden fixture suites (`tests/golden.rs`, 11 domain suites), HLC/crypto/CRDT/fuzz convergence tests (`tests/event_engine.rs`), and contract tests (`cd packages/core && cargo test && cargo clippy --all-targets -- -D warnings`), including DST edge cases (`time/local_day.rs`).
+- `apps/relay`: integration and unit tests covering auth challenge/verify/revoke, event push/pull idempotency, SSE live stream, JMAP mailbox poller sealing, RxNorm proxy, and Convex export migration (`cd apps/relay && cargo test && cargo clippy --all-targets -- -D warnings`).
+- `apps/android/core`: JUnit 5 facade tests run at `TZ=UTC` against the host-built `libtaskrx_core.so` (`:core:buildHostRustCore` + `jna.library.path`), with Kover enforcing 100% line and branch coverage on the Kotlin facade (`./gradlew :core:test :core:koverVerify`, excluding `uniffi.*` generated glue).
+- `apps/android/app`: JVM unit tests with Robolectric (`./gradlew :app:testDebugUnitTest`). They load the host `libtaskrx_core.so` (sharing `uniffi.` and `com.sun.jna.` in the parent JVM classloader via `org.robolectric.packagesToNotAcquire`), verify zero-data-loss v1→v4 Room migrations (`SafeMigrationNoDataLossTest`, `RoomToEventStoreMigratorTest`), `RelaySyncCoordinator` & `RelayHttpClient` loopback HTTP/SSE sync, `MasterKeyStore`, reschedule diff and Tier arming, missed sweep persistence, Adherence/Refill reads, and permission gates.
+- `apps/desktop`: Rust workspace tests + clippy (`cd apps/desktop && cargo test && cargo clippy --all-targets -- -D warnings`) and Qt6 offscreen `ctest` suite (`apps/desktop/qt/bin/test`, plus `qmllint`).
 - `apps/android/scripts/notification-harness.sh`: an adb-driven bash script. `--all` runs the nine local-only cases (killed-app, `setAlarmClock` primitive in use, Doze, exact-alarm-denied fallback, boot reschedule, 30-med stress, weekly schedule, task-Tier delivery, task flood vs dose), `--auth` the signed-in ones, and case 12 is signed-in and excluded from `--all` because it revokes the POST_NOTIFICATIONS grant every other delivery case depends on. Case 14 (`notice_intake`) is signed-in and drives a notice through the real intake: stored, then a duplicate, then a different one stored. It emits JSON to `.omo/evidence/`. See `docs/poc-results.md` for the verdicts and the rig preconditions (the app must be signed out, and cases 3 and 5 need separate invocations because each leaves the keyguard up).
 - The harness deep link `taskrx:///harness/<action>/<id>/<delayMs>/<nonce>` and the code behind it exist only in debug builds (`app/src/debug`). Notifications are local, so the harness works on a fresh install without signing in.
 
@@ -370,28 +255,25 @@ The gate commands are in the README.
 
 ## Security
 
-- Clerk issues JWTs after email-code sign-in. The Convex deployment verifies them and enforces `userId` on all reads and writes.
-- No secrets are committed. Backend secrets live in the server's environment (see `infra/convex`); the app's `CONVEX_URL` and `CLERK_PUBLISHABLE_KEY` come from the ignored `apps/android/local.properties`.
+- **End-to-end encryption (`e2ee_v1` / `sealed_notice_v1`):** All reminders, instances, notices, and watched sources are encrypted client-side with ChaCha20-Poly1305 derived from the user's `TRXK-...` Master Recovery Key before leaving the device. The relay server stores only opaque ciphertext, nonces, and HLC metadata.
+- **Passwordless auth & revocable device tokens:** `taskrx-relay` emails 6-digit single-use verification codes (max 5 attempts, 10-minute TTL) and issues revocable per-device Bearer tokens (`trx_<32B base64url>`) stored as SHA-256 hashes.
+- **Device secret storage:** Android seals the Recovery Key and Relay session in `MasterKeyStore` using a non-exportable `AndroidKeyStore` AES-256-GCM key; Desktop stores credentials in the OS Secret Service keyring (`service: "taskrx-desktop"`, `account: "relay-session"`).
+- No secrets are committed. Relay runtime tokens live in the server environment (see `infra/relay`); Android's `RELAY_URL` comes from the ignored `apps/android/local.properties`.
 - Release builds refuse cleartext HTTP; only the debug manifest allows it.
 - The harness deep link exists only in debug builds, so it is not in a release APK.
-- **Notices put outside sentences in the backend.** A notice's kept sentence syncs like a reminder, so the Convex database and its offsite backups hold it (ADR 0014). The retention is narrow — source, subject, one to two sentences — and the body is discarded before the write.
+- **Notices & sealed envelopes:** Device-side `NoticeIntake` keeps only source, title, and up to two date-bearing sentences before encrypting; the Relay's JMAP poller selects up to two spans, discards the email body, and immediately seals the `NoticeRecorded` event with the user's X25519 `mailbox_pubkey` so zero plaintext notice content is ever written to the relay `events` table.
 - **Notification access is a broad permission.** The listener receives every notification; it stores a package name from each, and reads text only from an app the person approved. The Settings copy says so.
-- **The mailbox token** (`JMAP_TOKEN`) is a deployment-wide environment variable, never in the database, and the poll is a no-op without it. One mailbox serves the whole deployment (D15), which the UI states.
+- **The mailbox token** (`JMAP_TOKEN`) is a deployment-wide environment variable, never in the database, and the poll is a no-op without it.
 
-## Deferred
+## Implemented companion & deferred items
 
-- iOS. `:core` has no Android imports so Kotlin Multiplatform stays possible.
-- The desktop Companion (`apps/desktop`, Rust on Rune) is decided but not built: it shows and
-  answers, never delivers, and keeps data in memory only (ADR 0016); its rules are a Rust port
-  held to `:core` by golden fixtures (ADR 0017); and two writers need an Instance id derived
-  from its Occurrence (ADR 0018), which changes the phone first. The phone also gains a
-  periodic background pull and a fail-open check at alarm time, so a desktop answer or edit
-  reaches its alarms (ADR 0016).
-- A web client.
-- Drug interaction checking.
-- Push notifications (currently local-only; caregiver alerts via FCM deferred).
-- A forward-to-TaskRx email address for notices; the three intake roads cover where notices
-  arrive (ADR 0014). A per-user mailbox, too — this deployment has one mailbox (D15).
+- **Desktop Companion (`apps/desktop`)**: built on `packages/core` (ADR 0016, 0018, 0019, 0020) using `taskrx-desktop-service`, `taskrx-desktop-ffi`, and C++20/Qt6 Quick (`apps/desktop/qt/`). Opens a per-user encrypted SQLite WAL `EventStore` offline-first, syncs over HTTP + SSE with `taskrx-relay`, never delivers notifications, and derives occurrence Instance IDs identically (UUIDv5).
+- **Deferred**:
+  - iOS. Shared domain rules and E2EE event store live in `packages/core` with UniFFI bindings, keeping a future Swift client straightforward.
+  - A web client.
+  - Drug interaction checking.
+  - Push notifications (currently local-only; caregiver alerts via FCM deferred).
+  - A forward-to-TaskRx email address for notices; the three intake roads cover where notices arrive (ADR 0014).
 
 ### Taking a medication as needed
 

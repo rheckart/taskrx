@@ -1,308 +1,505 @@
-//! The signed-in session: the ID token Convex is sent, refreshed before it runs out.
+//! Email-code Relay authentication + client-side E2EE Recovery Key management.
 //!
-//! The Rust Convex client does not report a refused token (ADR 0017), so the desktop reads the
-//! token's `exp` itself and refreshes ahead of it. Refreshes are serialized: Clerk rotates the
-//! refresh token, so two at once would spend the same one and sign the second out.
+//! No rotating refresh tokens: Relay issues long-lived per-device revocable bearer tokens
+//! (`trx_...`), eliminating refresh-token race conditions across devices or restarts.
 
-use std::future::Future;
-use std::pin::Pin;
+use std::fmt;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use super::store::{RefreshStore, StoreError};
-use super::tokens::{self, GrantError, Tokens};
+use serde::{Deserialize, Serialize};
+use taskrx_core::events::{MasterKey, generate_recovery_key};
+
+use super::store::{CredentialStore, Credentials, StoreError};
 use crate::config::Config;
 
-/// A token with less than this left is refreshed before it is handed out.
-pub const REFRESH_MARGIN_MS: i64 = 5 * 60_000;
-
-pub type RefreshFn = Arc<
-    dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<Tokens, GrantError>> + Send>>
-        + Send
-        + Sync,
->;
-pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
+const REVOKE_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SessionError {
-    /// No refresh token, or Clerk refused it: the person signs in again.
-    SignedOut,
-    /// Clerk could not be reached and the token held has run out.
-    Unreachable(String),
+pub struct StartCodeResult {
+    pub expires_in_seconds: u64,
+    pub dev_code: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuthError {
+    InvalidInput(String),
+    InvalidRecoveryKey(String),
+    Rejected(String),
+    Network(String),
     Keyring(String),
 }
 
-impl std::fmt::Display for SessionError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for AuthError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            SessionError::SignedOut => write!(f, "signed out"),
-            SessionError::Unreachable(why) => write!(f, "couldn't reach sign-in: {why}"),
-            SessionError::Keyring(why) => write!(f, "keyring: {why}"),
+            Self::InvalidInput(msg)
+            | Self::InvalidRecoveryKey(msg)
+            | Self::Rejected(msg)
+            | Self::Network(msg) => write!(f, "{msg}"),
+            Self::Keyring(msg) => write!(f, "keyring: {msg}"),
         }
     }
 }
 
-pub struct Session {
-    store: Arc<dyn RefreshStore>,
-    refresh: RefreshFn,
-    clock: Clock,
-    tokens: tokio::sync::Mutex<Option<Tokens>>,
-    /// Whose session this is and when its ID token runs out, readable without waiting.
-    held: Mutex<Option<(String, i64)>>,
+impl std::error::Error for AuthError {}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StartCodeRequest<'a> {
+    email: &'a str,
 }
 
-pub fn wall_clock() -> Clock {
-    Arc::new(|| jiff::Timestamp::now().as_millisecond())
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StartCodeResponse {
+    #[serde(default)]
+    expires_in_seconds: Option<u64>,
+    #[serde(default)]
+    dev_code: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VerifyCodeRequest<'a> {
+    email: &'a str,
+    code: &'a str,
+    device_name: &'a str,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VerifyCodeResponse {
+    token: String,
+    user_id: String,
+    email: String,
+    device_id: String,
+}
+
+#[derive(Deserialize)]
+struct ErrorBody {
+    #[serde(default)]
+    error: Option<String>,
+    #[serde(default)]
+    message: Option<String>,
 }
 
 async fn off_runtime<T: Send + 'static>(
-    store: &Arc<dyn RefreshStore>,
-    call: impl FnOnce(&dyn RefreshStore) -> Result<T, StoreError> + Send + 'static,
-) -> Result<T, SessionError> {
+    store: &Arc<dyn CredentialStore>,
+    call: impl FnOnce(&dyn CredentialStore) -> Result<T, StoreError> + Send + 'static,
+) -> Result<T, AuthError> {
     let store = Arc::clone(store);
     tokio::task::spawn_blocking(move || call(store.as_ref()))
         .await
-        .map_err(|e| SessionError::Keyring(e.to_string()))?
-        .map_err(|e| SessionError::Keyring(e.0))
+        .map_err(|e| AuthError::Keyring(e.to_string()))?
+        .map_err(|e| AuthError::Keyring(e.0))
 }
 
-impl Session {
-    pub fn new(config: Config, http: reqwest::Client, store: Arc<dyn RefreshStore>) -> Session {
-        let refresh: RefreshFn = Arc::new(move |token: String| {
-            let (config, http) = (config.clone(), http.clone());
-            Box::pin(async move { tokens::refresh(&http, &config, &token).await })
-        });
-        Session::with(store, refresh, wall_clock())
+fn extract_error_message(status: reqwest::StatusCode, body: &str) -> String {
+    if let Ok(parsed) = serde_json::from_str::<ErrorBody>(body)
+        && let Some(msg) = parsed.error.or(parsed.message)
+        && !msg.trim().is_empty()
+    {
+        return msg.trim().to_string();
     }
+    let trimmed = body.trim();
+    if !trimmed.is_empty() && trimmed.len() <= 200 {
+        return trimmed.to_string();
+    }
+    format!("Request failed ({status})")
+}
 
-    pub fn with(store: Arc<dyn RefreshStore>, refresh: RefreshFn, clock: Clock) -> Session {
-        Session {
+pub struct RelayAuth {
+    config: Config,
+    http: reqwest::Client,
+    store: Arc<dyn CredentialStore>,
+    held: Mutex<Option<Credentials>>,
+}
+
+impl RelayAuth {
+    pub fn new(config: Config, http: reqwest::Client, store: Arc<dyn CredentialStore>) -> Self {
+        Self {
+            config,
+            http,
             store,
-            refresh,
-            clock,
-            tokens: tokio::sync::Mutex::new(None),
             held: Mutex::new(None),
         }
+    }
+
+    pub fn credentials(&self) -> Option<Credentials> {
+        self.held.lock().expect("auth lock").clone()
     }
 
     pub fn user_id(&self) -> Option<String> {
         self.held
             .lock()
-            .expect("session lock")
+            .expect("auth lock")
             .as_ref()
-            .map(|(u, _)| u.clone())
+            .map(|c| c.user_id.clone())
     }
 
-    pub fn expires_at(&self) -> Option<i64> {
+    pub fn email(&self) -> Option<String> {
         self.held
             .lock()
-            .expect("session lock")
+            .expect("auth lock")
             .as_ref()
-            .map(|h| h.1)
+            .map(|c| c.email.clone())
     }
 
-    fn hold(&self, tokens: Option<&Tokens>) {
-        *self.held.lock().expect("session lock") =
-            tokens.map(|t| (t.user_id.clone(), t.expires_at));
+    pub fn recovery_key(&self) -> Option<String> {
+        self.held
+            .lock()
+            .expect("auth lock")
+            .as_ref()
+            .map(|c| c.recovery_key.clone())
     }
 
-    /// Whether a refresh token is saved: a start that can skip the sign-in screen.
-    pub async fn has_saved(&self) -> Result<bool, SessionError> {
-        Ok(off_runtime(&self.store, |s| s.load()).await?.is_some())
+    /// Loads saved credentials from the keyring (if any) into memory.
+    pub async fn restore(&self) -> Result<Option<Credentials>, AuthError> {
+        let loaded = off_runtime(&self.store, |s| s.load()).await?;
+        if let Some(ref creds) = loaded {
+            MasterKey::from_recovery_key(&creds.recovery_key)
+                .map_err(|e| AuthError::InvalidRecoveryKey(e.to_string()))?;
+        }
+        *self.held.lock().expect("auth lock") = loaded.clone();
+        Ok(loaded)
     }
 
-    /// The end of a sign-in: the new refresh token is saved before the session uses it.
-    pub async fn complete(&self, new: Tokens) -> Result<(), SessionError> {
-        let mut tokens = self.tokens.lock().await;
-        let refresh = new.refresh_token.clone();
-        off_runtime(&self.store, move |s| s.save(&refresh)).await?;
-        self.hold(Some(&new));
-        *tokens = Some(new);
-        Ok(())
+    /// Requests a 6-digit email verification code via `POST {relay_url}/v1/auth/start`.
+    pub async fn start_code(&self, email: &str) -> Result<StartCodeResult, AuthError> {
+        let email = email.trim();
+        if email.is_empty() || !email.contains('@') {
+            return Err(AuthError::InvalidInput(
+                "Enter a valid email address".to_string(),
+            ));
+        }
+
+        let url = format!("{}/v1/auth/start", self.config.relay_url);
+        let resp = self
+            .http
+            .post(&url)
+            .json(&StartCodeRequest { email })
+            .send()
+            .await
+            .map_err(|e| AuthError::Network(format!("Couldn't reach relay: {e}")))?;
+
+        let status = resp.status();
+        let body = resp
+            .text()
+            .await
+            .map_err(|e| AuthError::Network(format!("Failed reading relay response: {e}")))?;
+
+        if status.is_success() {
+            let parsed: StartCodeResponse = serde_json::from_str(&body).map_err(|e| {
+                AuthError::Network(format!("Unexpected auth/start response: {e}"))
+            })?;
+            return Ok(StartCodeResult {
+                expires_in_seconds: parsed.expires_in_seconds.unwrap_or(600),
+                dev_code: parsed.dev_code,
+            });
+        }
+
+        let msg = extract_error_message(status, &body);
+        if status.is_client_error() {
+            Err(AuthError::Rejected(msg))
+        } else {
+            Err(AuthError::Network(msg))
+        }
     }
 
-    pub async fn sign_out(&self) -> Result<(), SessionError> {
-        let mut tokens = self.tokens.lock().await;
-        *tokens = None;
-        self.hold(None);
-        off_runtime(&self.store, |s| s.clear()).await
-    }
+    /// Verifies the 6-digit code via `POST {relay_url}/v1/auth/verify`, validates or generates
+    /// the client-side E2EE Recovery Key, and saves `{ token, user_id, email, device_id, recovery_key }`
+    /// to the keyring.
+    pub async fn verify_code(
+        &self,
+        email: &str,
+        code: &str,
+        optional_recovery_key: Option<&str>,
+    ) -> Result<Credentials, AuthError> {
+        let email = email.trim();
+        if email.is_empty() || !email.contains('@') {
+            return Err(AuthError::InvalidInput(
+                "Enter a valid email address".to_string(),
+            ));
+        }
+        let code_clean: String = code.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+        if code_clean.is_empty() {
+            return Err(AuthError::InvalidInput(
+                "Enter the 6-digit passcode from your email".to_string(),
+            ));
+        }
 
-    /// The ID token to send Convex: the one held while it has [REFRESH_MARGIN_MS] left, else a
-    /// refreshed one. A refused refresh clears the keyring and signs out; an unreachable Clerk
-    /// keeps a token that has not yet run out.
-    pub async fn id_token(&self) -> Result<String, SessionError> {
-        let mut tokens = self.tokens.lock().await;
-        let now = (self.clock)();
-        if let Some(t) = tokens.as_ref()
-            && t.expires_at - now > REFRESH_MARGIN_MS
+        // Validate recovery key locally BEFORE consuming the one-time passcode on the relay.
+        let recovery_key = match optional_recovery_key
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
         {
-            return Ok(t.id_token.clone());
-        }
-        let refresh_token = match tokens.as_ref() {
-            Some(t) => t.refresh_token.clone(),
-            None => off_runtime(&self.store, |s| s.load())
-                .await?
-                .ok_or(SessionError::SignedOut)?,
+            Some(raw) => {
+                let master = MasterKey::from_recovery_key(raw)
+                    .map_err(|e| AuthError::InvalidRecoveryKey(e.to_string()))?;
+                master.to_recovery_key()
+            }
+            None => generate_recovery_key(),
         };
-        match (self.refresh)(refresh_token).await {
-            Ok(new) => {
-                // The old refresh token is spent now, so the new one is held even if the
-                // keyring refuses it: the session goes on and the next start signs in again.
-                let saved = {
-                    let refresh = new.refresh_token.clone();
-                    off_runtime(&self.store, move |s| s.save(&refresh)).await
-                };
-                if let Err(e) = saved {
-                    eprintln!("taskrx: the refreshed sign-in was not saved ({e})");
-                }
-                self.hold(Some(&new));
-                let id = new.id_token.clone();
-                *tokens = Some(new);
-                Ok(id)
-            }
-            Err(GrantError::Refused(_)) => {
-                *tokens = None;
-                self.hold(None);
-                off_runtime(&self.store, |s| s.clear()).await?;
-                Err(SessionError::SignedOut)
-            }
-            Err(GrantError::Unreachable(why)) => match tokens.as_ref() {
-                Some(t) if t.expires_at > now => Ok(t.id_token.clone()),
-                _ => Err(SessionError::Unreachable(why)),
-            },
+
+        let url = format!("{}/v1/auth/verify", self.config.relay_url);
+        let resp = self
+            .http
+            .post(&url)
+            .json(&VerifyCodeRequest {
+                email,
+                code: &code_clean,
+                device_name: "desktop",
+            })
+            .send()
+            .await
+            .map_err(|e| AuthError::Network(format!("Couldn't reach relay: {e}")))?;
+
+        let status = resp.status();
+        let body = resp
+            .text()
+            .await
+            .map_err(|e| AuthError::Network(format!("Failed reading relay response: {e}")))?;
+
+        if !status.is_success() {
+            let msg = extract_error_message(status, &body);
+            return if status.is_client_error() {
+                Err(AuthError::Rejected(msg))
+            } else {
+                Err(AuthError::Network(msg))
+            };
         }
+
+        let verified: VerifyCodeResponse = serde_json::from_str(&body)
+            .map_err(|e| AuthError::Network(format!("Unexpected auth/verify response: {e}")))?;
+
+        let creds = Credentials {
+            token: verified.token,
+            user_id: verified.user_id,
+            email: verified.email,
+            device_id: verified.device_id,
+            recovery_key,
+        };
+        let to_save = creds.clone();
+        off_runtime(&self.store, move |s| s.save(&to_save)).await?;
+        *self.held.lock().expect("auth lock") = Some(creds.clone());
+        Ok(creds)
+    }
+
+    /// Best-effort `POST /v1/auth/revoke` followed by clearing the keyring.
+    /// Never deletes local encrypted `events-*.db`.
+    pub async fn sign_out(&self) -> Result<(), AuthError> {
+        let current = {
+            let held = self.held.lock().expect("auth lock").clone();
+            match held {
+                Some(c) => Some(c),
+                None => off_runtime(&self.store, |s| s.load()).await.ok().flatten(),
+            }
+        };
+        if let Some(creds) = current {
+            let url = format!("{}/v1/auth/revoke", self.config.relay_url);
+            let _ = self
+                .http
+                .post(&url)
+                .bearer_auth(&creds.token)
+                .timeout(REVOKE_TIMEOUT)
+                .json(&serde_json::json!({}))
+                .send()
+                .await;
+        }
+        self.clear_credentials().await
+    }
+
+    /// Clears in-memory and keyring credentials without revoking remotely (e.g., on HTTP 401).
+    pub async fn clear_credentials(&self) -> Result<(), AuthError> {
+        *self.held.lock().expect("auth lock") = None;
+        off_runtime(&self.store, |s| s.clear()).await
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::auth::jwt::unsigned;
     use crate::auth::store::MemoryStore;
-    use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+    use std::path::PathBuf;
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::TcpListener;
 
-    const NOW: i64 = 1_800_000_000_000;
-
-    fn tokens(n: usize, expires_at: i64) -> Tokens {
-        Tokens {
-            id_token: unsigned("user_1", expires_at / 1000),
-            refresh_token: format!("r{n}"),
-            user_id: "user_1".into(),
-            expires_at,
-        }
-    }
-
-    struct Fixture {
-        session: Session,
-        store: Arc<MemoryStore>,
-        clock: Arc<AtomicI64>,
-        calls: Arc<AtomicUsize>,
-    }
-
-    /// A Clerk whose answer is decided by `answer(the refresh token sent, the call's number)`.
-    fn fixture(answer: fn(&str, usize) -> Result<Tokens, GrantError>) -> Fixture {
-        let store = Arc::new(MemoryStore::default());
-        let clock = Arc::new(AtomicI64::new(NOW));
-        let calls = Arc::new(AtomicUsize::new(0));
-        let refresh: RefreshFn = {
-            let calls = Arc::clone(&calls);
-            Arc::new(move |token: String| {
-                let n = calls.fetch_add(1, Ordering::SeqCst) + 1;
-                let result = answer(&token, n);
-                Box::pin(async move { result })
-            })
-        };
-        let session = Session::with(store.clone(), refresh, {
-            let clock = Arc::clone(&clock);
-            Arc::new(move || clock.load(Ordering::SeqCst))
-        });
-        Fixture {
-            session,
-            store,
-            clock,
-            calls,
-        }
-    }
-
-    fn rotating(_: &str, n: usize) -> Result<Tokens, GrantError> {
-        Ok(tokens(n + 1, NOW + 3_600_000 * n as i64))
-    }
-
-    #[tokio::test]
-    async fn nothing_saved_is_signed_out() {
-        let f = fixture(rotating);
-        assert_eq!(f.session.id_token().await, Err(SessionError::SignedOut));
-        assert!(!f.session.has_saved().await.unwrap());
-        assert_eq!(f.calls.load(Ordering::SeqCst), 0);
-    }
-
-    #[tokio::test]
-    async fn a_saved_token_is_refreshed_and_the_rotated_one_replaces_it() {
-        let f = fixture(rotating);
-        f.store.save("r1").unwrap();
-        let first = f.session.id_token().await.unwrap();
-        assert_eq!(f.store.load().unwrap().as_deref(), Some("r2"));
-        assert_eq!(f.session.user_id().as_deref(), Some("user_1"));
-        // Held while it has time left: no second grant.
-        assert_eq!(f.session.id_token().await.unwrap(), first);
-        assert_eq!(f.calls.load(Ordering::SeqCst), 1);
-    }
-
-    #[tokio::test]
-    async fn a_token_near_its_end_is_refreshed_first() {
-        let f = fixture(rotating);
-        f.store.save("r1").unwrap();
-        f.session.id_token().await.unwrap();
-        f.clock
-            .store(NOW + 3_600_000 - REFRESH_MARGIN_MS, Ordering::SeqCst);
-        f.session.id_token().await.unwrap();
-        assert_eq!(f.calls.load(Ordering::SeqCst), 2);
-        assert_eq!(f.store.load().unwrap().as_deref(), Some("r3"));
-    }
-
-    #[tokio::test]
-    async fn a_refused_refresh_signs_out_and_clears_the_keyring() {
-        let f = fixture(|_, _| Err(GrantError::Refused("invalid_grant".into())));
-        f.store.save("r1").unwrap();
-        assert_eq!(f.session.id_token().await, Err(SessionError::SignedOut));
-        assert_eq!(f.store.load().unwrap(), None);
-        assert_eq!(f.session.user_id(), None);
-    }
-
-    #[tokio::test]
-    async fn an_unreachable_clerk_keeps_a_token_still_good() {
-        let f = fixture(|_, n| {
-            if n == 1 {
-                rotating("", 1)
-            } else {
-                Err(GrantError::Unreachable("offline".into()))
+    async fn spawn_mock_auth_server<F, Fut>(handler: F) -> String
+    where
+        F: Fn(String, String, String) -> Fut + Send + Sync + 'static,
+        Fut: std::future::Future<Output = (u16, String)> + Send,
+    {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handler = Arc::new(handler);
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let handler = Arc::clone(&handler);
+                tokio::spawn(async move {
+                    let mut reader = BufReader::new(&mut stream);
+                    let mut request_line = String::new();
+                    if reader.read_line(&mut request_line).await.unwrap_or(0) == 0 {
+                        return;
+                    }
+                    let mut content_len = 0usize;
+                    let mut auth_header = String::new();
+                    loop {
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).await.unwrap_or(0) == 0 {
+                            break;
+                        }
+                        let trimmed = line.trim_end();
+                        if trimmed.is_empty() {
+                            break;
+                        }
+                        if let Some((k, v)) = trimmed.split_once(':') {
+                            if k.eq_ignore_ascii_case("content-length") {
+                                content_len = v.trim().parse().unwrap_or(0);
+                            } else if k.eq_ignore_ascii_case("authorization") {
+                                auth_header = v.trim().to_string();
+                            }
+                        }
+                    }
+                    let mut body_bytes = vec![0u8; content_len];
+                    if content_len > 0 {
+                        let _ = reader.read_exact(&mut body_bytes).await;
+                    }
+                    let body = String::from_utf8_lossy(&body_bytes).to_string();
+                    let (status, resp_body) = handler(request_line, auth_header, body).await;
+                    let reply = format!(
+                        "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                        resp_body.len()
+                    );
+                    let _ = stream.write_all(reply.as_bytes()).await;
+                });
             }
         });
-        f.store.save("r1").unwrap();
-        let held = f.session.id_token().await.unwrap();
-        f.clock.store(NOW + 3_600_000 - 60_000, Ordering::SeqCst);
-        assert_eq!(f.session.id_token().await.unwrap(), held);
-        f.clock.store(NOW + 3_600_000, Ordering::SeqCst);
-        assert!(matches!(
-            f.session.id_token().await,
-            Err(SessionError::Unreachable(_))
-        ));
-        // Nothing was refused, so the saved token stays for when Clerk is back.
-        assert_eq!(f.store.load().unwrap().as_deref(), Some("r2"));
+        format!("http://{addr}")
+    }
+
+    fn auth_for(url: String, store: Arc<dyn CredentialStore>) -> RelayAuth {
+        let cfg = Config {
+            relay_url: url,
+            data_dir: PathBuf::from("/tmp/taskrx-auth-test"),
+        };
+        RelayAuth::new(cfg, reqwest::Client::new(), store)
     }
 
     #[tokio::test]
-    async fn a_sign_in_saves_before_use_and_a_sign_out_forgets() {
-        let f = fixture(rotating);
-        f.session
-            .complete(tokens(7, NOW + 3_600_000))
+    async fn start_verify_restore_and_sign_out_round_trip() {
+        let revoked = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen_verify = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
+        let revoked_c = Arc::clone(&revoked);
+        let seen_c = Arc::clone(&seen_verify);
+
+        let url = spawn_mock_auth_server(move |req_line, auth, body| {
+            let revoked = Arc::clone(&revoked_c);
+            let seen = Arc::clone(&seen_c);
+            async move {
+                if req_line.starts_with("POST /v1/auth/start ") {
+                    (200, r#"{"ok":true,"expiresInSeconds":600,"devCode":"654321"}"#.into())
+                } else if req_line.starts_with("POST /v1/auth/verify ") {
+                    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+                    seen.lock().unwrap().push(v);
+                    (
+                        200,
+                        r#"{"token":"trx_tok1","userId":"usr_1","email":"a@b.com","deviceId":"dev_d1"}"#
+                            .into(),
+                    )
+                } else if req_line.starts_with("POST /v1/auth/revoke ") {
+                    revoked.lock().unwrap().push(auth);
+                    (200, r#"{"ok":true}"#.into())
+                } else {
+                    (404, r#"{"error":"not found"}"#.into())
+                }
+            }
+        })
+        .await;
+
+        let store = Arc::new(MemoryStore::default());
+        let auth = auth_for(url.clone(), store.clone());
+
+        let start = auth.start_code(" a@b.com ").await.unwrap();
+        assert_eq!(start.expires_in_seconds, 600);
+        assert_eq!(start.dev_code.as_deref(), Some("654321"));
+
+        // Invalid recovery key fails BEFORE hitting /v1/auth/verify.
+        let bad = auth
+            .verify_code("a@b.com", "654321", Some("TRXK-INVALID"))
+            .await
+            .unwrap_err();
+        assert!(matches!(bad, AuthError::InvalidRecoveryKey(_)));
+        assert!(seen_verify.lock().unwrap().is_empty());
+
+        // Blank recovery key generates a fresh valid TRXK key.
+        let creds = auth.verify_code("a@b.com", "654 321", None).await.unwrap();
+        assert_eq!(creds.user_id, "usr_1");
+        assert_eq!(creds.device_id, "dev_d1");
+        assert!(MasterKey::from_recovery_key(&creds.recovery_key).is_ok());
+        assert_eq!(
+            seen_verify.lock().unwrap()[0],
+            serde_json::json!({"email":"a@b.com","code":"654321","deviceName":"desktop"})
+        );
+
+        // Fresh RelayAuth instance restores saved session from store.
+        let auth2 = auth_for(url, store.clone());
+        let restored = auth2.restore().await.unwrap().unwrap();
+        assert_eq!(restored, creds);
+        assert_eq!(auth2.user_id().as_deref(), Some("usr_1"));
+
+        // Sign out revokes bearer token and clears store.
+        auth2.sign_out().await.unwrap();
+        assert_eq!(
+            revoked.lock().unwrap().as_slice(),
+            &["Bearer trx_tok1".to_string()]
+        );
+        assert_eq!(store.load().unwrap(), None);
+        assert_eq!(auth2.user_id(), None);
+    }
+
+    #[tokio::test]
+    async fn verify_with_existing_recovery_key_normalizes_and_keeps_it() {
+        let url = spawn_mock_auth_server(|req_line, _, _| async move {
+            if req_line.starts_with("POST /v1/auth/verify ") {
+                (
+                    200,
+                    r#"{"token":"trx_t2","userId":"usr_2","email":"x@y.com","deviceId":"dev_2"}"#
+                        .into(),
+                )
+            } else {
+                (400, r#"{"error":"bad"}"#.into())
+            }
+        })
+        .await;
+
+        let store = Arc::new(MemoryStore::default());
+        let auth = auth_for(url, store);
+        let canonical = generate_recovery_key();
+        let messy = canonical.to_lowercase().replace('-', " ");
+        let creds = auth
+            .verify_code("x@y.com", "111222", Some(&messy))
             .await
             .unwrap();
-        assert_eq!(f.store.load().unwrap().as_deref(), Some("r7"));
-        assert!(f.session.id_token().await.is_ok());
-        assert_eq!(f.calls.load(Ordering::SeqCst), 0);
-        f.session.sign_out().await.unwrap();
-        assert_eq!(f.store.load().unwrap(), None);
-        assert_eq!(f.session.id_token().await, Err(SessionError::SignedOut));
+        assert_eq!(creds.recovery_key, canonical);
+    }
+
+    #[tokio::test]
+    async fn sign_out_succeeds_even_when_relay_is_offline() {
+        let store = Arc::new(MemoryStore::default());
+        store
+            .save(&Credentials {
+                token: "trx_t".into(),
+                user_id: "u".into(),
+                email: "u@e.com".into(),
+                device_id: "d".into(),
+                recovery_key: generate_recovery_key(),
+            })
+            .unwrap();
+        // Port 1 is unreachable immediately.
+        let auth = auth_for("http://127.0.0.1:1".into(), store.clone());
+        auth.restore().await.unwrap();
+        auth.sign_out().await.unwrap();
+        assert_eq!(store.load().unwrap(), None);
     }
 }

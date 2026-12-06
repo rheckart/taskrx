@@ -95,7 +95,7 @@ import com.taskrx.mobile.ui.today.TodayViewModel
  * The app shell: one activity, one NavHost, a top bar, and the toast. Mirrors the Expo
  * `(app)` stack.
  *
- * With a Clerk key configured, a signed-out person sees the sign-in / sign-up screens and
+ * With a Relay server configured, a signed-out person sees the sign-in / sign-up screens and
  * nothing else; signed in, the day. Without one the app is local-only. Whose data is shown is
  * `AppContainer.session` (see `Session`).
  *
@@ -110,7 +110,7 @@ fun TaskRxApp(
     shareIntake: ShareIntake = remember { ShareIntake() },
 ) {
     val status by container.auth.status.collectAsState()
-    // A build with no Clerk key has no sign-in and runs local-only, as the Expo app did.
+    // A build with no RELAY_URL has no sign-in and runs local-only.
     when {
         !container.auth.configured || status is AuthStatus.SignedIn -> AppShell(container, status is AuthStatus.SignedIn, shareIntake, modifier)
         status == AuthStatus.Loading -> TaskRxTheme { Centered { CircularProgressIndicator() } }
@@ -131,6 +131,7 @@ private fun AuthScreen(auth: AuthGateway, modifier: Modifier) {
             onVerify = vm::verify,
             onChangeEmail = vm::changeEmail,
             onMode = vm::switchMode,
+            onRecoveryKey = vm::setRecoveryKey,
         ),
         modifier,
     )
@@ -229,6 +230,7 @@ private fun AppShell(
 @Composable
 private fun AppNavHost(container: AppContainer, navController: NavController) {
     val host = navController as androidx.navigation.NavHostController
+    val syncVersion = container.sync?.syncVersion?.collectAsState()?.value ?: 0L
 
     /** Back to the day, wherever the person came from: the timeline is where both Kinds live. */
     fun backToToday() {
@@ -237,7 +239,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
 
     NavHost(host, startDestination = Routes.TODAY) {
         composable(Routes.TODAY) {
-            val vm = viewModel<TodayViewModel>(factory = viewModelFactory { initializer { TodayViewModel(container) } })
+            val vm = screenViewModel { TodayViewModel(container) }
             val state by vm.state.collectAsState()
             val permission by container.notifications.permissions.state.collectAsState()
 
@@ -245,6 +247,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             // Instance and comes back, and a first-composition read would show the row
             // still pending. This also picks up rows a background pull merged meanwhile.
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+            RefreshOnSync(syncVersion) { vm.refresh() }
 
             TodayContent(
                 state = state,
@@ -322,6 +325,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             val state by vm.state.collectAsState()
             val snoozeMinutes by container.settings.snoozeMinutes.collectAsState()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+            RefreshOnSync(syncVersion) { vm.refresh() }
             SettingsContent(
                 snoozeMinutes = snoozeMinutes,
                 onSnoozeMinutes = container.settings::setSnoozeMinutes,
@@ -344,6 +348,17 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
                 onOpenListenerSettings = vm::openListenerSettings,
                 seenApps = state.seenApps,
                 onApproveSeenApp = { vm.approveSeenApp(it) },
+                syncConfigured = state.syncConfigured,
+                recoveryKey = state.recoveryKey,
+                onRecoveryKeyCopied = vm::onRecoveryKeyCopied,
+                importingKey = state.importingKey,
+                onStartImportKey = vm::startImportRecoveryKey,
+                onCancelImportKey = vm::cancelImportRecoveryKey,
+                importKeyInput = state.importKeyInput,
+                onImportKeyInput = vm::setImportRecoveryKeyInput,
+                importKeyError = state.importKeyError,
+                importBusy = state.importBusy,
+                onSubmitImportKey = vm::importRecoveryKey,
             )
         }
 
@@ -351,6 +366,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             val vm = screenViewModel { NoticesViewModel(container) }
             val state by vm.state.collectAsState()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+            RefreshOnSync(syncVersion) { vm.refresh() }
             NoticesContent(
                 state = state,
                 onRefresh = { vm.refresh(pulled = true) },
@@ -442,6 +458,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             val vm = screenViewModel { BacklogViewModel(container) }
             val state by vm.state.collectAsState()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+            RefreshOnSync(syncVersion) { vm.refresh() }
             BacklogContent(
                 state,
                 BacklogActions(
@@ -457,6 +474,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             val vm = screenViewModel { CatchUpViewModel(container) }
             val state by vm.state.collectAsState()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+            RefreshOnSync(syncVersion) { vm.refresh() }
             CatchUpContent(
                 state = state,
                 onRefresh = { vm.refresh(pulled = true) },
@@ -469,6 +487,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             val vm = screenViewModel { HistoryViewModel(container) }
             val state by vm.state.collectAsState()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+            RefreshOnSync(syncVersion) { vm.refresh() }
             HistoryContent(state, onRefresh = { vm.refresh(pulled = true) }, now = container.clock())
         }
 
@@ -476,13 +495,14 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             val vm = screenViewModel { SyncProblemsViewModel(container) }
             val state by vm.state.collectAsState()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
-            SyncProblemsContent(state, onRetry = vm::retry)
+            SyncProblemsContent(state, onSyncNow = vm::syncNow)
         }
 
         composable(Routes.REMINDERS) {
             val vm = screenViewModel { RemindersViewModel(container) }
             val state by vm.state.collectAsState()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+            RefreshOnSync(syncVersion) { vm.refresh() }
             RemindersContent(
                 state,
                 RemindersActions(
@@ -515,6 +535,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             val vm = screenViewModel { AdherenceViewModel(container) }
             val state by vm.state.collectAsState()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+            RefreshOnSync(syncVersion) { vm.refresh() }
             AdherenceContent(state, onRefresh = { vm.refresh(pulled = true) })
         }
 
@@ -535,13 +556,16 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             val vm = screenViewModel { SuppliesViewModel(container) }
             val state by vm.state.collectAsState()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+            RefreshOnSync(syncVersion) { vm.refresh() }
             SuppliesContent(
                 state,
                 SuppliesActions(
                     onRefresh = { vm.refresh(pulled = true) },
                     onSort = vm::sortBy,
                     onEdit = vm::edit,
+                    onEditMode = vm::setEditMode,
                     onCancelEdit = vm::cancelEdit,
+                    onCollectRefill = { id, added -> vm.collectRefill(id, added) },
                     onSave = { id, draft -> vm.saveSupply(id, draft) },
                     onOpenBacklog = { host.navigate(Routes.BACKLOG) },
                     onRecordDose = { medication, hour, minute -> vm.recordDose(medication, hour, minute) },
@@ -579,6 +603,16 @@ private fun NewReminder(
     NewReminderContent(state, vm, now = container.clock::invoke)
 }
 
+
+@Composable
+private fun RefreshOnSync(
+    syncVersion: Long,
+    onRefresh: () -> Unit,
+) {
+    LaunchedEffect(syncVersion) {
+        if (syncVersion > 0L) onRefresh()
+    }
+}
 
 /** A ViewModel scoped to the destination it is created in, built by [create]. */
 @Composable

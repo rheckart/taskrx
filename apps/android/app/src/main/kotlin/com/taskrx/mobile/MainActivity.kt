@@ -38,7 +38,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         // Makes the local user durable so the boot receiver re-arms for them before anyone
-        // has signed in; signing in replaces it with the Clerk user (see Session).
+        // has signed in; signing in replaces it with the Relay user id (see Session).
         container.session.start()
         // A launch link only runs on a fresh start: a recreated activity (process death, rotation)
         // is handed the ORIGINAL intent again, and replaying a harness write would run it twice.

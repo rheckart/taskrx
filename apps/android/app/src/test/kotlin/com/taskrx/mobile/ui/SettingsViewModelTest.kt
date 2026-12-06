@@ -119,4 +119,27 @@ class SettingsViewModelTest {
             assertEquals("com.example.waste", source.value)
             assertTrue(vm.state.value.seenApps.isEmpty())
         }
+
+    @Test
+    fun `importRecoveryKey validates blank input, surfaces invalid keys, and updates recoveryKey when valid`() =
+        withUi(NOW) {
+            val freshKey = com.taskrx.core.events.RecoveryKeys.generate()
+            val vm = SettingsViewModel(container)
+            vm.startImportRecoveryKey()
+            assertTrue(vm.state.value.importingKey)
+
+            vm.importRecoveryKey().join()
+            assertEquals("Enter your recovery key.", vm.state.value.importKeyError)
+
+            vm.setImportRecoveryKeyInput("bad-key")
+            vm.importRecoveryKey().join()
+            assertTrue(vm.state.value.importKeyError != null)
+            assertTrue(vm.state.value.importingKey)
+
+            vm.setImportRecoveryKeyInput(freshKey)
+            vm.importRecoveryKey().join()
+            assertFalse(vm.state.value.importingKey)
+            assertEquals(freshKey, vm.state.value.recoveryKey)
+            assertEquals(freshKey, container.keyStore.recoveryKey())
+        }
 }

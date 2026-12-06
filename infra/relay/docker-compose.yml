@@ -1,0 +1,29 @@
+# Local development TaskRx E2EE relay + Fastmail JMAP mailbox poller.
+name: taskrx-relay-dev
+
+services:
+  relay:
+    build:
+      context: ../..
+      dockerfile: infra/relay/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${RELAY_PORT:-8080}:8080"
+    environment:
+      RELAY_LISTEN_ADDR: 0.0.0.0:8080
+      RELAY_DB_PATH: /data/relay.db
+      RELAY_ALLOWED_EMAILS: ${RELAY_ALLOWED_EMAILS:-}
+      RELAY_DEV_ECHO_CODE: ${RELAY_DEV_ECHO_CODE:-1}
+      JMAP_TOKEN: ${JMAP_TOKEN:-}
+      AUTH_JMAP_TOKEN: ${AUTH_JMAP_TOKEN:-}
+      AUTH_FROM_EMAIL: ${AUTH_FROM_EMAIL:-}
+    volumes:
+      - relay_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/health || exit 1"]
+      interval: 10s
+      timeout: 3s
+      start_period: 5s
+
+volumes:
+  relay_data:

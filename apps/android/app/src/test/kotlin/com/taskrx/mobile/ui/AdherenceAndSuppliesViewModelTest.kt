@@ -12,6 +12,7 @@ import com.taskrx.mobile.ui.adherence.AdherenceViewModel
 import com.taskrx.mobile.ui.components.ToastKind
 import com.taskrx.mobile.ui.supplies.SuppliesViewModel
 import com.taskrx.mobile.ui.supplies.SupplyDraft
+import com.taskrx.mobile.ui.supplies.SupplyEditMode
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -62,7 +63,7 @@ class AdherenceViewModelTest {
             val vm = AdherenceViewModel(container)
             vm.refresh().join()
             assertNotNull(vm.state.value.reading)
-            database.openHelper.writableDatabase.execSQL("DROP TABLE reminder_instances")
+            breakStore()
 
             vm.refresh(pulled = true).join()
 
@@ -140,6 +141,121 @@ class SuppliesViewModelTest {
         }
 
     @Test
+    fun `collecting a refill adds received amount to current supply, emits only SupplySet, retires warning and toasts`() =
+        withUi(sevenAm) {
+            medication(3.0)
+            val vm = SuppliesViewModel(container)
+            vm.refresh().join()
+            vm.edit("med")
+            val beforeRefill = pendingEventCount()
+
+            vm.collectRefill("med", 30.0).join()
+
+            val state = vm.state.value
+            assertNull(state.editingId)
+            assertEquals(listOf("Refill Atorvastatin"), state.retired)
+            assertEquals(emptyList(), container.reminders.list(USER, ReminderKind.Task))
+            val updated = container.reminders.get("med")!!
+            assertEquals(33.0, updated.pillsRemaining)
+            assertEquals(1.0, updated.pillsPerDose)
+            assertEquals(7, updated.refillReminderDays)
+            assertEquals("Added 30 — 33 remaining", container.toaster.current.value?.message)
+            // SupplySet for the refill + ReminderFieldUpdated retiring the Backlog warning.
+            assertEquals(beforeRefill + 2, pendingEventCount())
+        }
+
+    @Test
+    fun `collecting a refill without a standing warning emits only one SupplySet event`() =
+        withUi(sevenAm) {
+            medication(30.0)
+            val vm = SuppliesViewModel(container)
+            vm.refresh().join()
+            val beforeRefill = pendingEventCount()
+
+            vm.collectRefill("med", 30.0).join()
+
+            assertEquals(beforeRefill + 1, pendingEventCount())
+            assertEquals(60.0, container.reminders.get("med")!!.pillsRemaining)
+        }
+
+    @Test
+    fun `collecting a refill starts from zero when supply was not recorded`() =
+        withUi(sevenAm) {
+            medication(pills = null, perDose = 1.0)
+            val vm = SuppliesViewModel(container)
+            vm.refresh().join()
+
+            vm.collectRefill("med", 30.0).join()
+
+            assertEquals(30.0, container.reminders.get("med")!!.pillsRemaining)
+            assertEquals("Added 30 — 30 remaining", container.toaster.current.value?.message)
+        }
+
+    @Test
+    fun `collecting a refill adds onto the freshest stored count after a dose is recorded`() =
+        withUi(sevenAm) {
+            val med = medication(30.0)
+            val vm = recordingVm()
+            vm.refresh().join()
+            vm.edit("med")
+            vm.recordDose(med, 7, 30).join()
+
+            vm.collectRefill("med", 30.0).join()
+
+            assertEquals(59.0, container.reminders.get("med")!!.pillsRemaining)
+        }
+
+    @Test
+    fun `collecting a zero or negative refill shows an error toast and writes nothing`() =
+        withUi(sevenAm) {
+            medication(30.0)
+            val vm = SuppliesViewModel(container)
+            vm.refresh().join()
+            val initialPending = pendingEventCount()
+
+            vm.collectRefill("med", 0.0).join()
+            assertEquals(ToastKind.Error, container.toaster.current.value?.kind)
+            assertEquals("Enter an amount greater than 0", container.toaster.current.value?.message)
+
+            vm.collectRefill("med", -5.0).join()
+            assertEquals(ToastKind.Error, container.toaster.current.value?.kind)
+            assertEquals(initialPending, pendingEventCount())
+            assertEquals(30.0, container.reminders.get("med")!!.pillsRemaining)
+        }
+
+    @Test
+    fun `a refill that cannot be saved is a toast and the screen stays up`() =
+        withUi(sevenAm) {
+            medication(30.0)
+            val vm = SuppliesViewModel(container)
+            vm.refresh().join()
+            breakStore()
+
+            vm.collectRefill("med", 30.0).join()
+
+            assertEquals(ToastKind.Error, container.toaster.current.value?.kind)
+            assertNull(vm.state.value.error)
+            assertEquals(1, vm.state.value.rows.size)
+        }
+
+    @Test
+    fun `edit mode defaults to Refill and can be opened on or switched to Details`() =
+        withUi(sevenAm) {
+            medication(30.0)
+            val vm = SuppliesViewModel(container)
+            vm.refresh().join()
+
+            vm.edit("med")
+            assertEquals(SupplyEditMode.Refill, vm.state.value.editMode)
+
+            vm.setEditMode(SupplyEditMode.Details)
+            assertEquals(SupplyEditMode.Details, vm.state.value.editMode)
+
+            vm.edit("med", SupplyEditMode.Details)
+            assertEquals(SupplyEditMode.Details, vm.state.value.editMode)
+        }
+
+    @Test
     fun `clearing a box clears the stored value`() =
         withUi(sevenAm) {
             medication(30.0)
@@ -161,13 +277,15 @@ class SuppliesViewModelTest {
             val vm = SuppliesViewModel(container)
             vm.refresh().join()
 
+            val initialPending = pendingEventCount()
             vm.saveSupply("med", SupplyDraft(30.0, 1.0, 14)).join()
-            val untouched = container.syncQueue.pending().map { kotlinx.serialization.json.Json.parseToJsonElement(it.payload) }.last()
-            assertEquals(kotlinx.serialization.json.JsonNull, (untouched as kotlinx.serialization.json.JsonObject)["pillsRemaining"])
+            // Only ReminderFieldUpdated, no SupplySet event when count was untouched.
+            assertEquals(initialPending + 1, pendingEventCount())
 
             vm.saveSupply("med", SupplyDraft(60.0, 1.0, 14)).join()
-            val typed = container.syncQueue.pending().map { kotlinx.serialization.json.Json.parseToJsonElement(it.payload) }.last()
-            assertEquals("60.0", (typed as kotlinx.serialization.json.JsonObject)["pillsRemaining"].toString())
+            // ReminderFieldUpdated + SupplySet when explicitly changed.
+            assertEquals(initialPending + 3, pendingEventCount())
+            assertEquals(60.0, container.reminders.get("med")!!.pillsRemaining)
         }
 
     @Test
@@ -190,7 +308,7 @@ class SuppliesViewModelTest {
             medication(30.0)
             val vm = SuppliesViewModel(container)
             vm.refresh().join()
-            database.openHelper.writableDatabase.execSQL("ALTER TABLE reminders RENAME TO reminders_gone")
+            breakStore()
 
             vm.saveSupply("med", SupplyDraft(5.0, 1.0, 7)).join()
 
@@ -271,7 +389,7 @@ class SuppliesViewModelTest {
             val logged = mutableListOf<String>()
             val vm = recordingVm(logged)
             vm.refresh().join()
-            database.openHelper.writableDatabase.execSQL("ALTER TABLE reminder_instances RENAME TO instances_gone")
+            breakStore()
 
             vm.recordDose(med, 7, 30).join()
 
@@ -284,7 +402,7 @@ class SuppliesViewModelTest {
     fun `a read that fails is shown`() =
         withUi(sevenAm) {
             val vm = SuppliesViewModel(container)
-            database.openHelper.writableDatabase.execSQL("DROP TABLE reminders")
+            breakStore()
 
             vm.refresh(pulled = true).join()
 

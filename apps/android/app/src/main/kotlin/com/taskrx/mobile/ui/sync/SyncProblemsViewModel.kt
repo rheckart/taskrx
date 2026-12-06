@@ -2,53 +2,95 @@ package com.taskrx.mobile.ui.sync
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.taskrx.core.sync.SyncBadge
 import com.taskrx.mobile.AppContainer
-import com.taskrx.mobile.sync.StuckChange
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class SyncProblemsState(
-    val items: List<StuckChange> = emptyList(),
+    val pendingCount: Long = 0L,
+    val lastError: String? = null,
+    val badge: SyncBadge = SyncBadge.Synced,
     val loading: Boolean = true,
-    val retrying: Boolean = false,
-    val error: String? = null,
+    val syncing: Boolean = false,
 )
 
-/** The changes the sync gave up on, and the one action on them: send them again. */
+/** Shows pending encrypted events and any recent Relay sync error, with manual retry. */
 class SyncProblemsViewModel(private val app: AppContainer) : ViewModel() {
     private val mutable = MutableStateFlow(SyncProblemsState())
     val state: StateFlow<SyncProblemsState> = mutable
 
+    init {
+        val sync = app.sync
+        if (sync != null) {
+            viewModelScope.launch {
+                combine(sync.pendingCount, sync.lastError, sync.badge) { pending, err, badge ->
+                    Triple(pending, err, badge)
+                }.collect { (pending, err, badge) ->
+                    mutable.update {
+                        it.copy(
+                            pendingCount = pending,
+                            lastError = err,
+                            badge = badge,
+                            loading = false,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     fun refresh(): Job =
         viewModelScope.launch {
             try {
-                mutable.update { it.copy(items = app.stuckChanges.list(), error = null) }
+                val pending = app.sync?.pendingCount?.value ?: app.eventStore.pendingCount()
+                val err = app.sync?.lastError?.value
+                val badge = app.sync?.badge?.value ?: SyncBadge.Synced
+                mutable.update {
+                    it.copy(
+                        pendingCount = pending,
+                        lastError = err,
+                        badge = badge,
+                        loading = false,
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                mutable.update { it.copy(error = e.message ?: "Unknown error") }
-            } finally {
-                mutable.update { it.copy(loading = false) }
+                mutable.update {
+                    it.copy(lastError = e.message ?: "Unknown error", loading = false)
+                }
             }
         }
 
-    /** Puts every stuck change back to waiting; the sync coordinator sees the queue grow and sends them. */
-    fun retry(): Job =
+    fun syncNow(): Job =
         viewModelScope.launch {
-            mutable.update { it.copy(retrying = true) }
+            mutable.update { it.copy(syncing = true) }
             try {
-                app.stuckChanges.retryAll()
-                mutable.update { it.copy(items = app.stuckChanges.list(), error = null) }
+                val sync = app.sync
+                if (sync != null) {
+                    sync.syncNow()
+                    mutable.update {
+                        it.copy(
+                            pendingCount = sync.pendingCount.value,
+                            lastError = sync.lastError.value,
+                            badge = sync.badge.value,
+                        )
+                    }
+                } else {
+                    mutable.update { it.copy(pendingCount = app.eventStore.pendingCount(), lastError = null) }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                mutable.update { it.copy(error = e.message ?: "Unknown error") }
+                mutable.update { it.copy(lastError = e.message ?: "Sync failed") }
             } finally {
-                mutable.update { it.copy(retrying = false) }
+                mutable.update { it.copy(syncing = false) }
             }
         }
 }

@@ -49,8 +49,9 @@ import com.taskrx.mobile.ui.search.SearchStatus
 import com.taskrx.mobile.ui.supplies.SuppliesActions
 import com.taskrx.mobile.ui.supplies.SuppliesContent
 import com.taskrx.mobile.ui.supplies.SuppliesState
-import com.taskrx.mobile.ui.supplies.SupplySort
 import com.taskrx.mobile.ui.supplies.SupplyDraft
+import com.taskrx.mobile.ui.supplies.SupplyEditMode
+import com.taskrx.mobile.ui.supplies.SupplySort
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.test.Test
@@ -379,6 +380,7 @@ class ListScreensTest {
 
     private class SupplyCalls {
         val log = mutableListOf<String>()
+        var refilled: Pair<String, Double>? = null
         var saved: SupplyDraft? = null
         var recorded: Triple<String, Int, Int>? = null
 
@@ -386,8 +388,13 @@ class ListScreensTest {
             SuppliesActions(
                 onRefresh = { log += "refresh" },
                 onSort = { log += "sort:${it.label}" },
-                onEdit = { log += "edit:$it" },
+                onEdit = { id, mode -> log += "edit:$id:${mode.name}" },
+                onEditMode = { mode -> log += "mode:${mode.name}" },
                 onCancelEdit = { log += "cancel" },
+                onCollectRefill = { id, added ->
+                    log += "refill:$id"
+                    refilled = id to added
+                },
                 onSave = { id, draft ->
                     log += "save:$id"
                     saved = draft
@@ -523,10 +530,10 @@ class ListScreensTest {
     }
 
     @Test
-    fun `collecting a refill opens the editor with the default said out loud, and saves what was typed`() {
+    fun `supply details mode opens with the default said out loud, and saves what was typed`() {
         val calls = SupplyCalls()
         val med = reminder("m", "Atorvastatin", pills = 3.0, perDose = 1.0)
-        supplies(SuppliesState(rows = listOf(row(med)), editingId = "m", loading = false), calls)
+        supplies(SuppliesState(rows = listOf(row(med)), editingId = "m", editMode = SupplyEditMode.Details, loading = false), calls)
 
         compose.onNodeWithText("Blank means 7 days.").assertExists()
         compose.onNodeWithText("Save").performClick()
@@ -539,7 +546,7 @@ class ListScreensTest {
     fun `a negative number of days is saved as none`() {
         val calls = SupplyCalls()
         val med = reminder("m", "Atorvastatin", pills = 3.0, perDose = 1.0)
-        supplies(SuppliesState(rows = listOf(row(med)), editingId = "m", loading = false), calls)
+        supplies(SuppliesState(rows = listOf(row(med)), editingId = "m", editMode = SupplyEditMode.Details, loading = false), calls)
 
         compose.onNode(hasText("7") and hasSetTextAction()).performTextReplacement("-3")
         compose.onNodeWithText("Save").performClick()
@@ -564,8 +571,75 @@ class ListScreensTest {
 
         compose.onNodeWithText("I collected a refill").performClick()
 
-        assertEquals(listOf("edit:m"), calls.log)
+        assertEquals(listOf("edit:m:Refill"), calls.log)
         compose.onAllNodesWithText("Blank means", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun `a closed row without a dose size offers Set up supply and opens Details`() {
+        val calls = SupplyCalls()
+        val med = reminder("m", "Atorvastatin", pills = 3.0, perDose = null)
+        supplies(SuppliesState(rows = listOf(row(med)), loading = false), calls)
+
+        compose.onNodeWithText("Set up supply").performClick()
+
+        assertEquals(listOf("edit:m:Details"), calls.log)
+    }
+
+    @Test
+    fun `refill mode shows current supply, calculates the new total live, and submits the received amount`() {
+        val calls = SupplyCalls()
+        val med = reminder("m", "Atorvastatin", pills = 3.0, perDose = 1.0)
+        supplies(SuppliesState(rows = listOf(row(med)), editingId = "m", editMode = SupplyEditMode.Refill, loading = false), calls)
+
+        compose.onNodeWithText("Currently on hand: 3").assertExists()
+        compose.onNodeWithText("Add refill").assertIsNotEnabled()
+
+        compose.onNode(hasSetTextAction()).performTextReplacement("30")
+        compose.onNodeWithText("3 + 30 = 33 remaining").assertExists()
+        compose.onNodeWithText("33 days left", substring = true).assertExists()
+        compose.onNodeWithText("Add refill").assertIsEnabled().performClick()
+
+        assertEquals(listOf("refill:m"), calls.log)
+        assertEquals("m" to 30.0, calls.refilled)
+    }
+
+    @Test
+    fun `quick refill preset chips fill the amount and preview the new total`() {
+        val calls = SupplyCalls()
+        val med = reminder("m", "Atorvastatin", pills = 4.0, perDose = 1.0)
+        supplies(SuppliesState(rows = listOf(row(med)), editingId = "m", editMode = SupplyEditMode.Refill, loading = false), calls)
+
+        compose.onNodeWithText("+60").performClick()
+        compose.onNodeWithText("4 + 60 = 64 remaining").assertExists()
+        compose.onNodeWithText("Add refill").assertIsEnabled().performClick()
+
+        assertEquals("m" to 60.0, calls.refilled)
+    }
+
+    @Test
+    fun `refill mode rejects zero or negative input and disables Add refill`() {
+        val med = reminder("m", "Atorvastatin", pills = 3.0, perDose = 1.0)
+        supplies(SuppliesState(rows = listOf(row(med)), editingId = "m", editMode = SupplyEditMode.Refill, loading = false))
+
+        compose.onNode(hasSetTextAction()).performTextReplacement("0")
+        compose.onNodeWithText("Enter an amount greater than 0.").assertExists()
+        compose.onNodeWithText("Add refill").assertIsNotEnabled()
+
+        compose.onNode(hasSetTextAction()).performTextReplacement("-5")
+        compose.onNodeWithText("Enter an amount greater than 0.").assertExists()
+        compose.onNodeWithText("Add refill").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `switching from Refill to Supply details dispatches mode change`() {
+        val calls = SupplyCalls()
+        val med = reminder("m", "Atorvastatin", pills = 3.0, perDose = 1.0)
+        supplies(SuppliesState(rows = listOf(row(med)), editingId = "m", editMode = SupplyEditMode.Refill, loading = false), calls)
+
+        compose.onNodeWithText("Supply details").performClick()
+
+        assertEquals(listOf("mode:Details"), calls.log)
     }
 
     @Test

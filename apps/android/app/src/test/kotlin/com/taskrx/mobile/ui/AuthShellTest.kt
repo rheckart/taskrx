@@ -7,51 +7,52 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
-import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
+import com.taskrx.core.events.EventStore
+import com.taskrx.core.events.RecoveryKeys
 import com.taskrx.core.sync.SyncBadge
 import com.taskrx.mobile.AppContainer
 import com.taskrx.mobile.auth.AuthStatus
 import com.taskrx.mobile.auth.FakeAuth
-import com.taskrx.mobile.data.db.TaskRxDatabase
+import com.taskrx.mobile.data.MasterKeyStore
 import com.taskrx.mobile.sync.FakeConnectivity
-import com.taskrx.mobile.sync.FakeGateway
+import com.taskrx.mobile.sync.FakeRelayTransport
 import com.taskrx.mobile.ui.components.syncBadgeDescription
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Rule
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.shadows.ShadowAlarmManager
 
-/** The sign-in gate and the header badge, over a real container with a fake Clerk. */
+/** The sign-in gate and the header badge, over a real container with a fake auth/relay. */
 @RunWith(RobolectricTestRunner::class)
 class AuthShellTest {
     @get:Rule val compose = createComposeRule()
 
-    private lateinit var database: TaskRxDatabase
+    private lateinit var eventStore: EventStore
     private lateinit var auth: FakeAuth
-    private val ready = MutableStateFlow(false)
 
     private fun container(configured: Boolean = true, initial: AuthStatus = AuthStatus.SignedOut): AppContainer {
         auth = FakeAuth(configured = configured, initial = initial)
+        val relay = FakeRelayTransport().apply { closeSseOnEmpty = true }
         return AppContainer(
             ApplicationProvider.getApplicationContext(),
-            database,
+            initialEventStore = eventStore,
+            keyStore = MasterKeyStore.inMemory { "test-device" },
             auth = auth,
-            remote = AppContainer.Remote(FakeGateway(), ready, FakeConnectivity()),
+            remote = AppContainer.Remote(relay, FakeConnectivity(), tokenProvider = { "tok" }),
         )
     }
 
     @BeforeTest
     fun setUp() {
-        database = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), TaskRxDatabase::class.java).allowMainThreadQueries().build()
+        eventStore = EventStore.openInMemory(RecoveryKeys.generate(), "test-device")
         WorkManagerTestInitHelper.initializeTestWorkManager(
             ApplicationProvider.getApplicationContext<Application>(),
             Configuration.Builder().setExecutor(SynchronousExecutor()).setTaskExecutor(SynchronousExecutor()).build(),
@@ -60,7 +61,7 @@ class AuthShellTest {
     }
 
     @AfterTest
-    fun tearDown() = database.close()
+    fun tearDown() = eventStore.close()
 
     private fun awaitText(text: String, substring: Boolean = false) =
         compose.waitUntil(10_000) { compose.onAllNodesWithText(text, substring = substring).fetchSemanticsNodes().isNotEmpty() }

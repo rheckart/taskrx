@@ -325,13 +325,13 @@ class AnswerViewModelTest {
             val vm = vm()
             vm.load("med", NINE).join()
             vm.complete().join()
-            val queued = container.syncQueue.pending().size
+            val queued = pendingEventCount()
 
             vm.skip().join()
             vm.complete().join()
 
             assertEquals(InstanceStatus.Completed, stored().single().status)
-            assertEquals(queued, container.syncQueue.pending().size)
+            assertEquals(queued, pendingEventCount())
             assertEquals(1, toasts.shown.size)
         }
 
@@ -341,7 +341,7 @@ class AnswerViewModelTest {
             reminder("med", schedule = dailyTimes(listOf("09:00")), createdAt = NOW - 10 * DAY)
             val vm = vm()
             vm.load("med", NINE).join()
-            database.openHelper.writableDatabase.execSQL("DROP TABLE reminder_instances")
+            breakStore()
 
             vm.complete().join()
 
@@ -359,7 +359,7 @@ class AnswerViewModelTest {
             reminder("med", schedule = dailyTimes(listOf("09:00")), createdAt = NOW - 10 * DAY)
             val vm = vm()
             vm.load("med", NINE).join()
-            database.openHelper.writableDatabase.execSQL("DROP TABLE reminder_instances")
+            breakStore()
 
             vm.skip().join()
             vm.snooze().join()
@@ -391,7 +391,7 @@ class AnswerViewModelTest {
     fun `a load that throws becomes a message`() =
         withUi(NOW) {
             reminder("med", schedule = dailyTimes(listOf("09:00")), createdAt = NOW - 10 * DAY)
-            database.openHelper.writableDatabase.execSQL("DROP TABLE reminder_instances")
+            breakStore()
             val vm = vm()
 
             vm.load("med", NINE).join()

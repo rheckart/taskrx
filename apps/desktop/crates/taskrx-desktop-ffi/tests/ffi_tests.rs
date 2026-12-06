@@ -1,0 +1,810 @@
+use std::ffi::{CStr, CString, c_void};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use serde_json::{Value, json};
+use taskrx_core::domain::{InstanceStatus, NoticeResolution, Priority, ReminderKind, ScheduleTimes};
+use taskrx_core::events::{LegacyReminder, LegacySnapshot, MasterKey, generate_recovery_key};
+use taskrx_desktop_ffi::host::{Backend, SceneBackend, WriteOutcome};
+use taskrx_desktop_ffi::scenes::SCENE_NAMES;
+use taskrx_desktop_ffi::state::SETTLE_MS;
+use taskrx_desktop_ffi::{
+    TaskRxApp, taskrx_app_dispatch_json, taskrx_app_free, taskrx_app_list_scenes_json,
+    taskrx_app_load_scene, taskrx_app_new, taskrx_app_set_notify, taskrx_app_snapshot_json,
+    taskrx_app_tick, taskrx_string_free,
+};
+use taskrx_desktop_service::connection::Event;
+use taskrx_desktop_service::writes::WriteAction;
+
+struct RecordingBackend {
+    inner: Arc<SceneBackend>,
+    writes: Mutex<Vec<Vec<WriteAction>>>,
+    auth_calls: Mutex<Vec<String>>,
+}
+
+impl RecordingBackend {
+    fn from_snapshot(snap: LegacySnapshot, now: i64) -> Arc<Self> {
+        let rk = generate_recovery_key();
+        let (inner, _) =
+            SceneBackend::from_snapshot("user_scene", "alex@example.com", rk, &snap, now).unwrap();
+        Arc::new(Self {
+            inner,
+            writes: Mutex::new(Vec::new()),
+            auth_calls: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn take_writes(&self) -> Vec<Vec<WriteAction>> {
+        std::mem::take(&mut *self.writes.lock().unwrap())
+    }
+
+    fn take_auth_calls(&self) -> Vec<String> {
+        std::mem::take(&mut *self.auth_calls.lock().unwrap())
+    }
+}
+
+impl Backend for RecordingBackend {
+    fn user_id(&self) -> Option<String> {
+        self.inner.user_id()
+    }
+
+    fn user_email(&self) -> Option<String> {
+        self.inner.user_email()
+    }
+
+    fn recovery_key(&self) -> Option<String> {
+        self.inner.recovery_key()
+    }
+
+    fn write(&self, writes: Vec<WriteAction>, now: i64) -> Result<WriteOutcome, String> {
+        self.writes.lock().unwrap().push(writes.clone());
+        self.inner.write(writes, now)
+    }
+
+    fn send_code(&self, email: String) {
+        self.auth_calls.lock().unwrap().push(format!("send_code:{email}"));
+    }
+
+    fn verify_code(&self, email: String, code: String, recovery_key: Option<String>) {
+        self.auth_calls.lock().unwrap().push(format!(
+            "verify_code:{email}:{code}:{}",
+            recovery_key.unwrap_or_default()
+        ));
+    }
+
+    fn cancel_sign_in(&self) {
+        self.auth_calls.lock().unwrap().push("cancel_sign_in".into());
+    }
+
+    fn sign_out(&self) {
+        self.auth_calls.lock().unwrap().push("sign_out".into());
+    }
+
+    fn disconnect(&self) {}
+    fn sync_now(&self) {}
+}
+
+unsafe fn take_c_string(ptr: *mut std::ffi::c_char) -> String {
+    assert!(!ptr.is_null(), "expected non-null C string");
+    let s = unsafe { CStr::from_ptr(ptr) }.to_str().unwrap().to_string();
+    unsafe { taskrx_string_free(ptr) };
+    s
+}
+
+unsafe fn snapshot(app: *mut TaskRxApp) -> Value {
+    let raw = unsafe { take_c_string(taskrx_app_snapshot_json(app)) };
+    serde_json::from_str(&raw).expect("valid snapshot JSON")
+}
+
+unsafe fn dispatch(app: *mut TaskRxApp, action: Value) {
+    let c = CString::new(action.to_string()).unwrap();
+    unsafe { taskrx_app_dispatch_json(app, c.as_ptr()) };
+}
+
+unsafe fn load_scene(app: *mut TaskRxApp, name: &str) -> bool {
+    let c = CString::new(name).unwrap();
+    unsafe { taskrx_app_load_scene(app, c.as_ptr()) }
+}
+
+unsafe fn attach_recording(app: *mut TaskRxApp, snapshot: LegacySnapshot, now: i64) -> Arc<RecordingBackend> {
+    let backend = RecordingBackend::from_snapshot(snapshot, now);
+    let app_ref = unsafe { &*app };
+    let initial_data =
+        taskrx_desktop_service::data::Data::from_store(&backend.inner.store, "user_scene").unwrap();
+    let mut guard = app_ref.inner.state.lock().unwrap();
+    guard.backend = Some(Arc::clone(&backend) as Arc<dyn Backend>);
+    guard.data = Some(initial_data);
+    guard.pending_count = 0;
+    backend
+}
+
+unsafe fn emit_event(app: *mut TaskRxApp, event: Event) {
+    let app_ref = unsafe { &*app };
+    app_ref.inner.update(|s| s.on_event(event));
+}
+
+#[test]
+fn c_abi_null_safety_and_notify_callback_without_deadlock() {
+    unsafe {
+        taskrx_app_free(std::ptr::null_mut());
+        taskrx_string_free(std::ptr::null_mut());
+        taskrx_app_tick(std::ptr::null_mut());
+        taskrx_app_dispatch_json(std::ptr::null_mut(), std::ptr::null());
+        assert!(taskrx_app_snapshot_json(std::ptr::null_mut()).is_null());
+        assert!(!taskrx_app_load_scene(std::ptr::null_mut(), std::ptr::null()));
+
+        let app = taskrx_app_new();
+        assert!(!app.is_null());
+        assert!(!taskrx_app_load_scene(app, std::ptr::null()));
+        assert!(!load_scene(app, "does-not-exist"));
+
+        struct Ctx {
+            app: *mut TaskRxApp,
+            calls: AtomicUsize,
+        }
+        unsafe extern "C" fn on_notify(user_data: *mut c_void) {
+            let ctx = unsafe { &*(user_data as *const Ctx) };
+            ctx.calls.fetch_add(1, Ordering::SeqCst);
+            let snap = unsafe { snapshot(ctx.app) };
+            assert!(snap.get("phase").is_some());
+        }
+
+        let ctx = Box::new(Ctx {
+            app,
+            calls: AtomicUsize::new(0),
+        });
+        let ctx_ptr = &*ctx as *const Ctx as *mut c_void;
+        taskrx_app_set_notify(app, Some(on_notify), ctx_ptr);
+
+        assert!(load_scene(app, "day"));
+        assert_eq!(ctx.calls.load(Ordering::SeqCst), 1);
+
+        let bad = CString::new("{not valid").unwrap();
+        taskrx_app_dispatch_json(app, bad.as_ptr());
+        assert_eq!(ctx.calls.load(Ordering::SeqCst), 2);
+        let snap = snapshot(app);
+        assert_eq!(snap["toast"]["failed"], true);
+
+        taskrx_app_set_notify(app, None, std::ptr::null_mut());
+        taskrx_app_free(app);
+    }
+}
+
+#[test]
+fn list_scenes_and_all_14_scenes_load_with_valid_snapshots() {
+    unsafe {
+        let list_raw = take_c_string(taskrx_app_list_scenes_json());
+        let list: Vec<String> = serde_json::from_str(&list_raw).unwrap();
+        assert_eq!(list.len(), 14);
+        for name in SCENE_NAMES {
+            assert!(list.contains(&name.to_string()), "missing scene {name}");
+        }
+
+        let app = taskrx_app_new();
+        for name in &list {
+            assert!(load_scene(app, name), "failed to load {name}");
+            let snap = snapshot(app);
+            assert!(snap["now_ms"].is_i64(), "{name}: now_ms");
+            assert!(snap["zone"].is_string(), "{name}: zone");
+            assert!(snap["add"].is_object(), "{name}: add");
+            assert!(snap["auth"].is_object(), "{name}: auth");
+        }
+
+        assert!(load_scene(app, "day"));
+        let day = snapshot(app);
+        assert_eq!(day["phase"], "signed_in");
+        assert_eq!(day["connected"], true);
+        assert_eq!(day["pending_count"], 0);
+        assert_eq!(day["has_data"], true);
+        assert_eq!(day["user_email"], "alex@example.com");
+        assert!(MasterKey::from_recovery_key(day["recovery_key"].as_str().unwrap()).is_ok());
+        assert_eq!(day["screen"], "today");
+        assert_eq!(day["today"]["tab"], "medication");
+        assert_eq!(day["today"]["hide_done"], true);
+        assert_eq!(day["today"]["as_needed"].as_array().unwrap().len(), 1);
+        assert_eq!(day["badges"]["backlog"], 2);
+        assert_eq!(day["badges"]["proposals"], 2);
+        assert!(day["badges"]["catch_up"].as_u64().unwrap() > 0);
+        assert!(day["today"]["medications"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["is_next"] == true));
+
+        assert!(load_scene(app, "all"));
+        let all = snapshot(app);
+        assert_eq!(all["today"]["hide_done"], false);
+        assert!(
+            all["today"]["medications"].as_array().unwrap().len()
+                > day["today"]["medications"].as_array().unwrap().len()
+        );
+
+        assert!(load_scene(app, "tasks"));
+        let tasks = snapshot(app);
+        assert_eq!(tasks["today"]["tab"], "task");
+        assert!(!tasks["today"]["overdue"].as_array().unwrap().is_empty());
+
+        assert!(load_scene(app, "catch-up"));
+        let cu = snapshot(app);
+        assert_eq!(cu["screen"], "catch_up");
+        assert!(!cu["catch_up"]["days"].as_array().unwrap().is_empty());
+
+        assert!(load_scene(app, "backlog"));
+        let bl = snapshot(app);
+        assert_eq!(bl["screen"], "backlog");
+        assert_eq!(bl["backlog"]["items"].as_array().unwrap().len(), 2);
+        assert!(bl["backlog"]["timing"].is_null());
+
+        assert!(load_scene(app, "backlog-again"));
+        let ba = snapshot(app);
+        assert!(
+            ba["backlog"]["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|i| i["reminder_id"] == "r8" && i["confirm_again"] == true)
+        );
+
+        assert!(load_scene(app, "backlog-time"));
+        let bt = snapshot(app);
+        assert_eq!(bt["backlog"]["timing"]["reminder_id"], "r7");
+        assert_eq!(bt["backlog"]["timing"]["kind"], "weekly");
+        assert_eq!(bt["backlog"]["timing"]["reading_valid"], true);
+
+        assert!(load_scene(app, "backlog-as-needed"));
+        let ban = snapshot(app);
+        assert_eq!(ban["backlog"]["timing"]["reminder_id"], "r8");
+        assert_eq!(ban["backlog"]["timing"]["kind"], "as_needed");
+        assert_eq!(ban["backlog"]["timing"]["gap"], "4");
+
+        assert!(load_scene(app, "today-taken"));
+        let tt = snapshot(app);
+        assert_eq!(tt["today"]["as_needed"][0]["take_label"], "Take again");
+        assert_eq!(tt["today"]["as_needed"][0]["can_undo_recent"], true);
+
+        assert!(load_scene(app, "notices"));
+        let notices = snapshot(app);
+        assert_eq!(notices["screen"], "proposals");
+        assert_eq!(notices["proposals"]["notices"].as_array().unwrap().len(), 2);
+
+        assert!(load_scene(app, "add"));
+        let add = snapshot(app);
+        assert_eq!(add["screen"], "add");
+        assert_eq!(add["add"]["has_reading"], true);
+        assert_eq!(add["add"]["understood"], true);
+        assert_eq!(add["add"]["kind"], "medication");
+        assert_eq!(add["add"]["name"], "Amoxicillin");
+        assert_eq!(add["add"]["dosage"], "500mg");
+        assert_eq!(add["add"]["can_save"], true);
+
+        assert!(load_scene(app, "reminders"));
+        let rem = snapshot(app);
+        assert_eq!(rem["screen"], "reminders");
+        assert_eq!(rem["reminders"]["items"].as_array().unwrap().len(), 8);
+
+        assert!(load_scene(app, "signed-out"));
+        let so = snapshot(app);
+        assert_eq!(so["phase"], "signed_out");
+        assert_eq!(so["has_data"], false);
+        assert_eq!(so["connected"], false);
+
+        assert!(load_scene(app, "offline"));
+        let off = snapshot(app);
+        assert_eq!(off["phase"], "signed_in");
+        assert_eq!(off["connected"], false);
+        assert_eq!(off["pending_count"], 0);
+        assert_eq!(
+            off["connection_status"],
+            "Offline — changes save locally and sync when reconnected"
+        );
+
+        taskrx_app_free(app);
+    }
+}
+
+#[test]
+fn offline_first_writes_apply_immediately_and_track_pending_count() {
+    unsafe {
+        let app = taskrx_app_new();
+        assert!(load_scene(app, "offline"));
+        let off = snapshot(app);
+        assert_eq!(off["connected"], false);
+        assert_eq!(off["pending_count"], 0);
+
+        let vit_d = off["today"]["medications"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["reminder_id"] == "r2")
+            .unwrap()
+            .clone();
+
+        // Answer offline -> succeeds immediately in <1ms, updates toast & pending_count!
+        dispatch(
+            app,
+            json!({
+                "type": "answer",
+                "reminder_id": "r2",
+                "scheduled_time_ms": vit_d["scheduled_time_ms"],
+                "action": "take"
+            }),
+        );
+        let after_one = snapshot(app);
+        assert_eq!(after_one["toast"]["text"], "Vitamin D taken");
+        assert_eq!(after_one["toast"]["failed"], false);
+        assert_eq!(after_one["pending_count"], 1);
+        assert_eq!(
+            after_one["connection_status"],
+            "Offline — 1 pending change will sync when reconnected"
+        );
+
+        // Create a reminder offline -> immediately saved, returns to Today, pending_count=2.
+        dispatch(app, json!({ "type": "switch_screen", "screen": "add" }));
+        dispatch(
+            app,
+            json!({ "type": "parse_phrase", "phrase": "Aspirin 81mg daily at 9am" }),
+        );
+        dispatch(app, json!({ "type": "save_add" }));
+        let after_two = snapshot(app);
+        assert_eq!(after_two["screen"], "today");
+        assert_eq!(after_two["toast"]["text"], "Aspirin added");
+        assert_eq!(after_two["pending_count"], 2);
+        assert_eq!(
+            after_two["connection_status"],
+            "Offline — 2 pending changes will sync when reconnected"
+        );
+
+        taskrx_app_free(app);
+    }
+}
+
+#[test]
+fn auth_actions_update_state_validate_recovery_key_and_delegate_to_backend() {
+    unsafe {
+        let app = taskrx_app_new();
+        assert!(load_scene(app, "signed-out"));
+        let backend = RecordingBackend::from_snapshot(LegacySnapshot::default(), 1000);
+        {
+            let app_ref = &*app;
+            app_ref.inner.state.lock().unwrap().backend =
+                Some(Arc::clone(&backend) as Arc<dyn Backend>);
+        }
+
+        dispatch(
+            app,
+            json!({ "type": "set_auth_field", "field": "email", "value": "alex@example.com" }),
+        );
+        dispatch(app, json!({ "type": "send_code" }));
+        assert_eq!(
+            backend.take_auth_calls(),
+            vec!["send_code:alex@example.com".to_string()]
+        );
+        assert_eq!(snapshot(app)["auth"]["busy"], true);
+
+        // Simulate code sent response.
+        {
+            let app_ref = &*app;
+            app_ref.inner.update(|s| {
+                s.auth.busy = false;
+                s.auth.code_sent = true;
+            });
+        }
+
+        // Bad recovery key fails locally before hitting backend.
+        dispatch(
+            app,
+            json!({ "type": "set_auth_field", "field": "code", "value": "123456" }),
+        );
+        dispatch(
+            app,
+            json!({ "type": "set_auth_field", "field": "recovery_key", "value": "TRXK-BAD" }),
+        );
+        dispatch(app, json!({ "type": "verify_code" }));
+        assert!(backend.take_auth_calls().is_empty());
+        assert!(snapshot(app)["auth"]["problem"].is_string());
+
+        // Valid recovery key delegates to backend.verify_code.
+        let valid_rk = generate_recovery_key();
+        dispatch(
+            app,
+            json!({ "type": "set_auth_field", "field": "recovery_key", "value": valid_rk }),
+        );
+        dispatch(app, json!({ "type": "verify_code" }));
+        let calls = backend.take_auth_calls();
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0].starts_with("verify_code:alex@example.com:123456:TRXK-"));
+
+        // change_email cancels auth and returns to step 1.
+        dispatch(app, json!({ "type": "change_email" }));
+        assert_eq!(backend.take_auth_calls(), vec!["cancel_sign_in".to_string()]);
+        assert_eq!(snapshot(app)["auth"]["code_sent"], false);
+        assert_eq!(snapshot(app)["auth"]["code"], "");
+
+        // copy_recovery_key emits toast when signed in.
+        assert!(load_scene(app, "day"));
+        dispatch(app, json!({ "type": "copy_recovery_key" }));
+        assert_eq!(snapshot(app)["toast"]["text"], "Recovery key copied");
+
+        taskrx_app_free(app);
+    }
+}
+
+#[test]
+fn dispatch_switch_screen_answer_and_batch_answer_round_trips() {
+    unsafe {
+        let app = taskrx_app_new();
+        assert!(load_scene(app, "day"));
+
+        dispatch(app, json!({ "type": "switch_screen", "screen": "backlog" }));
+        assert_eq!(snapshot(app)["screen"], "backlog");
+        dispatch(app, json!({ "type": "switch_screen", "screen": "today" }));
+        assert_eq!(snapshot(app)["screen"], "today");
+
+        dispatch(app, json!({ "type": "switch_tab", "tab": "task" }));
+        assert_eq!(snapshot(app)["today"]["tab"], "task");
+        dispatch(app, json!({ "type": "switch_tab", "tab": "medication" }));
+        dispatch(app, json!({ "type": "change_day", "delta": -1 }));
+        assert_eq!(snapshot(app)["today"]["day_offset"], -1);
+        assert_eq!(snapshot(app)["today"]["day_heading"], "Yesterday");
+        assert_eq!(snapshot(app)["today"]["can_go_next_day"], true);
+        dispatch(app, json!({ "type": "change_day", "delta": 1 }));
+        assert_eq!(snapshot(app)["today"]["day_offset"], 0);
+
+        dispatch(app, json!({ "type": "toggle_hide_done" }));
+        assert_eq!(snapshot(app)["today"]["hide_done"], false);
+        dispatch(app, json!({ "type": "toggle_hide_done" }));
+        assert_eq!(snapshot(app)["today"]["hide_done"], true);
+
+        // Answer Vitamin D 09:00 -> immediately applied and removed from pending medications.
+        let snap = snapshot(app);
+        let vit_d = snap["today"]["medications"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["reminder_id"] == "r2")
+            .unwrap()
+            .clone();
+        dispatch(
+            app,
+            json!({
+                "type": "answer",
+                "reminder_id": "r2",
+                "scheduled_time_ms": vit_d["scheduled_time_ms"],
+                "action": "take"
+            }),
+        );
+        assert_eq!(snapshot(app)["toast"]["text"], "Vitamin D taken");
+        assert!(
+            snapshot(app)["today"]["medications"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|r| r["reminder_id"] != "r2")
+        );
+        dispatch(app, json!({ "type": "dismiss_toast" }));
+        assert!(snapshot(app)["toast"].is_null());
+
+        // Batch answer: two daily medications sharing 09:00.
+        let base_now = snapshot(app)["now_ms"].as_i64().unwrap();
+        let batch_snap_seed = LegacySnapshot {
+            reminders: vec![
+                LegacyReminder {
+                    id: "m1".into(),
+                    user_id: "user_scene".into(),
+                    kind: ReminderKind::Medication,
+                    name: "Aspirin".into(),
+                    rxcui: None,
+                    dosage: None,
+                    instructions: None,
+                    schedule: ScheduleTimes::Daily {
+                        times: vec!["09:00".into()],
+                    },
+                    priority: Priority::Normal,
+                    tags: Vec::new(),
+                    pills_remaining: None,
+                    pills_per_dose: None,
+                    refill_reminder_days: None,
+                    caregiver_ids: Vec::new(),
+                    active: true,
+                    created_at: 1_793_000_000_000,
+                    updated_at: 1_793_000_000_000,
+                    pauses: Vec::new(),
+                    overrides: Vec::new(),
+                    notice_rules: Vec::new(),
+                },
+                LegacyReminder {
+                    id: "m2".into(),
+                    user_id: "user_scene".into(),
+                    kind: ReminderKind::Medication,
+                    name: "Zinc".into(),
+                    rxcui: None,
+                    dosage: None,
+                    instructions: None,
+                    schedule: ScheduleTimes::Daily {
+                        times: vec!["09:00".into()],
+                    },
+                    priority: Priority::Normal,
+                    tags: Vec::new(),
+                    pills_remaining: None,
+                    pills_per_dose: None,
+                    refill_reminder_days: None,
+                    caregiver_ids: Vec::new(),
+                    active: true,
+                    created_at: 1_793_000_000_000,
+                    updated_at: 1_793_000_000_000,
+                    pauses: Vec::new(),
+                    overrides: Vec::new(),
+                    notice_rules: Vec::new(),
+                },
+            ],
+            ..LegacySnapshot::default()
+        };
+        let backend = attach_recording(app, batch_snap_seed, base_now);
+        let batch_snap = snapshot(app);
+        let slots = batch_snap["today"]["batch_slots"].as_array().unwrap();
+        assert_eq!(slots.len(), 1);
+        assert_eq!(slots[0]["title"], "2 doses due");
+        assert_eq!(slots[0]["body"], "Aspirin, Zinc");
+        let slot_ms = slots[0]["scheduled_time_ms"].as_i64().unwrap();
+
+        dispatch(
+            app,
+            json!({
+                "type": "batch_answer",
+                "scheduled_time_ms": slot_ms,
+                "action": "take"
+            }),
+        );
+        let batch_writes = backend.take_writes();
+        assert_eq!(batch_writes.len(), 1);
+        assert_eq!(batch_writes[0].len(), 2);
+        assert_eq!(snapshot(app)["toast"]["text"], "2 taken");
+        assert_eq!(snapshot(app)["toast"]["failed"], false);
+        assert!(snapshot(app)["today"]["batch_slots"].as_array().unwrap().is_empty());
+
+        taskrx_app_free(app);
+    }
+}
+
+#[test]
+fn dispatch_parse_phrase_timing_pause_resume_stop_and_proposals() {
+    unsafe {
+        let app = taskrx_app_new();
+        assert!(load_scene(app, "day"));
+
+        // 1. parse_phrase -> save_add
+        dispatch(app, json!({ "type": "switch_screen", "screen": "add" }));
+        dispatch(
+            app,
+            json!({ "type": "parse_phrase", "phrase": "Ibuprofen 400mg every day at 8am" }),
+        );
+        let add_snap = snapshot(app);
+        assert_eq!(add_snap["add"]["understood"], true);
+        assert_eq!(add_snap["add"]["name"], "Ibuprofen");
+        assert_eq!(add_snap["add"]["dosage"], "400mg");
+        assert_eq!(add_snap["add"]["can_save"], true);
+
+        dispatch(app, json!({ "type": "save_add" }));
+        let after_save = snapshot(app);
+        assert_eq!(after_save["screen"], "today");
+        assert_eq!(after_save["toast"]["text"], "Ibuprofen added");
+        assert_eq!(after_save["add"]["has_reading"], false);
+
+        // 2. toggle_timing -> set_timing_kind -> toggle_timing_day -> set_timing_field -> commit_timing
+        dispatch(app, json!({ "type": "switch_screen", "screen": "backlog" }));
+        dispatch(app, json!({ "type": "toggle_timing", "reminder_id": "r7" }));
+        assert_eq!(snapshot(app)["backlog"]["timing"]["reminder_id"], "r7");
+        dispatch(app, json!({ "type": "set_timing_kind", "kind": "weekly" }));
+        dispatch(app, json!({ "type": "toggle_timing_day", "day": 6 }));
+        dispatch(
+            app,
+            json!({ "type": "set_timing_field", "field": "times", "value": "8:00 AM" }),
+        );
+        assert_eq!(snapshot(app)["backlog"]["timing"]["reading_valid"], true);
+        dispatch(app, json!({ "type": "commit_timing" }));
+        assert!(snapshot(app)["backlog"]["timing"].is_null());
+        assert_eq!(
+            snapshot(app)["toast"]["text"],
+            "Call the pharmacy about refills moved to your timeline"
+        );
+        assert_eq!(snapshot(app)["backlog"]["items"].as_array().unwrap().len(), 1);
+
+        // 3. pause / resume / stop (press-twice confirmation on stop)
+        dispatch(app, json!({ "type": "switch_screen", "screen": "reminders" }));
+        dispatch(app, json!({ "type": "pause", "reminder_id": "r1" }));
+        assert_eq!(snapshot(app)["toast"]["text"], "Lisinopril paused");
+
+        let rem_snap = snapshot(app);
+        let r1 = rem_snap["reminders"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == "r1")
+            .unwrap();
+        assert_eq!(r1["paused"], true);
+        assert_eq!(r1["phase"], "paused");
+
+        dispatch(app, json!({ "type": "resume", "reminder_id": "r1" }));
+        assert_eq!(snapshot(app)["toast"]["text"], "Lisinopril resumed");
+
+        let now_ms = snapshot(app)["now_ms"].as_i64().unwrap();
+        dispatch(app, json!({ "type": "stop", "reminder_id": "r1" }));
+        {
+            let app_ref = &*app;
+            let mut st = app_ref.inner.state.lock().unwrap();
+            assert_eq!(st.confirm_stop.as_deref(), Some("r1"));
+            st.fixed_now = Some(now_ms + SETTLE_MS);
+        }
+        dispatch(app, json!({ "type": "stop", "reminder_id": "r1" }));
+        assert_eq!(snapshot(app)["toast"]["text"], "Lisinopril stopped");
+        assert!(
+            snapshot(app)["reminders"]["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|r| r["id"] != "r1")
+        );
+
+        // 4. proposal_apply & dismiss (atomic offline-first EventStore writes)
+        dispatch(app, json!({ "type": "switch_screen", "screen": "proposals" }));
+        dispatch(
+            app,
+            json!({ "type": "proposal_apply", "notice_id": "n1", "reminder_id": "r6" }),
+        );
+        assert_eq!(snapshot(app)["toast"]["text"], "Take out recycling moved");
+        assert_eq!(snapshot(app)["proposals"]["notices"].as_array().unwrap().len(), 1);
+
+        dispatch(app, json!({ "type": "dismiss", "notice_id": "n2" }));
+        assert_eq!(snapshot(app)["toast"]["text"], "Notice dismissed");
+        assert_eq!(snapshot(app)["proposals"]["notices"].as_array().unwrap().len(), 0);
+
+        // 5. reschedule_task (future override + overdue defer)
+        dispatch(app, json!({ "type": "switch_screen", "screen": "today" }));
+        dispatch(app, json!({ "type": "switch_tab", "tab": "task" }));
+        let tasks_snap = snapshot(app);
+        let overdue_task = &tasks_snap["today"]["overdue"][0];
+        assert_eq!(overdue_task["can_reschedule"], true);
+        dispatch(
+            app,
+            json!({
+                "type": "reschedule_task",
+                "reminder_id": overdue_task["reminder_id"],
+                "scheduled_time_ms": overdue_task["scheduled_time_ms"],
+                "preset": "tomorrow_same_time"
+            }),
+        );
+        assert!(
+            snapshot(app)["toast"]["text"]
+                .as_str()
+                .unwrap()
+                .contains("moved to")
+        );
+
+        let upcoming_task = tasks_snap["today"]["upcoming"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|d| d["rows"].as_array().unwrap().iter())
+            .find(|r| r["reminder_id"] == "r6")
+            .unwrap();
+        assert_eq!(upcoming_task["reminder_id"], "r6");
+        dispatch(
+            app,
+            json!({
+                "type": "reschedule_task",
+                "reminder_id": upcoming_task["reminder_id"],
+                "scheduled_time_ms": upcoming_task["scheduled_time_ms"],
+                "preset": "tomorrow_same_time"
+            }),
+        );
+        assert_eq!(
+            snapshot(app)["toast"]["text"],
+            "Recurring tasks can't be moved earlier"
+        );
+
+        dispatch(
+            app,
+            json!({
+                "type": "reschedule_task",
+                "reminder_id": upcoming_task["reminder_id"],
+                "scheduled_time_ms": upcoming_task["scheduled_time_ms"],
+                "preset": "next_week_same_time"
+            }),
+        );
+        assert_eq!(snapshot(app)["toast"]["failed"], false);
+
+        // 6. tick() expires toast after TOAST_SECONDS
+        {
+            let app_ref = &*app;
+            let mut st = app_ref.inner.state.lock().unwrap();
+            st.say("Temporary toast", false);
+            st.toast.as_mut().unwrap().until = -1.0;
+        }
+        taskrx_app_tick(app);
+        assert!(snapshot(app)["toast"].is_null());
+
+        taskrx_app_free(app);
+    }
+}
+
+#[test]
+fn dispatch_catch_up_as_needed_backlog_and_proposal_new_task_round_trips() {
+    unsafe {
+        let app = taskrx_app_new();
+        assert!(load_scene(app, "catch-up"));
+
+        // Catch up: answer a single row, then undo_late, then skip all
+        let cu = snapshot(app);
+        let before_total = cu["catch_up"]["total"].as_u64().unwrap();
+        let first_row = &cu["catch_up"]["days"][0]["rows"][0];
+        dispatch(
+            app,
+            json!({
+                "type": "catch_up_answer",
+                "scope": "row",
+                "take": true,
+                "reminder_id": first_row["reminder_id"],
+                "scheduled_time_ms": first_row["scheduled_time_ms"]
+            }),
+        );
+        assert!(snapshot(app)["catch_up"]["bulk_undo"].is_object());
+        assert_eq!(snapshot(app)["catch_up"]["total"].as_u64().unwrap(), before_total - 1);
+
+        dispatch(app, json!({ "type": "undo_late" }));
+        assert_eq!(snapshot(app)["toast"]["text"], "Taken back");
+        assert_eq!(snapshot(app)["catch_up"]["total"].as_u64().unwrap(), before_total);
+
+        dispatch(
+            app,
+            json!({ "type": "catch_up_answer", "scope": "all", "take": false }),
+        );
+        assert!(
+            snapshot(app)["toast"]["text"]
+                .as_str()
+                .unwrap()
+                .ends_with("skipped")
+        );
+        assert_eq!(snapshot(app)["catch_up"]["total"], 0);
+
+        // Today-taken: undo_recent on as_needed
+        assert!(load_scene(app, "today-taken"));
+        dispatch(
+            app,
+            json!({ "type": "undo_recent", "reminder_id": "r3", "source": "as_needed" }),
+        );
+        assert_eq!(snapshot(app)["toast"]["text"], "Ibuprofen taken back");
+        assert_eq!(
+            snapshot(app)["today"]["as_needed"][0]["take_label"],
+            "Take now"
+        );
+
+        // Backlog record
+        assert!(load_scene(app, "backlog"));
+        dispatch(app, json!({ "type": "backlog_record", "reminder_id": "r7" }));
+        assert_eq!(
+            snapshot(app)["toast"]["text"],
+            "Call the pharmacy about refills recorded as done"
+        );
+
+        // Proposals: new task
+        assert!(load_scene(app, "notices"));
+        dispatch(app, json!({ "type": "proposal_new_task", "notice_id": "n2" }));
+        assert_eq!(snapshot(app)["toast"]["text"], "Task added");
+        assert_eq!(snapshot(app)["proposals"]["notices"].as_array().unwrap().len(), 1);
+
+        // Ensure DomainEvent / NoticeResolution imports are exercised cleanly.
+        let _ = (InstanceStatus::Completed, NoticeResolution::NewTask);
+
+        // Also verify SyncWarning surfaces in snapshot.problem.
+        emit_event(
+            app,
+            Event::SyncWarning(Some("Could not decrypt 1 synced event(s)".into())),
+        );
+        assert_eq!(
+            snapshot(app)["problem"],
+            "Could not decrypt 1 synced event(s)"
+        );
+
+        taskrx_app_free(app);
+    }
+}

@@ -17,6 +17,7 @@ data class AuthState(
     val mode: AuthMode = AuthMode.SignIn,
     val email: String = "",
     val code: String = "",
+    val recoveryKey: String = "",
     /** True once a passcode has been requested: the code field and Verify replace Send. */
     val codeSent: Boolean = false,
     val busy: Boolean = false,
@@ -24,10 +25,8 @@ data class AuthState(
 )
 
 /**
- * The sign-in and sign-up screens' logic: email, then the passcode sent to it. Mirrors the
- * Expo `(auth)/sign-in` and `sign-up` screens (email passcode; the magic-link option is not
- * ported). On success the gateway's status flips to signed in and the app swaps the screens
- * for the day; nothing navigates from here.
+ * The sign-in and sign-up screens' logic: email, then the passcode sent to it (plus an optional
+ * Master Recovery Key to link an existing encrypted account).
  */
 class AuthViewModel(private val gateway: AuthGateway) : ViewModel() {
     private val _state = MutableStateFlow(AuthState())
@@ -37,11 +36,13 @@ class AuthViewModel(private val gateway: AuthGateway) : ViewModel() {
 
     fun setCode(value: String) = _state.update { it.copy(code = value) }
 
+    fun setRecoveryKey(value: String) = _state.update { it.copy(recoveryKey = value) }
+
     /** Switching between the two screens starts that one over. */
     fun switchMode(mode: AuthMode) = _state.update { AuthState(mode = mode, email = it.email) }
 
     /** Back to the email step, to correct the address or have the code sent again. */
-    fun changeEmail() = _state.update { it.copy(codeSent = false, code = "", error = null) }
+    fun changeEmail() = _state.update { it.copy(codeSent = false, code = "", recoveryKey = "", error = null) }
 
     fun sendCode() {
         val current = _state.value
@@ -61,10 +62,13 @@ class AuthViewModel(private val gateway: AuthGateway) : ViewModel() {
         if (code.isEmpty()) {
             return fail(if (current.mode == AuthMode.SignIn) "Please enter the passcode." else "Please enter the verification code.")
         }
+        val key = current.recoveryKey.trim().takeIf { it.isNotEmpty() }
         run {
             when (current.mode) {
-                AuthMode.SignIn -> gateway.completeSignIn(code)
-                AuthMode.SignUp -> gateway.completeSignUp(code)
+                AuthMode.SignIn ->
+                    if (key == null) gateway.completeSignIn(code) else gateway.completeSignIn(code, key)
+                AuthMode.SignUp ->
+                    if (key == null) gateway.completeSignUp(code) else gateway.completeSignUp(code, key)
             }
         }
     }
