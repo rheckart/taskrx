@@ -106,6 +106,7 @@ class PauseScreenTest {
     fun `a task has no Pause`() {
         show(ReminderEntry(med(ReminderKind.Task), null))
         compose.onNodeWithText("Tasks").performClick()
+        compose.onNodeWithText("Backlog (1)").performClick()
 
         compose.onNodeWithContentDescription("Edit Warfarin").assertExists()
         compose.onAllNodesWithText("Pause").assertCountEquals(0)

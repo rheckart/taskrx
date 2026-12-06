@@ -23,25 +23,33 @@ pub enum TimingKind {
     Monthly,
     Interval,
     Once,
+    None,
     AsNeeded,
 }
 
 impl TimingKind {
-    pub const ALL: [TimingKind; 6] = [
+    pub const ALL: [TimingKind; 7] = [
         TimingKind::Daily,
         TimingKind::Weekly,
         TimingKind::Monthly,
         TimingKind::Interval,
         TimingKind::Once,
+        TimingKind::None,
         TimingKind::AsNeeded,
     ];
 
-    /// The variants offered for an item: As needed is a way to take a medication, and a task
-    /// has no doses to space out.
+    /// The variants offered when giving a Backlog item a time (so "No time" is omitted):
+    /// As needed is a way to take a medication, and a task has no doses to space out.
     pub fn offered(medication: bool) -> impl Iterator<Item = TimingKind> {
-        Self::ALL
-            .into_iter()
-            .filter(move |k| medication || *k != TimingKind::AsNeeded)
+        Self::offered_for(medication, false)
+    }
+
+    /// The variants offered for an item on Add or Edit (`allow_none = true`) or Backlog
+    /// (`allow_none = false`).
+    pub fn offered_for(medication: bool, allow_none: bool) -> impl Iterator<Item = TimingKind> {
+        Self::ALL.into_iter().filter(move |k| {
+            (allow_none || *k != TimingKind::None) && (medication || *k != TimingKind::AsNeeded)
+        })
     }
 
     pub fn label(self) -> &'static str {
@@ -51,6 +59,7 @@ impl TimingKind {
             TimingKind::Monthly => "Monthly",
             TimingKind::Interval => "Interval",
             TimingKind::Once => "Once",
+            TimingKind::None => "No time",
             TimingKind::AsNeeded => "As needed",
         }
     }
@@ -175,6 +184,131 @@ pub fn form_for(kind: TimingKind, now: i64, zone: &TimeZone) -> TimingForm {
     }
 }
 
+/// Formats `"08:30"` as `"8:30 AM"`; leaves anything unrecognized as-is.
+fn format_wall_time(hhmm: &str) -> String {
+    let Some((h, m)) = hhmm.split_once(':') else {
+        return hhmm.to_string();
+    };
+    match (h.parse::<u32>(), m.parse::<u32>()) {
+        (Ok(h), Ok(m)) if h < 24 && m < 60 => {
+            let (h12, half) = match h {
+                0 => (12, "AM"),
+                1..=11 => (h, "AM"),
+                12 => (12, "PM"),
+                _ => (h - 12, "PM"),
+            };
+            format!("{h12}:{m:02} {half}")
+        }
+        _ => hhmm.to_string(),
+    }
+}
+
+fn format_times(times: &[String]) -> String {
+    times
+        .iter()
+        .map(|t| format_wall_time(t))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn format_moment(ms: i64, now: i64, zone: &TimeZone) -> (String, String) {
+    let Ok(ts) = Timestamp::from_millisecond(ms) else {
+        return ("today".to_string(), String::new());
+    };
+    let z = ts.to_zoned(zone.clone());
+    let today_date = today(now, zone);
+    let date = if z.date() == today_date {
+        "today".to_string()
+    } else if today_date.checked_add(1.day()).ok() == Some(z.date()) {
+        "tomorrow".to_string()
+    } else {
+        z.strftime("%b %-d, %Y").to_string()
+    };
+    let at = z.strftime("%-I:%M %p").to_string();
+    (date, at)
+}
+
+fn best_interval_unit(hours: i32) -> IntervalUnit {
+    if hours > 0 && hours % IntervalUnit::Weeks.hours() == 0 {
+        IntervalUnit::Weeks
+    } else if hours > 0 && hours % IntervalUnit::Days.hours() == 0 {
+        IntervalUnit::Days
+    } else {
+        IntervalUnit::Hours
+    }
+}
+
+fn best_gap_unit(minutes: i32) -> GapUnit {
+    if minutes > 0 && minutes % GapUnit::Hours.minutes() == 0 {
+        GapUnit::Hours
+    } else {
+        GapUnit::Minutes
+    }
+}
+
+/// Populates a [`TimingForm`] from an existing [`ScheduleTimes`], so the Add screen's phrase
+/// parser and the Reminders edit form both open on the exact schedule they carry.
+pub fn form_from_schedule(schedule: &ScheduleTimes, now: i64, zone: &TimeZone) -> TimingForm {
+    match schedule {
+        ScheduleTimes::Daily { times } => {
+            let mut f = form_for(TimingKind::Daily, now, zone);
+            f.times = format_times(times);
+            f
+        }
+        ScheduleTimes::Weekly {
+            days_of_week,
+            times,
+        } => {
+            let mut f = form_for(TimingKind::Weekly, now, zone);
+            f.days_of_week = days_of_week.clone();
+            f.times = format_times(times);
+            f
+        }
+        ScheduleTimes::Monthly {
+            days_of_month,
+            times,
+        } => {
+            let mut f = form_for(TimingKind::Monthly, now, zone);
+            f.days_of_month = days_of_month
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            f.times = format_times(times);
+            f
+        }
+        ScheduleTimes::Interval { hours, start_at } => {
+            let mut f = form_for(TimingKind::Interval, now, zone);
+            let unit = best_interval_unit(*hours);
+            f.unit = unit;
+            f.every = (*hours / unit.hours()).to_string();
+            let (date, at) = format_moment(*start_at, now, zone);
+            f.date = date;
+            f.at = at;
+            f
+        }
+        ScheduleTimes::Once { at } => {
+            let mut f = form_for(TimingKind::Once, now, zone);
+            let (date, time) = format_moment(*at, now, zone);
+            f.date = date;
+            f.at = time;
+            f
+        }
+        ScheduleTimes::None => form_for(TimingKind::None, now, zone),
+        ScheduleTimes::AsNeeded {
+            min_gap_minutes,
+            max_per_24h,
+        } => {
+            let mut f = form_for(TimingKind::AsNeeded, now, zone);
+            let unit = best_gap_unit(*min_gap_minutes);
+            f.gap_unit = unit;
+            f.gap = (*min_gap_minutes / unit.minutes()).to_string();
+            f.limit = max_per_24h.map(|m| m.to_string()).unwrap_or_default();
+            f
+        }
+    }
+}
+
 /// A day switched on or off, the list kept in order (the phone's `toggleDay`).
 pub fn toggle_day(days: &[i32], day: i32) -> Vec<i32> {
     let mut out: Vec<i32> = days.iter().copied().filter(|d| *d != day).collect();
@@ -261,6 +395,7 @@ pub fn read_form(
         TimingKind::Once => ScheduleTimes::Once {
             at: read_moment(&form.date, &form.at, now, zone)?,
         },
+        TimingKind::None => ScheduleTimes::None,
         TimingKind::AsNeeded => {
             let gap = read_count(&form.gap)
                 .and_then(|n| n.checked_mul(form.gap_unit.minutes()))
@@ -414,6 +549,11 @@ pub fn read_date(text: &str, now: i64, zone: &TimeZone) -> Option<Date> {
             None,
         ),
         [m, d, y] if month_of(m).is_some() => (
+            month_of(m)?,
+            d.trim_end_matches(char::is_alphabetic).parse().ok()?,
+            Some(y.parse().ok()?),
+        ),
+        [d, m, y] if month_of(m).is_some() => (
             month_of(m)?,
             d.trim_end_matches(char::is_alphabetic).parse().ok()?,
             Some(y.parse().ok()?),
@@ -687,5 +827,86 @@ mod tests {
         assert!(TimingKind::offered(true).any(|k| k == TimingKind::AsNeeded));
         assert!(!TimingKind::offered(false).any(|k| k == TimingKind::AsNeeded));
         assert_eq!(TimingKind::offered(false).count(), 5);
+        assert!(!TimingKind::offered(true).any(|k| k == TimingKind::None));
+        assert!(TimingKind::offered_for(true, true).any(|k| k == TimingKind::None));
+        assert!(TimingKind::offered_for(false, true).any(|k| k == TimingKind::None));
+        assert_eq!(TimingKind::offered_for(true, true).count(), 7);
+        assert_eq!(TimingKind::offered_for(false, true).count(), 6);
+    }
+
+    #[test]
+    fn form_from_schedule_round_trips_every_variant() {
+        let (n, z) = (now(), zone());
+        let cases = vec![
+            ScheduleTimes::Daily {
+                times: vec!["08:00".into(), "20:30".into()],
+            },
+            ScheduleTimes::Weekly {
+                days_of_week: vec![1, 3, 5],
+                times: vec!["09:00".into()],
+            },
+            ScheduleTimes::Monthly {
+                days_of_month: vec![1, 15],
+                times: vec!["07:30".into()],
+            },
+            ScheduleTimes::Interval {
+                hours: 336,
+                start_at: at("2026-12-05T19:00"),
+            },
+            ScheduleTimes::Once {
+                at: at("2026-12-05T19:00"),
+            },
+            ScheduleTimes::None,
+            ScheduleTimes::AsNeeded {
+                min_gap_minutes: 240,
+                max_per_24h: Some(4),
+            },
+            ScheduleTimes::AsNeeded {
+                min_gap_minutes: 90,
+                max_per_24h: None,
+            },
+        ];
+        for schedule in cases {
+            let form = form_from_schedule(&schedule, n, &z);
+            assert_eq!(read_form(&form, n, &z), Ok(schedule));
+        }
+
+        // Check unit selection matches mobile: 336h -> 2 weeks, 240m -> 4 hours, 90m -> 90 minutes.
+        let weeks = form_from_schedule(
+            &ScheduleTimes::Interval {
+                hours: 336,
+                start_at: at("2026-12-05T19:00"),
+            },
+            n,
+            &z,
+        );
+        assert_eq!(weeks.every, "2");
+        assert_eq!(weeks.unit, IntervalUnit::Weeks);
+        assert_eq!(weeks.date, "Dec 5, 2026");
+        assert_eq!(weeks.at, "7:00 PM");
+
+        let prn_h = form_from_schedule(
+            &ScheduleTimes::AsNeeded {
+                min_gap_minutes: 240,
+                max_per_24h: Some(4),
+            },
+            n,
+            &z,
+        );
+        assert_eq!(prn_h.gap, "4");
+        assert_eq!(prn_h.gap_unit, GapUnit::Hours);
+        assert_eq!(prn_h.limit, "4");
+
+        let prn_m = form_from_schedule(
+            &ScheduleTimes::AsNeeded {
+                min_gap_minutes: 90,
+                max_per_24h: None,
+            },
+            n,
+            &z,
+        );
+        assert_eq!(prn_m.gap, "90");
+        assert_eq!(prn_m.gap_unit, GapUnit::Minutes);
+        assert_eq!(prn_m.limit, "");
     }
 }

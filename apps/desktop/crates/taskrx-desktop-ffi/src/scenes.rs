@@ -181,6 +181,7 @@ fn scene_today_taken(s: &mut UiState) {
             updated_at: at,
         }),
     );
+    s.as_needed_expanded = true;
 }
 
 fn scene_notices(s: &mut UiState) {

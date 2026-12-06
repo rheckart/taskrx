@@ -247,13 +247,13 @@ pub fn take_back_record_events(
     ])
 }
 
-/// What an edit of a Reminder means to change. Any field left `None` stays `Unchanged` so
-/// concurrent edits on another device merge per-field.
+/// What an edit of a Reminder means to change. Any field left `None` / `PatchField::Unchanged`
+/// stays unchanged so concurrent edits on another device merge per-field.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ReminderPatch {
     pub name: Option<String>,
-    pub dosage: Option<String>,
-    pub instructions: Option<String>,
+    pub dosage: PatchField<String>,
+    pub instructions: PatchField<String>,
     pub schedule: Option<ScheduleTimes>,
     pub active: Option<bool>,
     /// Only a count the person explicitly typed: emits `SupplySet` only when `Some`.
@@ -276,14 +276,8 @@ pub fn reminder_patch_events(
 
     let field_patch = ReminderEventPatch {
         name: patch.name.clone(),
-        dosage: match &patch.dosage {
-            Some(v) => PatchField::Set(v.clone()),
-            None => PatchField::Unchanged,
-        },
-        instructions: match &patch.instructions {
-            Some(v) => PatchField::Set(v.clone()),
-            None => PatchField::Unchanged,
-        },
+        dosage: patch.dosage.clone(),
+        instructions: patch.instructions.clone(),
         schedule: patch.schedule.clone(),
         active: patch.active,
         pauses: patch.pauses.clone(),
@@ -795,5 +789,47 @@ mod tests {
             notice_resolve_events(&data, "n9", NoticeResolution::Dismissed, AT),
             Err(Refusal::NotFound)
         );
+    }
+
+    #[test]
+    fn reminder_patch_supports_setting_and_clearing_dosage_and_instructions() {
+        let (store, data) = store_and_data();
+        let set_events = reminder_patch_events(
+            &data,
+            "r1",
+            &ReminderPatch {
+                name: Some("Flonase Nasal".into()),
+                dosage: PatchField::Set("50 mcg".into()),
+                instructions: PatchField::Set("2 sprays each nostril".into()),
+                schedule: Some(ScheduleTimes::Once { at: AT + 3_600_000 }),
+                ..ReminderPatch::default()
+            },
+            AT + 30,
+        )
+        .unwrap();
+        execute_writes(&store, &[WriteAction::Events(set_events)], AT + 30).unwrap();
+        let after_set = Data::from_store(&store, "user_1").unwrap();
+        let r = after_set.reminder("r1").unwrap();
+        assert_eq!(r.name, "Flonase Nasal");
+        assert_eq!(r.dosage.as_deref(), Some("50 mcg"));
+        assert_eq!(r.instructions.as_deref(), Some("2 sprays each nostril"));
+        assert_eq!(r.schedule, ScheduleTimes::Once { at: AT + 3_600_000 });
+
+        let clear_events = reminder_patch_events(
+            &after_set,
+            "r1",
+            &ReminderPatch {
+                dosage: PatchField::Clear,
+                instructions: PatchField::Clear,
+                ..ReminderPatch::default()
+            },
+            AT + 40,
+        )
+        .unwrap();
+        execute_writes(&store, &[WriteAction::Events(clear_events)], AT + 40).unwrap();
+        let after_clear = Data::from_store(&store, "user_1").unwrap();
+        let r = after_clear.reminder("r1").unwrap();
+        assert_eq!(r.dosage, None);
+        assert_eq!(r.instructions, None);
     }
 }

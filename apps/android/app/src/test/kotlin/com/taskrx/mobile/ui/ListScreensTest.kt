@@ -20,10 +20,12 @@ import com.taskrx.core.domain.InstanceStatus
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.ScheduleTimes
+import com.taskrx.core.domain.asNeededTimes
 import com.taskrx.core.domain.createReminder
 import com.taskrx.core.domain.createReminderInstance
 import com.taskrx.core.domain.dailyTimes
 import com.taskrx.core.domain.noneTimes
+import com.taskrx.core.domain.onceTimes
 import com.taskrx.core.refill.projectRefill
 import com.taskrx.mobile.adherence.AdherenceReading
 import com.taskrx.mobile.refill.RefillRow
@@ -261,10 +263,54 @@ class ListScreensTest {
         compose.onNodeWithText("Medication · Daily at 09:00").assertExists()
         compose.onAllNodesWithText("Task · In your backlog — no time set").assertCountEquals(0)
         compose.onNodeWithText("Tasks").performClick()
+        // Tasks defaults to Recurring, so the Backlog task is behind the Backlog filter chip.
+        compose.onNodeWithText("No recurring tasks").assertExists()
+        compose.onNodeWithText("Backlog (1)").performClick()
         compose.onNodeWithText("Task · In your backlog — no time set").assertExists()
         compose.onNodeWithText("Last done: Never").assertExists()
         assertTrue(lastCompletedLine(entries[0]).startsWith("Last taken: "))
         assertEquals("Last done: Never", lastCompletedLine(entries[1]))
+    }
+
+    @Test
+    fun `tasks tab hides one-time tasks by default and lets the user filter by schedule`() {
+        val now = Instant.parse("2026-08-06T12:00:00Z").toEpochMilli()
+        val entries =
+            listOf(
+                ReminderEntry(reminder("m1", "Metformin", ReminderKind.Medication, dailyTimes(listOf("09:00"))), null),
+                ReminderEntry(reminder("m2", "Ibuprofen", ReminderKind.Medication, asNeededTimes(240)), null),
+                ReminderEntry(reminder("t_rec", "Water plants", ReminderKind.Task, dailyTimes(listOf("10:00"))), null),
+                ReminderEntry(reminder("t_bl", "Call pharmacy", ReminderKind.Task, noneTimes()), null),
+                ReminderEntry(reminder("t_once_1", "Pick up package", ReminderKind.Task, onceTimes(now + 3_600_000)), null),
+                ReminderEntry(reminder("t_once_2", "Past errand", ReminderKind.Task, onceTimes(now - 3_600_000)), null),
+            )
+        compose.setContent { TaskRxTheme { RemindersContent(RemindersState(entries = entries, loading = false), ReminderCalls().actions(), now = { now }) } }
+
+        // Medications defaults to All and can filter to As needed.
+        compose.onNodeWithText("Metformin").assertExists()
+        compose.onNodeWithText("Ibuprofen").assertExists()
+        compose.onNodeWithText("As needed (1)").performClick()
+        compose.onAllNodesWithText("Metformin").assertCountEquals(0)
+        compose.onNodeWithText("Ibuprofen").assertExists()
+
+        // Tasks defaults to Recurring -> hides one-time and backlog tasks.
+        compose.onNodeWithText("Tasks").performClick()
+        compose.onNodeWithText("Water plants").assertExists()
+        compose.onAllNodesWithText("Call pharmacy").assertCountEquals(0)
+        compose.onAllNodesWithText("Pick up package").assertCountEquals(0)
+        compose.onAllNodesWithText("Past errand").assertCountEquals(0)
+
+        // Switching to One-time shows only the one-time tasks.
+        compose.onNodeWithText("One-time (2)").performClick()
+        compose.onAllNodesWithText("Water plants").assertCountEquals(0)
+        compose.onNodeWithText("Pick up package").assertExists()
+        compose.onNodeWithText("Past errand").assertExists()
+
+        // Switching to All shows every task.
+        compose.onNodeWithText("All (4)").performClick()
+        compose.onNodeWithText("Water plants").assertExists()
+        compose.onNodeWithText("Call pharmacy").assertExists()
+        compose.onNodeWithText("Pick up package").assertExists()
     }
 
     @Test

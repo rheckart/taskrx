@@ -31,6 +31,35 @@ ColumnLayout {
         root.rescheduleRequested(row)
     }
 
+    function batchSlotBeforeRow(idx) {
+        const meds = root.today.medications || []
+        const slots = root.today.batch_slots || []
+        if (idx < 0 || idx >= meds.length || slots.length === 0)
+            return null
+        const row = meds[idx]
+        if (!row || !row.answerable)
+            return null
+        for (let i = 0; i < idx; i++) {
+            if (meds[i] && meds[i].answerable && meds[i].scheduled_time_ms === row.scheduled_time_ms)
+                return null
+        }
+        for (let j = 0; j < slots.length; j++) {
+            if (slots[j] && slots[j].scheduled_time_ms === row.scheduled_time_ms)
+                return slots[j]
+        }
+        return null
+    }
+
+    function asNeededSummary() {
+        const list = root.today.as_needed || []
+        const names = []
+        for (let i = 0; i < list.length; i++) {
+            if (list[i] && list[i].name)
+                names.push(list[i].name)
+        }
+        return names.join(", ")
+    }
+
     // Header: Medications / Tasks tabs, day pager, Show/Hide done
     RowLayout {
         Layout.fillWidth: true
@@ -93,26 +122,303 @@ ColumnLayout {
         }
     }
 
-    // Medications tab
+    // Medications tab: Scheduled at top (with due-soon batch bars inline), rolled-up As needed at bottom
     ColumnLayout {
         visible: root.today.tab === "medication"
         Layout.fillWidth: true
         spacing: 8
 
-        // As-Needed section
         Label {
+            objectName: "scheduledHeading"
             visible: root.today.day_offset === 0 && (root.today.as_needed || []).length > 0
-            text: "As needed"
+            text: "Scheduled"
             font.pixelSize: 12
             font.bold: true
             color: theme.textSecondary
             Layout.topMargin: 4
         }
 
+        Label {
+            objectName: "medicationsEmpty"
+            visible: (root.today.medications || []).length === 0 && !!(root.today.medications_empty_text)
+            text: root.today.medications_empty_text || ""
+            font.pixelSize: 14
+            color: theme.textSecondary
+            Layout.topMargin: 4
+        }
+
         Repeater {
-            model: root.today.day_offset === 0 ? (root.today.as_needed || []) : []
+            model: root.today.medications || []
+            delegate: ColumnLayout {
+                required property var modelData
+                required property int index
+                readonly property var medRow: modelData
+                readonly property var slotHeader: root.batchSlotBeforeRow(index)
+                Layout.fillWidth: true
+                spacing: 8
+
+                // Inline batch bar right above the doses due together (only when due or within 1 hour)
+                CardRow {
+                    visible: !!slotHeader
+                    highlighted: true
+                    Layout.fillWidth: true
+                    objectName: slotHeader ? "batchSlotCard" : ""
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
+
+                        Label {
+                            Layout.preferredWidth: 64
+                            text: slotHeader ? (slotHeader.time_text || "") : ""
+                            font.pixelSize: 12
+                            color: theme.textSecondary
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Label {
+                                Layout.fillWidth: true
+                                text: slotHeader ? (slotHeader.title || "") : ""
+                                font.pixelSize: 14
+                                font.bold: true
+                                color: theme.foreground
+                                elide: Text.ElideRight
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: slotHeader ? (slotHeader.body || "") : ""
+                                font.pixelSize: 12
+                                color: theme.textSecondary
+                                wrapMode: Text.Wrap
+                            }
+                        }
+
+                        Label {
+                            visible: !!(slotHeader && slotHeader.in_flight)
+                            text: (slotHeader && slotHeader.waiting_word) ? slotHeader.waiting_word : "Saving…"
+                            font.pixelSize: 12
+                            color: theme.textSecondary
+                        }
+
+                        StyledButton {
+                            visible: !!slotHeader && !slotHeader.in_flight
+                            primary: true
+                            text: "Take all"
+                            onClicked: if (slotHeader) {
+                                bridge.dispatch({
+                                    type: "batch_answer",
+                                    scheduled_time_ms: slotHeader.scheduled_time_ms,
+                                    action: "take"
+                                })
+                            }
+                        }
+
+                        StyledButton {
+                            visible: !!slotHeader && !slotHeader.in_flight
+                            text: "Snooze all"
+                            onClicked: if (slotHeader) {
+                                bridge.dispatch({
+                                    type: "batch_answer",
+                                    scheduled_time_ms: slotHeader.scheduled_time_ms,
+                                    action: "snooze"
+                                })
+                            }
+                        }
+
+                        StyledButton {
+                            visible: !!slotHeader && !slotHeader.in_flight
+                            text: "Skip all"
+                            onClicked: if (slotHeader) {
+                                bridge.dispatch({
+                                    type: "batch_answer",
+                                    scheduled_time_ms: slotHeader.scheduled_time_ms,
+                                    action: "skip"
+                                })
+                            }
+                        }
+                    }
+                }
+
+                CardRow {
+                    objectName: "scheduledMedCard"
+                    highlighted: !!medRow.is_next
+                    Layout.fillWidth: true
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
+
+                        Label {
+                            Layout.preferredWidth: 64
+                            text: medRow.time_text || ""
+                            font.pixelSize: 12
+                            color: theme.textSecondary
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Label {
+                                Layout.fillWidth: true
+                                text: medRow.name || ""
+                                font.pixelSize: 15
+                                font.bold: true
+                                color: theme.foreground
+                                elide: Text.ElideRight
+                            }
+                            Label {
+                                visible: !!medRow.dosage
+                                Layout.fillWidth: true
+                                text: medRow.dosage || ""
+                                font.pixelSize: 12
+                                color: theme.textSecondary
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        Label {
+                            visible: !!medRow.is_next
+                            text: "NEXT"
+                            font.pixelSize: 11
+                            font.bold: true
+                            color: theme.accent
+                        }
+
+                        Label {
+                            text: medRow.status_text || ""
+                            font.pixelSize: 12
+                            color: root.toneColor(medRow.status_tone)
+                        }
+
+                        Label {
+                            visible: !!medRow.in_flight
+                            text: medRow.waiting_word || "Saving…"
+                            font.pixelSize: 12
+                            color: theme.textSecondary
+                        }
+
+                        StyledButton {
+                            visible: !medRow.in_flight && !!medRow.answerable
+                            primary: true
+                            text: medRow.take_label || "Take"
+                            onClicked: bridge.dispatch({
+                                type: "answer",
+                                reminder_id: medRow.reminder_id,
+                                scheduled_time_ms: medRow.scheduled_time_ms,
+                                action: "take"
+                            })
+                        }
+
+                        StyledButton {
+                            visible: !medRow.in_flight && !!medRow.answerable
+                            text: "Snooze"
+                            onClicked: bridge.dispatch({
+                                type: "answer",
+                                reminder_id: medRow.reminder_id,
+                                scheduled_time_ms: medRow.scheduled_time_ms,
+                                action: "snooze"
+                            })
+                        }
+
+                        StyledButton {
+                            visible: !medRow.in_flight && !!medRow.answerable
+                            text: "Skip"
+                            onClicked: bridge.dispatch({
+                                type: "answer",
+                                reminder_id: medRow.reminder_id,
+                                scheduled_time_ms: medRow.scheduled_time_ms,
+                                action: "skip"
+                            })
+                        }
+
+                        StyledButton {
+                            visible: !medRow.in_flight && !!medRow.undoable
+                            text: "Undo"
+                            onClicked: bridge.dispatch({
+                                type: "answer",
+                                reminder_id: medRow.reminder_id,
+                                scheduled_time_ms: medRow.scheduled_time_ms,
+                                action: "reopen"
+                            })
+                        }
+                    }
+                }
+            }
+        }
+
+        // Rolled-up As-needed section at the bottom
+        Rectangle {
+            objectName: "asNeededToggle"
+            visible: root.today.day_offset === 0 && (root.today.as_needed || []).length > 0
+            Layout.fillWidth: true
+            Layout.topMargin: 8
+            implicitHeight: asNeededHeaderRow.implicitHeight + 20
+            radius: theme.radius
+            color: asNeededHeaderMouse.containsMouse ? theme.hover : theme.surface
+            border.width: 1
+            border.color: theme.border
+
+            MouseArea {
+                id: asNeededHeaderMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: bridge.dispatch({ type: "toggle_as_needed" })
+            }
+
+            RowLayout {
+                id: asNeededHeaderRow
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                anchors.topMargin: 10
+                anchors.bottomMargin: 10
+                spacing: 10
+
+                Label {
+                    text: root.today.as_needed_expanded ? "▾" : "▸"
+                    font.pixelSize: 13
+                    font.bold: true
+                    color: theme.textSecondary
+                }
+
+                Label {
+                    text: "As needed (" + (root.today.as_needed || []).length + ")"
+                    font.pixelSize: 13
+                    font.bold: true
+                    color: theme.foreground
+                }
+
+                Label {
+                    visible: !root.today.as_needed_expanded
+                    Layout.fillWidth: true
+                    text: root.asNeededSummary()
+                    font.pixelSize: 12
+                    color: theme.textSecondary
+                    elide: Text.ElideRight
+                }
+
+                Item {
+                    visible: !!root.today.as_needed_expanded
+                    Layout.fillWidth: true
+                }
+
+                StyledButton {
+                    objectName: "asNeededToggleButton"
+                    compact: true
+                    text: root.today.as_needed_expanded ? "Hide" : "Show"
+                    onClicked: bridge.dispatch({ type: "toggle_as_needed" })
+                }
+            }
+        }
+
+        Repeater {
+            model: (root.today.day_offset === 0 && !!root.today.as_needed_expanded) ? (root.today.as_needed || []) : []
             delegate: CardRow {
                 required property var modelData
+                objectName: "asNeededCard"
                 Layout.fillWidth: true
 
                 RowLayout {
@@ -188,223 +494,6 @@ ColumnLayout {
                         text: modelData.recently_recorded_text || ""
                         font.pixelSize: 12
                         color: theme.success
-                    }
-                }
-            }
-        }
-
-        // Batch slots bar (when >=2 doses are due at the same moment)
-        Label {
-            visible: (root.today.batch_slots || []).length > 0
-            text: "Due together"
-            font.pixelSize: 12
-            font.bold: true
-            color: theme.textSecondary
-            Layout.topMargin: 4
-        }
-
-        Repeater {
-            model: root.today.batch_slots || []
-            delegate: CardRow {
-                required property var modelData
-                highlighted: true
-                Layout.fillWidth: true
-                objectName: "batchSlotCard"
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 12
-
-                    Label {
-                        Layout.preferredWidth: 64
-                        text: modelData.time_text || ""
-                        font.pixelSize: 12
-                        color: theme.textSecondary
-                    }
-
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 2
-                        Label {
-                            Layout.fillWidth: true
-                            text: modelData.title || ""
-                            font.pixelSize: 14
-                            font.bold: true
-                            color: theme.foreground
-                            elide: Text.ElideRight
-                        }
-                        Label {
-                            Layout.fillWidth: true
-                            text: modelData.body || ""
-                            font.pixelSize: 12
-                            color: theme.textSecondary
-                            wrapMode: Text.Wrap
-                        }
-                    }
-
-                    Label {
-                        visible: !!modelData.in_flight
-                        text: modelData.waiting_word || "Saving…"
-                        font.pixelSize: 12
-                        color: theme.textSecondary
-                    }
-
-                    StyledButton {
-                        visible: !modelData.in_flight
-                        primary: true
-                        text: "Take all"
-                        onClicked: bridge.dispatch({
-                            type: "batch_answer",
-                            scheduled_time_ms: modelData.scheduled_time_ms,
-                            action: "take"
-                        })
-                    }
-
-                    StyledButton {
-                        visible: !modelData.in_flight
-                        text: "Snooze all"
-                        onClicked: bridge.dispatch({
-                            type: "batch_answer",
-                            scheduled_time_ms: modelData.scheduled_time_ms,
-                            action: "snooze"
-                        })
-                    }
-
-                    StyledButton {
-                        visible: !modelData.in_flight
-                        text: "Skip all"
-                        onClicked: bridge.dispatch({
-                            type: "batch_answer",
-                            scheduled_time_ms: modelData.scheduled_time_ms,
-                            action: "skip"
-                        })
-                    }
-                }
-            }
-        }
-
-        Label {
-            visible: (root.today.day_offset === 0 && (root.today.as_needed || []).length > 0)
-                     || (root.today.batch_slots || []).length > 0
-            text: "Scheduled"
-            font.pixelSize: 12
-            font.bold: true
-            color: theme.textSecondary
-            Layout.topMargin: 4
-        }
-
-        Label {
-            objectName: "medicationsEmpty"
-            visible: (root.today.medications || []).length === 0 && !!(root.today.medications_empty_text)
-            text: root.today.medications_empty_text || ""
-            font.pixelSize: 14
-            color: theme.textSecondary
-            Layout.topMargin: 4
-        }
-
-        Repeater {
-            model: root.today.medications || []
-            delegate: CardRow {
-                required property var modelData
-                highlighted: !!modelData.is_next
-                Layout.fillWidth: true
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 12
-
-                    Label {
-                        Layout.preferredWidth: 64
-                        text: modelData.time_text || ""
-                        font.pixelSize: 12
-                        color: theme.textSecondary
-                    }
-
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 2
-                        Label {
-                            Layout.fillWidth: true
-                            text: modelData.name || ""
-                            font.pixelSize: 15
-                            font.bold: true
-                            color: theme.foreground
-                            elide: Text.ElideRight
-                        }
-                        Label {
-                            visible: !!modelData.dosage
-                            Layout.fillWidth: true
-                            text: modelData.dosage || ""
-                            font.pixelSize: 12
-                            color: theme.textSecondary
-                            elide: Text.ElideRight
-                        }
-                    }
-
-                    Label {
-                        visible: !!modelData.is_next
-                        text: "NEXT"
-                        font.pixelSize: 11
-                        font.bold: true
-                        color: theme.accent
-                    }
-
-                    Label {
-                        text: modelData.status_text || ""
-                        font.pixelSize: 12
-                        color: root.toneColor(modelData.status_tone)
-                    }
-
-                    Label {
-                        visible: !!modelData.in_flight
-                        text: modelData.waiting_word || "Saving…"
-                        font.pixelSize: 12
-                        color: theme.textSecondary
-                    }
-
-                    StyledButton {
-                        visible: !modelData.in_flight && !!modelData.answerable
-                        primary: true
-                        text: modelData.take_label || "Take"
-                        onClicked: bridge.dispatch({
-                            type: "answer",
-                            reminder_id: modelData.reminder_id,
-                            scheduled_time_ms: modelData.scheduled_time_ms,
-                            action: "take"
-                        })
-                    }
-
-                    StyledButton {
-                        visible: !modelData.in_flight && !!modelData.answerable
-                        text: "Snooze"
-                        onClicked: bridge.dispatch({
-                            type: "answer",
-                            reminder_id: modelData.reminder_id,
-                            scheduled_time_ms: modelData.scheduled_time_ms,
-                            action: "snooze"
-                        })
-                    }
-
-                    StyledButton {
-                        visible: !modelData.in_flight && !!modelData.answerable
-                        text: "Skip"
-                        onClicked: bridge.dispatch({
-                            type: "answer",
-                            reminder_id: modelData.reminder_id,
-                            scheduled_time_ms: modelData.scheduled_time_ms,
-                            action: "skip"
-                        })
-                    }
-
-                    StyledButton {
-                        visible: !modelData.in_flight && !!modelData.undoable
-                        text: "Undo"
-                        onClicked: bridge.dispatch({
-                            type: "answer",
-                            reminder_id: modelData.reminder_id,
-                            scheduled_time_ms: modelData.scheduled_time_ms,
-                            action: "reopen"
-                        })
                     }
                 }
             }

@@ -1,9 +1,11 @@
 //! Full serialized snapshot of `UiState` for the Qt6/QML frontend.
 
+use jiff::tz::TimeZone;
 use serde::Serialize;
 use taskrx_core::batch::{batch_slots, batch_text};
 use taskrx_core::domain::{
-    InstanceStatus, ReminderAction, ReminderKind, ReminderPhase, reminder_actions, reminder_phase,
+    InstanceStatus, ReminderAction, ReminderKind, ReminderPhase, ScheduleTimes, reminder_actions,
+    reminder_phase,
 };
 use taskrx_core::timeline::TimelineRow;
 use taskrx_desktop_service::data::Data;
@@ -11,12 +13,16 @@ use taskrx_desktop_service::screens::backlog::{BacklogEntry, backlog, just_recor
 use taskrx_desktop_service::screens::catch_up::{CatchUpDay, catch_up, total};
 use taskrx_desktop_service::screens::proposals::{NoticeView, proposals};
 use taskrx_desktop_service::screens::timing::{
-    GapUnit, IntervalUnit, TimingKind, in_the_past, read_form,
+    GapUnit, IntervalUnit, TimingForm, TimingKind, in_the_past, read_form,
 };
 use taskrx_desktop_service::screens::today::{AsNeeded, Row, Today};
 
-use crate::state::{Phase, Screen, UiState, row_key};
+use crate::state::{Phase, RemindersFilter, Screen, UiState, row_key};
 use crate::words;
+
+/// How far ahead of `now` a "due together" batch slot surfaces inline in the scheduled list.
+/// Slots further out still appear as individual scheduled rows, without a premature batch card.
+pub const BATCH_DUE_SOON_MS: i64 = 60 * 60 * 1_000;
 
 #[derive(Debug, Serialize)]
 pub struct AuthSnapshot {
@@ -152,6 +158,7 @@ pub struct TodaySnapshot {
     pub day_start_ms: i64,
     pub day_heading: String,
     pub hide_done: bool,
+    pub as_needed_expanded: bool,
     pub as_needed: Vec<AsNeededSnapshot>,
     pub batch_slots: Vec<BatchSlotSnapshot>,
     pub medications: Vec<TimelineRowSnapshot>,
@@ -220,8 +227,7 @@ pub struct TimingUnitOption {
 }
 
 #[derive(Debug, Serialize)]
-pub struct TimingSnapshot {
-    pub reminder_id: String,
+pub struct ScheduleFormSnapshot {
     pub is_medication: bool,
     pub kind: &'static str,
     pub offered_kinds: Vec<TimingKindOption>,
@@ -241,6 +247,13 @@ pub struct TimingSnapshot {
     pub reading_valid: bool,
     pub in_the_past: bool,
     pub past_warning: Option<&'static str>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TimingSnapshot {
+    pub reminder_id: String,
+    #[serde(flatten)]
+    pub form: ScheduleFormSnapshot,
     pub submit_label: &'static str,
 }
 
@@ -298,10 +311,23 @@ pub struct AddSnapshot {
     pub dosage: String,
     pub instructions: String,
     pub schedule_text: Option<String>,
+    pub schedule: ScheduleFormSnapshot,
     pub saving: bool,
     pub waiting_word: Option<&'static str>,
     pub can_save: bool,
-    pub cannot_save_hint: Option<&'static str>,
+    pub cannot_save_hint: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct EditReminderSnapshot {
+    pub reminder_id: String,
+    pub kind: &'static str,
+    pub name: String,
+    pub dosage: String,
+    pub instructions: String,
+    pub schedule: ScheduleFormSnapshot,
+    pub can_save: bool,
+    pub cannot_save_hint: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -317,12 +343,14 @@ pub struct ReminderItemSnapshot {
     pub id: String,
     pub name: String,
     pub dosage: Option<String>,
+    pub instructions: Option<String>,
     pub title: String,
     pub kind: &'static str,
     pub schedule_text: String,
     pub phase: &'static str,
     pub phase_text: &'static str,
     pub paused: bool,
+    pub editing: bool,
     pub in_flight: bool,
     pub waiting_word: Option<&'static str>,
     pub confirm_stop: bool,
@@ -330,9 +358,23 @@ pub struct ReminderItemSnapshot {
 }
 
 #[derive(Debug, Serialize)]
+pub struct RemindersFilterOptionSnapshot {
+    pub filter: &'static str,
+    pub label: &'static str,
+    pub count: usize,
+    pub active: bool,
+}
+
+#[derive(Debug, Serialize)]
 pub struct RemindersSnapshot {
-    pub empty_text: Option<&'static str>,
+    pub tab: &'static str,
+    pub filter: &'static str,
+    pub medications_count: usize,
+    pub tasks_count: usize,
+    pub filters: Vec<RemindersFilterOptionSnapshot>,
+    pub empty_text: Option<String>,
     pub items: Vec<ReminderItemSnapshot>,
+    pub editing: Option<EditReminderSnapshot>,
 }
 
 pub fn timing_kind_wire(kind: TimingKind) -> &'static str {
@@ -342,6 +384,7 @@ pub fn timing_kind_wire(kind: TimingKind) -> &'static str {
         TimingKind::Monthly => "monthly",
         TimingKind::Interval => "interval",
         TimingKind::Once => "once",
+        TimingKind::None => "none",
         TimingKind::AsNeeded => "as_needed",
     }
 }
@@ -514,6 +557,7 @@ fn build_today(s: &UiState, data: &Data, today: &Today, now: i64) -> TodaySnapsh
     let raw_meds: Vec<TimelineRow> = today.medications.iter().map(|r| r.row.clone()).collect();
     let slots = batch_slots(&raw_meds)
         .into_iter()
+        .filter(|(scheduled_time_ms, _)| *scheduled_time_ms <= now + BATCH_DUE_SOON_MS)
         .map(|(scheduled_time_ms, rows)| {
             let names: Vec<String> = rows.iter().map(|r| r.name.clone()).collect();
             let text = batch_text(&names);
@@ -601,6 +645,7 @@ fn build_today(s: &UiState, data: &Data, today: &Today, now: i64) -> TodaySnapsh
         day_start_ms: today.day_start,
         day_heading: words::day_heading(today.day_offset, today.day_start, &s.zone),
         hide_done: s.hide_done,
+        as_needed_expanded: s.as_needed_expanded,
         as_needed,
         batch_slots: slots,
         medications,
@@ -635,34 +680,36 @@ fn build_catch_up(s: &UiState, days: &[CatchUpDay]) -> CatchUpSnapshot {
     }
 }
 
-fn build_timing(s: &UiState, now: i64) -> Option<TimingSnapshot> {
-    let reminder_id = s.timing.reminder.as_ref()?.clone();
-    let is_medication = s.timing_is_medication();
-    let t = &s.timing;
-    let reading = read_form(&t.form(), now, &s.zone);
+fn build_schedule_form(
+    form: &TimingForm,
+    is_medication: bool,
+    allow_none: bool,
+    now: i64,
+    zone: &TimeZone,
+) -> ScheduleFormSnapshot {
+    let reading = read_form(form, now, zone);
     let (reading_text, reading_valid, past) = match &reading {
         Ok(schedule) => (
-            words::schedule(schedule, &s.zone),
+            words::schedule(schedule, zone),
             true,
             in_the_past(schedule, now),
         ),
         Err(problem) => (problem.words().to_string(), false, false),
     };
-    Some(TimingSnapshot {
-        reminder_id,
+    ScheduleFormSnapshot {
         is_medication,
-        kind: timing_kind_wire(t.kind),
-        offered_kinds: TimingKind::offered(is_medication)
+        kind: timing_kind_wire(form.kind),
+        offered_kinds: TimingKind::offered_for(is_medication, allow_none)
             .map(|k| TimingKindOption {
                 kind: timing_kind_wire(k),
                 label: k.label(),
             })
             .collect(),
-        times: t.times.clone(),
-        days_of_week: t.days_of_week.clone(),
-        days_of_month: t.days_of_month.clone(),
-        every: t.every.clone(),
-        unit: interval_unit_wire(t.unit),
+        times: form.times.clone(),
+        days_of_week: form.days_of_week.clone(),
+        days_of_month: form.days_of_month.clone(),
+        every: form.every.clone(),
+        unit: interval_unit_wire(form.unit),
         offered_units: IntervalUnit::ALL
             .iter()
             .map(|&u| TimingUnitOption {
@@ -670,10 +717,10 @@ fn build_timing(s: &UiState, now: i64) -> Option<TimingSnapshot> {
                 label: u.label(),
             })
             .collect(),
-        date: t.date.clone(),
-        at: t.at.clone(),
-        gap: t.gap.clone(),
-        gap_unit: gap_unit_wire(t.gap_unit),
+        date: form.date.clone(),
+        at: form.at.clone(),
+        gap: form.gap.clone(),
+        gap_unit: gap_unit_wire(form.gap_unit),
         offered_gap_units: GapUnit::ALL
             .iter()
             .map(|&u| TimingUnitOption {
@@ -681,12 +728,22 @@ fn build_timing(s: &UiState, now: i64) -> Option<TimingSnapshot> {
                 label: u.label(),
             })
             .collect(),
-        limit: t.limit.clone(),
+        limit: form.limit.clone(),
         reading_text,
         reading_valid,
         in_the_past: past,
         past_warning: past.then_some("That is in the past: nothing will fire for it."),
-        submit_label: if t.kind == TimingKind::AsNeeded {
+    }
+}
+
+fn build_timing(s: &UiState, now: i64) -> Option<TimingSnapshot> {
+    let reminder_id = s.timing.reminder.as_ref()?.clone();
+    let is_medication = s.timing_is_medication();
+    let form = build_schedule_form(&s.timing.form(), is_medication, false, now, &s.zone);
+    Some(TimingSnapshot {
+        reminder_id,
+        form,
+        submit_label: if s.timing.kind == TimingKind::AsNeeded {
             "Make it as needed"
         } else {
             "Move to timeline"
@@ -823,9 +880,10 @@ fn build_proposals(s: &UiState, notices: &[NoticeView]) -> ProposalsSnapshot {
     }
 }
 
-fn build_add(s: &UiState) -> AddSnapshot {
+fn build_add(s: &UiState, now: i64) -> AddSnapshot {
     let a = &s.adding;
-    let draft = s.draft();
+    let is_medication = a.kind == ReminderKind::Medication;
+    let schedule = build_schedule_form(&a.schedule, is_medication, true, now, &s.zone);
     let (has_reading, understood, reasons, warning_text) = match &a.reading {
         Some(r) => {
             let warn = if !r.understood || !r.reasons.is_empty() {
@@ -842,22 +900,32 @@ fn build_add(s: &UiState) -> AddSnapshot {
         None => (false, false, Vec::new(), None),
     };
     let can_save = s.can_save();
-    let cannot_save_hint = if has_reading && !can_save {
-        Some("It needs a name and a time it can keep")
+    let cannot_save_hint = if !can_save {
+        if a.name.trim().is_empty() {
+            Some("Give it a name".to_string())
+        } else if !schedule.reading_valid {
+            Some(schedule.reading_text.clone())
+        } else {
+            Some("It needs a name and a time it can keep".to_string())
+        }
     } else {
         None
     };
+    let schedule_text = schedule
+        .reading_valid
+        .then(|| schedule.reading_text.clone());
     AddSnapshot {
         phrase: a.phrase.clone(),
         has_reading,
         understood,
         reasons,
         warning_text,
-        kind: draft.as_ref().map(|d| d.kind.wire()),
+        kind: Some(a.kind.wire()),
         name: a.name.clone(),
         dosage: a.dosage.clone(),
         instructions: a.instructions.clone(),
-        schedule_text: draft.as_ref().map(|d| words::schedule(&d.schedule, &s.zone)),
+        schedule_text,
+        schedule,
         saving: false,
         waiting_word: None,
         can_save,
@@ -865,10 +933,151 @@ fn build_add(s: &UiState) -> AddSnapshot {
     }
 }
 
+fn build_edit_reminder(s: &UiState, now: i64) -> Option<EditReminderSnapshot> {
+    let edit = s.editing.as_ref()?;
+    let is_medication = edit.kind == ReminderKind::Medication;
+    let schedule = build_schedule_form(&edit.schedule, is_medication, true, now, &s.zone);
+    let can_save = s.can_save_edit();
+    let cannot_save_hint = if !can_save {
+        if edit.name.trim().is_empty() {
+            Some("Give it a name".to_string())
+        } else if !schedule.reading_valid {
+            Some(schedule.reading_text.clone())
+        } else {
+            Some("It needs a name and a time it can keep".to_string())
+        }
+    } else {
+        None
+    };
+    Some(EditReminderSnapshot {
+        reminder_id: edit.reminder_id.clone(),
+        kind: edit.kind.wire(),
+        name: edit.name.clone(),
+        dosage: edit.dosage.clone(),
+        instructions: edit.instructions.clone(),
+        schedule,
+        can_save,
+        cannot_save_hint,
+    })
+}
+
+fn reminders_empty_text(
+    tab: ReminderKind,
+    filter: RemindersFilter,
+    has_any_of_kind: bool,
+) -> String {
+    if !has_any_of_kind {
+        return match tab {
+            ReminderKind::Medication => "No medications yet. Add one.".to_string(),
+            ReminderKind::Task => "No tasks yet. Add one.".to_string(),
+        };
+    }
+    match (tab, filter) {
+        (ReminderKind::Task, RemindersFilter::Recurring) => {
+            "No recurring tasks. Choose another filter above to see your other tasks.".to_string()
+        }
+        (ReminderKind::Task, RemindersFilter::Backlog) => "No backlog tasks.".to_string(),
+        (ReminderKind::Task, RemindersFilter::Once) => "No one-time tasks.".to_string(),
+        (ReminderKind::Medication, RemindersFilter::Recurring) => {
+            "No recurring medications.".to_string()
+        }
+        (ReminderKind::Medication, RemindersFilter::AsNeeded) => {
+            "No as-needed medications.".to_string()
+        }
+        (ReminderKind::Medication, RemindersFilter::Backlog) => {
+            "No backlog medications.".to_string()
+        }
+        (ReminderKind::Medication, RemindersFilter::Once) => {
+            "No one-time medications.".to_string()
+        }
+        _ => "No reminders yet. Add one.".to_string(),
+    }
+}
+
 fn build_reminders(s: &UiState, data: &Data, now: i64) -> RemindersSnapshot {
-    let mut list: Vec<_> = data.reminders.iter().filter(|r| r.active).collect();
-    list.sort_by_cached_key(|r| (r.kind == ReminderKind::Task, r.name.to_lowercase()));
-    let items = list
+    let tab = s.reminders_tab;
+    let current_filter = s.reminders_filter();
+    let active_all: Vec<_> = data.reminders.iter().filter(|r| r.active).collect();
+    let medications_count = active_all
+        .iter()
+        .filter(|r| r.kind == ReminderKind::Medication)
+        .count();
+    let tasks_count = active_all
+        .iter()
+        .filter(|r| r.kind == ReminderKind::Task)
+        .count();
+    let kind_reminders: Vec<_> = active_all.into_iter().filter(|r| r.kind == tab).collect();
+
+    let count_for = |f: RemindersFilter| {
+        kind_reminders
+            .iter()
+            .filter(|r| f.matches(&r.schedule))
+            .count()
+    };
+
+    let candidate_filters: Vec<RemindersFilter> = match tab {
+        ReminderKind::Task => vec![
+            RemindersFilter::Recurring,
+            RemindersFilter::Backlog,
+            RemindersFilter::Once,
+            RemindersFilter::All,
+        ],
+        ReminderKind::Medication => {
+            let mut opts = vec![
+                RemindersFilter::All,
+                RemindersFilter::Recurring,
+                RemindersFilter::AsNeeded,
+            ];
+            if count_for(RemindersFilter::Backlog) > 0
+                || current_filter == RemindersFilter::Backlog
+            {
+                opts.push(RemindersFilter::Backlog);
+            }
+            if count_for(RemindersFilter::Once) > 0 || current_filter == RemindersFilter::Once {
+                opts.push(RemindersFilter::Once);
+            }
+            opts
+        }
+    };
+    let filters: Vec<RemindersFilterOptionSnapshot> = candidate_filters
+        .into_iter()
+        .map(|f| RemindersFilterOptionSnapshot {
+            filter: f.wire(),
+            label: f.label(),
+            count: count_for(f),
+            active: f == current_filter,
+        })
+        .collect();
+
+    let mut list: Vec<_> = kind_reminders
+        .iter()
+        .copied()
+        .filter(|r| current_filter.matches(&r.schedule))
+        .collect();
+    if current_filter == RemindersFilter::Once {
+        list.sort_by(|a, b| {
+            let at_a = match a.schedule {
+                ScheduleTimes::Once { at } => at,
+                _ => i64::MIN,
+            };
+            let at_b = match b.schedule {
+                ScheduleTimes::Once { at } => at,
+                _ => i64::MIN,
+            };
+            let upcoming_a = at_a >= now;
+            let upcoming_b = at_b >= now;
+            upcoming_b
+                .cmp(&upcoming_a)
+                .then_with(|| if upcoming_a { at_a.cmp(&at_b) } else { at_b.cmp(&at_a) })
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+    } else {
+        list.sort_by_cached_key(|r| (r.name.to_lowercase(), r.id.clone()));
+    }
+
+    let editing_id = s.editing.as_ref().map(|e| e.reminder_id.as_str());
+    let items: Vec<ReminderItemSnapshot> = list
         .into_iter()
         .map(|r| {
             let key = format!("reminder-{}", r.id);
@@ -905,12 +1114,14 @@ fn build_reminders(s: &UiState, data: &Data, now: i64) -> RemindersSnapshot {
                 id: r.id.clone(),
                 name: r.name.clone(),
                 dosage: r.dosage.clone(),
+                instructions: r.instructions.clone(),
                 title,
                 kind: r.kind.wire(),
                 schedule_text: words::schedule(&r.schedule, &s.zone),
                 phase: phase_wire,
                 phase_text,
                 paused,
+                editing: editing_id == Some(r.id.as_str()),
                 in_flight: false,
                 waiting_word: None,
                 confirm_stop,
@@ -918,13 +1129,18 @@ fn build_reminders(s: &UiState, data: &Data, now: i64) -> RemindersSnapshot {
             }
         })
         .collect();
+    let empty_text = items
+        .is_empty()
+        .then(|| reminders_empty_text(tab, current_filter, !kind_reminders.is_empty()));
     RemindersSnapshot {
-        empty_text: data
-            .reminders
-            .iter()
-            .all(|r| !r.active)
-            .then_some("No reminders yet. Add one."),
+        tab: tab.wire(),
+        filter: current_filter.wire(),
+        medications_count,
+        tasks_count,
+        filters,
+        empty_text,
         items,
+        editing: build_edit_reminder(s, now),
     }
 }
 
@@ -1033,7 +1249,7 @@ impl Snapshot {
             catch_up: catch_up_snap,
             backlog: backlog_snap,
             proposals: proposals_snap,
-            add: build_add(s),
+            add: build_add(s, now),
             reminders: reminders_snap,
         }
     }

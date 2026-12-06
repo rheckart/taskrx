@@ -201,6 +201,7 @@ fn list_scenes_and_all_14_scenes_load_with_valid_snapshots() {
         assert_eq!(day["screen"], "today");
         assert_eq!(day["today"]["tab"], "medication");
         assert_eq!(day["today"]["hide_done"], true);
+        assert_eq!(day["today"]["as_needed_expanded"], false);
         assert_eq!(day["today"]["as_needed"].as_array().unwrap().len(), 1);
         assert_eq!(day["badges"]["backlog"], 2);
         assert_eq!(day["badges"]["proposals"], 2);
@@ -259,6 +260,7 @@ fn list_scenes_and_all_14_scenes_load_with_valid_snapshots() {
 
         assert!(load_scene(app, "today-taken"));
         let tt = snapshot(app);
+        assert_eq!(tt["today"]["as_needed_expanded"], true);
         assert_eq!(tt["today"]["as_needed"][0]["take_label"], "Take again");
         assert_eq!(tt["today"]["as_needed"][0]["can_undo_recent"], true);
 
@@ -280,7 +282,11 @@ fn list_scenes_and_all_14_scenes_load_with_valid_snapshots() {
         assert!(load_scene(app, "reminders"));
         let rem = snapshot(app);
         assert_eq!(rem["screen"], "reminders");
-        assert_eq!(rem["reminders"]["items"].as_array().unwrap().len(), 8);
+        assert_eq!(rem["reminders"]["tab"], "medication");
+        assert_eq!(rem["reminders"]["filter"], "all");
+        assert_eq!(rem["reminders"]["medications_count"], 5);
+        assert_eq!(rem["reminders"]["tasks_count"], 3);
+        assert_eq!(rem["reminders"]["items"].as_array().unwrap().len(), 5);
 
         assert!(load_scene(app, "signed-out"));
         let so = snapshot(app);
@@ -455,6 +461,12 @@ fn dispatch_switch_screen_answer_and_batch_answer_round_trips() {
         dispatch(app, json!({ "type": "toggle_hide_done" }));
         assert_eq!(snapshot(app)["today"]["hide_done"], true);
 
+        assert_eq!(snapshot(app)["today"]["as_needed_expanded"], false);
+        dispatch(app, json!({ "type": "toggle_as_needed" }));
+        assert_eq!(snapshot(app)["today"]["as_needed_expanded"], true);
+        dispatch(app, json!({ "type": "toggle_as_needed" }));
+        assert_eq!(snapshot(app)["today"]["as_needed_expanded"], false);
+
         // Answer Vitamin D 09:00 -> immediately applied and removed from pending medications.
         let snap = snapshot(app);
         let vit_d = snap["today"]["medications"]
@@ -484,67 +496,53 @@ fn dispatch_switch_screen_answer_and_batch_answer_round_trips() {
         dispatch(app, json!({ "type": "dismiss_toast" }));
         assert!(snapshot(app)["toast"].is_null());
 
-        // Batch answer: two daily medications sharing 09:00.
+        // Batch answer: two daily medications sharing 09:00 (past due), two sharing 15:00 (within 1h of 14:30),
+        // and two sharing 20:00 (hours later -> excluded from batch_slots, still listed in medications).
         let base_now = snapshot(app)["now_ms"].as_i64().unwrap();
+        let make_daily_med = |id: &str, name: &str, time: &str| LegacyReminder {
+            id: id.into(),
+            user_id: "user_scene".into(),
+            kind: ReminderKind::Medication,
+            name: name.into(),
+            rxcui: None,
+            dosage: None,
+            instructions: None,
+            schedule: ScheduleTimes::Daily {
+                times: vec![time.into()],
+            },
+            priority: Priority::Normal,
+            tags: Vec::new(),
+            pills_remaining: None,
+            pills_per_dose: None,
+            refill_reminder_days: None,
+            caregiver_ids: Vec::new(),
+            active: true,
+            created_at: 1_793_000_000_000,
+            updated_at: 1_793_000_000_000,
+            pauses: Vec::new(),
+            overrides: Vec::new(),
+            notice_rules: Vec::new(),
+        };
         let batch_snap_seed = LegacySnapshot {
             reminders: vec![
-                LegacyReminder {
-                    id: "m1".into(),
-                    user_id: "user_scene".into(),
-                    kind: ReminderKind::Medication,
-                    name: "Aspirin".into(),
-                    rxcui: None,
-                    dosage: None,
-                    instructions: None,
-                    schedule: ScheduleTimes::Daily {
-                        times: vec!["09:00".into()],
-                    },
-                    priority: Priority::Normal,
-                    tags: Vec::new(),
-                    pills_remaining: None,
-                    pills_per_dose: None,
-                    refill_reminder_days: None,
-                    caregiver_ids: Vec::new(),
-                    active: true,
-                    created_at: 1_793_000_000_000,
-                    updated_at: 1_793_000_000_000,
-                    pauses: Vec::new(),
-                    overrides: Vec::new(),
-                    notice_rules: Vec::new(),
-                },
-                LegacyReminder {
-                    id: "m2".into(),
-                    user_id: "user_scene".into(),
-                    kind: ReminderKind::Medication,
-                    name: "Zinc".into(),
-                    rxcui: None,
-                    dosage: None,
-                    instructions: None,
-                    schedule: ScheduleTimes::Daily {
-                        times: vec!["09:00".into()],
-                    },
-                    priority: Priority::Normal,
-                    tags: Vec::new(),
-                    pills_remaining: None,
-                    pills_per_dose: None,
-                    refill_reminder_days: None,
-                    caregiver_ids: Vec::new(),
-                    active: true,
-                    created_at: 1_793_000_000_000,
-                    updated_at: 1_793_000_000_000,
-                    pauses: Vec::new(),
-                    overrides: Vec::new(),
-                    notice_rules: Vec::new(),
-                },
+                make_daily_med("m1", "Aspirin", "09:00"),
+                make_daily_med("m2", "Zinc", "09:00"),
+                make_daily_med("m3", "Calcium", "15:00"),
+                make_daily_med("m4", "Iron", "15:00"),
+                make_daily_med("m5", "Magnesium", "20:00"),
+                make_daily_med("m6", "Melatonin", "20:00"),
             ],
             ..LegacySnapshot::default()
         };
         let backend = attach_recording(app, batch_snap_seed, base_now);
         let batch_snap = snapshot(app);
         let slots = batch_snap["today"]["batch_slots"].as_array().unwrap();
-        assert_eq!(slots.len(), 1);
+        assert_eq!(slots.len(), 2);
         assert_eq!(slots[0]["title"], "2 doses due");
         assert_eq!(slots[0]["body"], "Aspirin, Zinc");
+        assert_eq!(slots[1]["body"], "Calcium, Iron");
+        // The 20:00 doses are still scheduled in today.medications, just not surfaced as a premature batch slot.
+        assert_eq!(batch_snap["today"]["medications"].as_array().unwrap().len(), 6);
         let slot_ms = slots[0]["scheduled_time_ms"].as_i64().unwrap();
 
         dispatch(
@@ -560,7 +558,8 @@ fn dispatch_switch_screen_answer_and_batch_answer_round_trips() {
         assert_eq!(batch_writes[0].len(), 2);
         assert_eq!(snapshot(app)["toast"]["text"], "2 taken");
         assert_eq!(snapshot(app)["toast"]["failed"], false);
-        assert!(snapshot(app)["today"]["batch_slots"].as_array().unwrap().is_empty());
+        assert_eq!(snapshot(app)["today"]["batch_slots"].as_array().unwrap().len(), 1);
+        assert_eq!(snapshot(app)["today"]["batch_slots"][0]["body"], "Calcium, Iron");
 
         taskrx_app_free(app);
     }
@@ -804,6 +803,321 @@ fn dispatch_catch_up_as_needed_backlog_and_proposal_new_task_round_trips() {
             snapshot(app)["problem"],
             "Could not decrypt 1 synced event(s)"
         );
+
+        taskrx_app_free(app);
+    }
+}
+
+#[test]
+fn add_manual_one_time_task_override_parsed_schedule_and_edit_existing_reminder() {
+    unsafe {
+        let app = taskrx_app_new();
+        assert!(load_scene(app, "day"));
+
+        // 1. Add a one-time task manually without typing any phrase.
+        dispatch(app, json!({ "type": "switch_screen", "screen": "add" }));
+        let fresh_add = snapshot(app);
+        assert_eq!(fresh_add["add"]["has_reading"], false);
+        assert_eq!(fresh_add["add"]["can_save"], false);
+        assert_eq!(fresh_add["add"]["schedule"]["kind"], "daily");
+
+        dispatch(app, json!({ "type": "set_add_kind", "kind": "task" }));
+        // Task never offers as_needed, does offer once and none.
+        let task_add_snap = snapshot(app);
+        let task_kinds: Vec<&str> = task_add_snap["add"]["schedule"]["offered_kinds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|k| k["kind"].as_str().unwrap())
+            .collect();
+        assert!(task_kinds.contains(&"once"));
+        assert!(task_kinds.contains(&"none"));
+        assert!(!task_kinds.contains(&"as_needed"));
+
+        dispatch(
+            app,
+            json!({ "type": "set_add_field", "field": "name", "value": "Finish Truist Bank application" }),
+        );
+        dispatch(
+            app,
+            json!({ "type": "set_add_field", "field": "instructions", "value": "For Valerie" }),
+        );
+        dispatch(app, json!({ "type": "set_add_schedule_kind", "kind": "once" }));
+        dispatch(
+            app,
+            json!({ "type": "set_add_schedule_field", "field": "date", "value": "Dec 5, 2026" }),
+        );
+        dispatch(
+            app,
+            json!({ "type": "set_add_schedule_field", "field": "at", "value": "7pm" }),
+        );
+
+        let before_save = snapshot(app);
+        assert_eq!(before_save["add"]["can_save"], true);
+        assert_eq!(before_save["add"]["schedule"]["kind"], "once");
+        assert_eq!(
+            before_save["add"]["schedule"]["reading_text"],
+            "Once, Saturday, December 5 at 7:00 PM"
+        );
+
+        dispatch(app, json!({ "type": "save_add" }));
+        let after_save = snapshot(app);
+        assert_eq!(after_save["screen"], "today");
+        assert_eq!(after_save["toast"]["text"], "Task added");
+
+        // Confirm the saved one-time task is hidden under Tasks -> Recurring by default,
+        // and visible when filtering to One-time.
+        dispatch(app, json!({ "type": "switch_screen", "screen": "reminders" }));
+        dispatch(app, json!({ "type": "switch_reminders_tab", "tab": "task" }));
+        let recurring_snap = snapshot(app);
+        assert_eq!(recurring_snap["reminders"]["tab"], "task");
+        assert_eq!(recurring_snap["reminders"]["filter"], "recurring");
+        assert!(
+            recurring_snap["reminders"]["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|r| r["name"] != "Finish Truist Bank application")
+        );
+
+        dispatch(app, json!({ "type": "set_reminders_filter", "filter": "once" }));
+        let rem_snap = snapshot(app);
+        let created = rem_snap["reminders"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "Finish Truist Bank application")
+            .expect("created one-time task is listed under Once filter")
+            .clone();
+        assert_eq!(created["kind"], "task");
+        assert_eq!(
+            created["schedule_text"],
+            "Once, Saturday, December 5 at 7:00 PM"
+        );
+        assert_eq!(created["instructions"], "For Valerie");
+
+        // 2. Edit that existing task: rename it, clear notes, and change schedule to Weekly Mon/Wed at 8:00 AM.
+        let created_id = created["id"].as_str().unwrap().to_string();
+        dispatch(
+            app,
+            json!({ "type": "toggle_edit_reminder", "reminder_id": created_id }),
+        );
+        let editing = snapshot(app);
+        assert_eq!(editing["reminders"]["editing"]["reminder_id"], created_id);
+        assert_eq!(editing["reminders"]["editing"]["schedule"]["kind"], "once");
+        assert_eq!(editing["reminders"]["editing"]["schedule"]["date"], "Dec 5, 2026");
+        assert_eq!(editing["reminders"]["editing"]["schedule"]["at"], "7:00 PM");
+
+        dispatch(
+            app,
+            json!({ "type": "set_edit_field", "field": "name", "value": "Follow up on Truist Bank application" }),
+        );
+        dispatch(
+            app,
+            json!({ "type": "set_edit_field", "field": "instructions", "value": "" }),
+        );
+        dispatch(
+            app,
+            json!({ "type": "set_edit_schedule_kind", "kind": "weekly" }),
+        );
+        // Default weekly is Mon..Fri (1..=5); toggle off Tue(2), Thu(4), Fri(5) -> Mon, Wed.
+        for day in [2, 4, 5] {
+            dispatch(app, json!({ "type": "toggle_edit_schedule_day", "day": day }));
+        }
+        dispatch(
+            app,
+            json!({ "type": "set_edit_schedule_field", "field": "times", "value": "8:00 AM" }),
+        );
+        assert_eq!(
+            snapshot(app)["reminders"]["editing"]["schedule"]["reading_text"],
+            "Mon, Wed at 8:00 AM"
+        );
+        dispatch(app, json!({ "type": "save_edit_reminder" }));
+
+        let after_edit = snapshot(app);
+        assert!(after_edit["reminders"]["editing"].is_null());
+        assert_eq!(
+            after_edit["toast"]["text"],
+            "Follow up on Truist Bank application saved"
+        );
+        // Now that it's Weekly, it moves out of One-time and into Recurring.
+        assert!(after_edit["reminders"]["items"].as_array().unwrap().is_empty());
+        dispatch(app, json!({ "type": "set_reminders_filter", "filter": "recurring" }));
+        let recurring_after = snapshot(app);
+        let updated = recurring_after["reminders"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == created_id)
+            .unwrap();
+        assert_eq!(updated["name"], "Follow up on Truist Bank application");
+        assert!(updated["instructions"].is_null());
+        assert_eq!(updated["schedule_text"], "Mon, Wed at 8:00 AM");
+
+        // 3. Phrase parser output can be overridden to Once / Task before saving.
+        dispatch(app, json!({ "type": "switch_screen", "screen": "add" }));
+        dispatch(
+            app,
+            json!({
+                "type": "parse_phrase",
+                "phrase": "Valerie needs to finish the Truist Bank application December 5 7pm one time"
+            }),
+        );
+        assert_eq!(snapshot(app)["add"]["schedule"]["kind"], "daily");
+        dispatch(app, json!({ "type": "set_add_kind", "kind": "task" }));
+        dispatch(app, json!({ "type": "set_add_schedule_kind", "kind": "none" }));
+        assert_eq!(
+            snapshot(app)["add"]["schedule"]["reading_text"],
+            "No set time (Backlog)"
+        );
+        assert_eq!(snapshot(app)["add"]["can_save"], true);
+
+        // 4. Switching Medication (as_needed) -> Task clears dosage and drops as_needed to none.
+        dispatch(app, json!({ "type": "set_add_kind", "kind": "medication" }));
+        dispatch(
+            app,
+            json!({ "type": "set_add_field", "field": "dosage", "value": "200mg" }),
+        );
+        dispatch(
+            app,
+            json!({ "type": "set_add_schedule_kind", "kind": "as_needed" }),
+        );
+        assert_eq!(snapshot(app)["add"]["schedule"]["kind"], "as_needed");
+        dispatch(app, json!({ "type": "set_add_kind", "kind": "task" }));
+        assert_eq!(snapshot(app)["add"]["dosage"], "");
+        assert_eq!(snapshot(app)["add"]["schedule"]["kind"], "none");
+
+        taskrx_app_free(app);
+    }
+}
+
+#[test]
+fn reminders_tabs_and_schedule_filters_hide_one_time_tasks_by_default() {
+    unsafe {
+        let app = taskrx_app_new();
+        assert!(load_scene(app, "reminders"));
+        let now = snapshot(app)["now_ms"].as_i64().unwrap();
+        let make = |id: &str, kind: ReminderKind, name: &str, schedule: ScheduleTimes| LegacyReminder {
+            id: id.into(),
+            user_id: "user_scene".into(),
+            kind,
+            name: name.into(),
+            rxcui: None,
+            dosage: None,
+            instructions: None,
+            schedule,
+            priority: Priority::Normal,
+            tags: Vec::new(),
+            pills_remaining: None,
+            pills_per_dose: None,
+            refill_reminder_days: None,
+            caregiver_ids: Vec::new(),
+            active: true,
+            created_at: now - 86_400_000,
+            updated_at: now - 86_400_000,
+            pauses: Vec::new(),
+            overrides: Vec::new(),
+            notice_rules: Vec::new(),
+        };
+        let seed = LegacySnapshot {
+            reminders: vec![
+                make("m1", ReminderKind::Medication, "Lisinopril", ScheduleTimes::Daily { times: vec!["08:00".into()] }),
+                make("m2", ReminderKind::Medication, "Ibuprofen", ScheduleTimes::AsNeeded { min_gap_minutes: 240, max_per_24h: Some(4) }),
+                make("t_rec", ReminderKind::Task, "Water plants", ScheduleTimes::Daily { times: vec!["10:00".into()] }),
+                make("t_bl", ReminderKind::Task, "Call pharmacy", ScheduleTimes::None),
+                make("t_once_past_old", ReminderKind::Task, "Old errand", ScheduleTimes::Once { at: now - 7_200_000 }),
+                make("t_once_past_recent", ReminderKind::Task, "Recent errand", ScheduleTimes::Once { at: now - 3_600_000 }),
+                make("t_once_soon", ReminderKind::Task, "Soon errand", ScheduleTimes::Once { at: now + 3_600_000 }),
+                make("t_once_later", ReminderKind::Task, "Later errand", ScheduleTimes::Once { at: now + 7_200_000 }),
+            ],
+            ..LegacySnapshot::default()
+        };
+        let _backend = attach_recording(app, seed, now);
+
+        // Medications tab defaults to All and shows both medications.
+        let med_snap = snapshot(app);
+        assert_eq!(med_snap["reminders"]["tab"], "medication");
+        assert_eq!(med_snap["reminders"]["filter"], "all");
+        let med_names: Vec<&str> = med_snap["reminders"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(med_names, vec!["Ibuprofen", "Lisinopril"]);
+
+        // Medications As needed filter isolates Ibuprofen.
+        dispatch(app, json!({ "type": "set_reminders_filter", "filter": "as_needed" }));
+        let as_needed_snap = snapshot(app);
+        let as_needed_names: Vec<&str> = as_needed_snap["reminders"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(as_needed_names, vec!["Ibuprofen"]);
+
+        // Tasks tab defaults to Recurring -> hides all one-time and backlog tasks.
+        dispatch(app, json!({ "type": "switch_reminders_tab", "tab": "task" }));
+        let task_snap = snapshot(app);
+        assert_eq!(task_snap["reminders"]["tab"], "task");
+        assert_eq!(task_snap["reminders"]["filter"], "recurring");
+        let rec_names: Vec<&str> = task_snap["reminders"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(rec_names, vec!["Water plants"]);
+
+        // Counts are reported accurately on each filter option.
+        let filter_counts: Vec<(&str, u64)> = task_snap["reminders"]["filters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| (f["filter"].as_str().unwrap(), f["count"].as_u64().unwrap()))
+            .collect();
+        assert_eq!(
+            filter_counts,
+            vec![("recurring", 1), ("backlog", 1), ("once", 4), ("all", 6)]
+        );
+
+        // Backlog filter shows only backlog tasks.
+        dispatch(app, json!({ "type": "set_reminders_filter", "filter": "backlog" }));
+        let bl_snap = snapshot(app);
+        let bl_names: Vec<&str> = bl_snap["reminders"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(bl_names, vec!["Call pharmacy"]);
+
+        // One-time filter sorts upcoming soonest-first, then past most-recent-first.
+        dispatch(app, json!({ "type": "set_reminders_filter", "filter": "once" }));
+        let once_snap = snapshot(app);
+        let once_names: Vec<&str> = once_snap["reminders"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            once_names,
+            vec!["Soon errand", "Later errand", "Recent errand", "Old errand"]
+        );
+
+        // All filter shows every active task alphabetically.
+        dispatch(app, json!({ "type": "set_reminders_filter", "filter": "all" }));
+        assert_eq!(snapshot(app)["reminders"]["items"].as_array().unwrap().len(), 6);
+
+        // Ignoring invalid as_needed filter on Tasks tab keeps current filter intact.
+        dispatch(app, json!({ "type": "set_reminders_filter", "filter": "as_needed" }));
+        assert_eq!(snapshot(app)["reminders"]["filter"], "all");
+
+        // Switching back to Medications remembers its independent As needed filter.
+        dispatch(app, json!({ "type": "switch_reminders_tab", "tab": "medication" }));
+        assert_eq!(snapshot(app)["reminders"]["filter"], "as_needed");
 
         taskrx_app_free(app);
     }

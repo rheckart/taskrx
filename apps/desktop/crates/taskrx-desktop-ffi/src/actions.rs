@@ -7,11 +7,11 @@ use taskrx_core::batch::BatchAction;
 use taskrx_core::domain::{InstanceStatus, ReminderAction, ReminderKind};
 use taskrx_core::tasks::{plus_days_at_same_time, tomorrow_at_same_time};
 use taskrx_desktop_service::screens::timing::{
-    GapUnit, IntervalUnit, TimingKind, read_clock, read_date, toggle_day,
+    GapUnit, IntervalUnit, TimingForm, TimingKind, read_clock, read_date, toggle_day,
 };
 use taskrx_desktop_service::writes::Answer;
 
-use crate::state::{Screen, UiState};
+use crate::state::{RemindersFilter, Screen, UiState};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -120,6 +120,7 @@ pub enum TimingKindWire {
     Monthly,
     Interval,
     Once,
+    None,
     AsNeeded,
 }
 
@@ -131,6 +132,7 @@ impl From<TimingKindWire> for TimingKind {
             TimingKindWire::Monthly => TimingKind::Monthly,
             TimingKindWire::Interval => TimingKind::Interval,
             TimingKindWire::Once => TimingKind::Once,
+            TimingKindWire::None => TimingKind::None,
             TimingKindWire::AsNeeded => TimingKind::AsNeeded,
         }
     }
@@ -160,6 +162,36 @@ pub enum AddFieldWire {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EditFieldWire {
+    Name,
+    Dosage,
+    Instructions,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemindersFilterWire {
+    All,
+    Recurring,
+    AsNeeded,
+    Backlog,
+    Once,
+}
+
+impl From<RemindersFilterWire> for RemindersFilter {
+    fn from(w: RemindersFilterWire) -> Self {
+        match w {
+            RemindersFilterWire::All => RemindersFilter::All,
+            RemindersFilterWire::Recurring => RemindersFilter::Recurring,
+            RemindersFilterWire::AsNeeded => RemindersFilter::AsNeeded,
+            RemindersFilterWire::Backlog => RemindersFilter::Backlog,
+            RemindersFilterWire::Once => RemindersFilter::Once,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Action {
     SetAuthField {
@@ -186,10 +218,17 @@ pub enum Action {
     SwitchTab {
         tab: KindWire,
     },
+    SwitchRemindersTab {
+        tab: KindWire,
+    },
+    SetRemindersFilter {
+        filter: RemindersFilterWire,
+    },
     ChangeDay {
         delta: i32,
     },
     ToggleHideDone,
+    ToggleAsNeeded,
     Answer {
         reminder_id: String,
         scheduled_time_ms: i64,
@@ -260,7 +299,35 @@ pub enum Action {
         field: AddFieldWire,
         value: String,
     },
+    SetAddScheduleKind {
+        kind: TimingKindWire,
+    },
+    ToggleAddScheduleDay {
+        day: i32,
+    },
+    SetAddScheduleField {
+        field: TimingFieldWire,
+        value: String,
+    },
     SaveAdd,
+    ToggleEditReminder {
+        reminder_id: String,
+    },
+    SetEditField {
+        field: EditFieldWire,
+        value: String,
+    },
+    SetEditScheduleKind {
+        kind: TimingKindWire,
+    },
+    ToggleEditScheduleDay {
+        day: i32,
+    },
+    SetEditScheduleField {
+        field: TimingFieldWire,
+        value: String,
+    },
+    SaveEditReminder,
     Pause {
         reminder_id: String,
     },
@@ -326,11 +393,20 @@ pub fn dispatch(s: &mut UiState, action: Action) {
         Action::SwitchTab { tab } => {
             s.kind = Some(tab.into());
         }
+        Action::SwitchRemindersTab { tab } => {
+            s.set_reminders_tab(tab.into());
+        }
+        Action::SetRemindersFilter { filter } => {
+            s.set_reminders_filter(filter.into());
+        }
         Action::ChangeDay { delta } => {
             s.day_offset = s.day_offset.saturating_add(delta).min(0);
         }
         Action::ToggleHideDone => {
             s.hide_done = !s.hide_done;
+        }
+        Action::ToggleAsNeeded => {
+            s.as_needed_expanded = !s.as_needed_expanded;
         }
         Action::Answer {
             reminder_id,
@@ -516,8 +592,49 @@ pub fn dispatch(s: &mut UiState, action: Action) {
             AddFieldWire::Dosage => s.adding.dosage = value,
             AddFieldWire::Instructions => s.adding.instructions = value,
         },
+        Action::SetAddScheduleKind { kind } => {
+            s.set_add_schedule_kind(kind.into());
+        }
+        Action::ToggleAddScheduleDay { day } => {
+            if (0..=6).contains(&day) {
+                s.adding.schedule.days_of_week = toggle_day(&s.adding.schedule.days_of_week, day);
+            }
+        }
+        Action::SetAddScheduleField { field, value } => {
+            apply_timing_field(&mut s.adding.schedule, field, value);
+        }
         Action::SaveAdd => {
             s.save_new();
+        }
+        Action::ToggleEditReminder { reminder_id } => {
+            s.toggle_edit_reminder(&reminder_id);
+        }
+        Action::SetEditField { field, value } => {
+            if let Some(edit) = s.editing.as_mut() {
+                match field {
+                    EditFieldWire::Name => edit.name = value,
+                    EditFieldWire::Dosage => edit.dosage = value,
+                    EditFieldWire::Instructions => edit.instructions = value,
+                }
+            }
+        }
+        Action::SetEditScheduleKind { kind } => {
+            s.set_edit_schedule_kind(kind.into());
+        }
+        Action::ToggleEditScheduleDay { day } => {
+            if (0..=6).contains(&day)
+                && let Some(edit) = s.editing.as_mut()
+            {
+                edit.schedule.days_of_week = toggle_day(&edit.schedule.days_of_week, day);
+            }
+        }
+        Action::SetEditScheduleField { field, value } => {
+            if let Some(edit) = s.editing.as_mut() {
+                apply_timing_field(&mut edit.schedule, field, value);
+            }
+        }
+        Action::SaveEditReminder => {
+            s.save_edit_reminder();
         }
         Action::Pause { reminder_id } => {
             s.reminder_action(&reminder_id, ReminderAction::Pause);
@@ -528,6 +645,28 @@ pub fn dispatch(s: &mut UiState, action: Action) {
         Action::Stop { reminder_id } => {
             s.reminder_action(&reminder_id, ReminderAction::Stop);
         }
+    }
+}
+
+fn apply_timing_field(form: &mut TimingForm, field: TimingFieldWire, value: String) {
+    match field {
+        TimingFieldWire::Times => form.times = value,
+        TimingFieldWire::DaysOfMonth => form.days_of_month = value,
+        TimingFieldWire::Every => form.every = value,
+        TimingFieldWire::Unit => {
+            if let Some(unit) = parse_interval_unit(&value) {
+                form.unit = unit;
+            }
+        }
+        TimingFieldWire::Date => form.date = value,
+        TimingFieldWire::At => form.at = value,
+        TimingFieldWire::Gap => form.gap = value,
+        TimingFieldWire::GapUnit => {
+            if let Some(unit) = parse_gap_unit(&value) {
+                form.gap_unit = unit;
+            }
+        }
+        TimingFieldWire::Limit => form.limit = value,
     }
 }
 

@@ -44,7 +44,9 @@ ApplicationWindow {
     Shortcut {
         sequence: "Escape"
         enabled: !helpOverlay.opened && !rescheduleDialog.opened && !recoveryDialog.opened
-                 && (win.typing || (bridge.screen === "backlog" && !!(win.snap.backlog && win.snap.backlog.timing)))
+                 && (win.typing
+                     || (bridge.screen === "backlog" && !!(win.snap.backlog && win.snap.backlog.timing))
+                     || (bridge.screen === "reminders" && !!(win.snap.reminders && win.snap.reminders.editing)))
         onActivated: {
             if (win.typing && win.activeFocusItem) {
                 win.activeFocusItem.focus = false
@@ -52,6 +54,11 @@ ApplicationWindow {
                 bridge.dispatch({
                     type: "toggle_timing",
                     reminder_id: win.snap.backlog.timing.reminder_id
+                })
+            } else if (bridge.screen === "reminders" && win.snap.reminders && win.snap.reminders.editing) {
+                bridge.dispatch({
+                    type: "toggle_edit_reminder",
+                    reminder_id: win.snap.reminders.editing.reminder_id
                 })
             }
         }

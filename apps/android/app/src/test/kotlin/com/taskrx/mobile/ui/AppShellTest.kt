@@ -385,6 +385,8 @@ class AppShellTest {
         awaitText("Metformin")
         openMenu("Reminders")
         showTasks()
+        awaitText("One-time (1)")
+        compose.onNodeWithText("One-time (1)").performClick()
         awaitText("Call pharmacy")
 
         compose.onNodeWithContentDescription("Edit Call pharmacy").performClick()
@@ -445,6 +447,8 @@ class AppShellTest {
         awaitText("Metformin")
         openMenu("Reminders")
         showTasks()
+        awaitText("One-time (1)")
+        compose.onNodeWithText("One-time (1)").performClick()
         awaitText("Call pharmacy")
 
         compose.onNodeWithContentDescription("Stop Call pharmacy").performClick()

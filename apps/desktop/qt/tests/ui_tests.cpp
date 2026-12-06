@@ -43,6 +43,18 @@ QQuickItem *findItem(QQuickItem *from, const QString &name) {
     return nullptr;
 }
 
+QList<QQuickItem *> findAllVisibleItems(QQuickItem *from, const QString &name) {
+    QList<QQuickItem *> out;
+    if (!from)
+        return out;
+    for (auto *child : from->childItems()) {
+        if (child->objectName() == name && child->isVisible() && child->height() > 0)
+            out.append(child);
+        out.append(findAllVisibleItems(child, name));
+    }
+    return out;
+}
+
 QQuickItem *findButtonByText(QQuickItem *from, const QString &text) {
     if (!from)
         return nullptr;
@@ -252,6 +264,22 @@ private slots:
         clickItem(window, hideDoneBtn);
         QTRY_COMPARE(hideDoneBtn->property("text").toString(), QString("Hide done"));
 
+        // Scheduled medications sit at the top, above the rolled-up As-needed toggle at the bottom
+        auto *firstScheduledCard = findItem(window->contentItem(), "scheduledMedCard");
+        auto *asNeededToggle = findItem(window->contentItem(), "asNeededToggle");
+        auto *asNeededToggleBtn = findItem(window->contentItem(), "asNeededToggleButton");
+        QVERIFY(firstScheduledCard && asNeededToggle && asNeededToggleBtn);
+        QTRY_VERIFY(firstScheduledCard->isVisible() && asNeededToggle->isVisible());
+        QVERIFY(firstScheduledCard->mapToScene(QPointF(0, 0)).y() < asNeededToggle->mapToScene(QPointF(0, 0)).y());
+        QCOMPARE(asNeededToggleBtn->property("text").toString(), QString("Show"));
+        QVERIFY(findAllVisibleItems(window->contentItem(), "asNeededCard").isEmpty());
+        clickItem(window, asNeededToggleBtn);
+        QTRY_COMPARE(asNeededToggleBtn->property("text").toString(), QString("Hide"));
+        QTRY_COMPARE(findAllVisibleItems(window->contentItem(), "asNeededCard").size(), 1);
+        clickItem(window, asNeededToggleBtn);
+        QTRY_COMPARE(asNeededToggleBtn->property("text").toString(), QString("Show"));
+        QTRY_VERIFY(findAllVisibleItems(window->contentItem(), "asNeededCard").isEmpty());
+
         // Clicking Take in headless mode emits a toast and can be dismissed
         QQuickItem *takeBtn = nullptr;
         QTRY_VERIFY((takeBtn = findButtonByText(window->contentItem(), "Take")) != nullptr);
@@ -287,8 +315,62 @@ private slots:
         clickItem(window, stopBtn);
         QTRY_VERIFY(findButtonByText(window->contentItem(), "Stop for good?") != nullptr);
 
+        // Reminders: switching to Tasks tab defaults to Recurring filter (hides Backlog/One-time)
+        auto *remTasksTab = findItem(window->contentItem(), "remindersTabTasks");
+        QVERIFY(remTasksTab);
+        clickItem(window, remTasksTab);
+        QTRY_COMPARE(bridge.state().value("reminders").toMap().value("tab").toString(), QString("task"));
+        QTRY_COMPARE(bridge.state().value("reminders").toMap().value("filter").toString(), QString("recurring"));
+        QTRY_COMPARE(findAllVisibleItems(window->contentItem(), "reminderCard").size(), 2);
+
+        auto *backlogFilterBtn = findItem(window->contentItem(), "remindersFilter_backlog");
+        QVERIFY(backlogFilterBtn);
+        clickItem(window, backlogFilterBtn);
+        QTRY_COMPARE(bridge.state().value("reminders").toMap().value("filter").toString(), QString("backlog"));
+        QTRY_COMPARE(findAllVisibleItems(window->contentItem(), "reminderCard").size(), 1);
+
+        auto *remMedsTab = findItem(window->contentItem(), "remindersTabMedications");
+        QVERIFY(remMedsTab);
+        clickItem(window, remMedsTab);
+        QTRY_COMPARE(bridge.state().value("reminders").toMap().value("tab").toString(), QString("medication"));
+        QTRY_COMPARE(findAllVisibleItems(window->contentItem(), "reminderCard").size(), 5);
+
+        // Reminders: Edit button opens inline editor with full schedule picker, Escape closes it
+        QQuickItem *editBtn = nullptr;
+        QTRY_VERIFY((editBtn = findButtonByText(window->contentItem(), "Edit")) != nullptr);
+        clickItem(window, editBtn);
+        QQuickItem *reminderEditor = nullptr;
+        QTRY_VERIFY((reminderEditor = findItem(window->contentItem(), "reminderEditor")) != nullptr);
+        QTRY_VERIFY(reminderEditor->isVisible());
+        QQuickItem *editOnceBtn = nullptr;
+        QTRY_VERIFY((editOnceBtn = findButtonByText(reminderEditor, "Once")) != nullptr);
+        clickItem(window, editOnceBtn);
+        QTRY_COMPARE(bridge.state().value("reminders").toMap().value("editing").toMap()
+                         .value("schedule").toMap().value("kind").toString(),
+                     QString("once"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!reminderEditor->isVisible());
+        QTRY_VERIFY(bridge.state().value("reminders").toMap().value("editing").isNull());
+
         QTest::keyClick(window, Qt::Key_6);
         QTRY_COMPARE(bridge.screen(), QString("add"));
+
+        // Add form & schedule editor are immediately visible without typing a phrase first
+        auto *addNameInput = findItem(window->contentItem(), "addNameInput");
+        auto *addScheduleEditor = findItem(window->contentItem(), "addScheduleEditor");
+        QVERIFY(addNameInput && addScheduleEditor);
+        QTRY_VERIFY(addNameInput->isVisible());
+        QTRY_VERIFY(addScheduleEditor->isVisible());
+
+        // Switching to Task + Once updates the live schedule preview and allows saving
+        auto *kindTaskBtn = findItem(window->contentItem(), "kindTaskButton");
+        QVERIFY(kindTaskBtn);
+        clickItem(window, kindTaskBtn);
+        QQuickItem *addOnceBtn = nullptr;
+        QTRY_VERIFY((addOnceBtn = findButtonByText(addScheduleEditor, "Once")) != nullptr);
+        clickItem(window, addOnceBtn);
+        QTRY_COMPARE(bridge.state().value("add").toMap().value("schedule").toMap().value("kind").toString(),
+                     QString("once"));
 
         // Focus Add phrase input and confirm single-key shortcut '1' does NOT hijack typing
         auto *phraseInput = findItem(window->contentItem(), "phraseInput");
@@ -301,9 +383,9 @@ private slots:
 
         // Live phrase parsing updates name and schedule preview
         bridge.dispatch({{"type", "parse_phrase"}, {"phrase", "Ibuprofen 200mg daily at 9am"}});
-        auto *addNameInput = findItem(window->contentItem(), "addNameInput");
-        QVERIFY(addNameInput);
         QTRY_VERIFY(!addNameInput->property("text").toString().isEmpty());
+        QTRY_COMPARE(bridge.state().value("add").toMap().value("schedule").toMap().value("kind").toString(),
+                     QString("daily"));
 
         // Press Escape to leave text input and switch back to Today with '1'
         QTest::keyClick(window, Qt::Key_Escape);
@@ -412,6 +494,139 @@ private slots:
         QCOMPARE(verifyBtn->property("contentItem").value<QQuickItem *>()->property("color").value<QColor>(),
                  theme.accentForeground());
         QTRY_VERIFY(changeEmailBtn->isVisible());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
+    void todayViewOrdersScheduledInlineBatchAndRolledUpAsNeeded() {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        Bridge bridge;
+
+        QQmlEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("bridge", &bridge);
+
+        QQmlComponent component(&engine, QUrl("qrc:/TodayView.qml"));
+        QVERIFY2(!component.isError(), qPrintable(component.errorString()));
+
+        QQuickWindow window;
+        window.resize(840, 720);
+        auto *todayView = qobject_cast<QQuickItem *>(component.create());
+        QVERIFY(todayView);
+        todayView->setParentItem(window.contentItem());
+        todayView->setWidth(840);
+
+        const QVariantList medications = {
+            QVariantMap{
+                {"key", "row-r1-1000"},
+                {"reminder_id", "r1"},
+                {"name", "Vitamin D"},
+                {"dosage", "1000 IU"},
+                {"scheduled_time_ms", 1000},
+                {"time_text", "9:00 AM"},
+                {"status_text", "Due"},
+                {"status_tone", "neutral"},
+                {"is_next", true},
+                {"answerable", true},
+                {"undoable", false},
+                {"in_flight", false},
+                {"take_label", "Take"},
+            },
+            QVariantMap{
+                {"key", "row-r2-2000"},
+                {"reminder_id", "r2"},
+                {"name", "Aspirin"},
+                {"dosage", "81 mg"},
+                {"scheduled_time_ms", 2000},
+                {"time_text", "12:00 PM"},
+                {"status_text", "Due"},
+                {"status_tone", "neutral"},
+                {"is_next", false},
+                {"answerable", true},
+                {"undoable", false},
+                {"in_flight", false},
+                {"take_label", "Take"},
+            },
+            QVariantMap{
+                {"key", "row-r3-2000"},
+                {"reminder_id", "r3"},
+                {"name", "Zinc"},
+                {"dosage", "50 mg"},
+                {"scheduled_time_ms", 2000},
+                {"time_text", "12:00 PM"},
+                {"status_text", "Due"},
+                {"status_tone", "neutral"},
+                {"is_next", false},
+                {"answerable", true},
+                {"undoable", false},
+                {"in_flight", false},
+                {"take_label", "Take"},
+            },
+        };
+        const QVariantList batchSlots = {
+            QVariantMap{
+                {"scheduled_time_ms", 2000},
+                {"time_text", "12:00 PM"},
+                {"title", "2 doses due"},
+                {"body", "Aspirin, Zinc"},
+                {"count", 2},
+                {"in_flight", false},
+            },
+        };
+        const QVariantList asNeeded = {
+            QVariantMap{
+                {"reminder_id", "r4"},
+                {"name", "Ibuprofen"},
+                {"dosage", "200 mg"},
+                {"ready", true},
+                {"status_text", "Ready"},
+                {"in_flight", false},
+                {"take_label", "Take now"},
+                {"confirm_again", false},
+                {"can_undo_recent", false},
+            },
+        };
+
+        todayView->setProperty("today", QVariantMap{
+            {"tab", "medication"},
+            {"day_offset", 0},
+            {"day_heading", "Today"},
+            {"can_go_next_day", false},
+            {"hide_done", true},
+            {"as_needed_expanded", false},
+            {"medications", medications},
+            {"batch_slots", batchSlots},
+            {"as_needed", asNeeded},
+        });
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QTest::qWait(50);
+
+        const auto medCards = findAllVisibleItems(window.contentItem(), "scheduledMedCard");
+        const auto batchCards = findAllVisibleItems(window.contentItem(), "batchSlotCard");
+        auto *asNeededToggle = findItem(window.contentItem(), "asNeededToggle");
+        QCOMPARE(medCards.size(), 3);
+        QCOMPARE(batchCards.size(), 1);
+        QVERIFY(asNeededToggle && asNeededToggle->isVisible());
+        QVERIFY(findAllVisibleItems(window.contentItem(), "asNeededCard").isEmpty());
+
+        const qreal yMed0 = medCards[0]->mapToScene(QPointF(0, 0)).y();
+        const qreal yBatch = batchCards[0]->mapToScene(QPointF(0, 0)).y();
+        const qreal yMed1 = medCards[1]->mapToScene(QPointF(0, 0)).y();
+        const qreal yMed2 = medCards[2]->mapToScene(QPointF(0, 0)).y();
+        const qreal yAsNeeded = asNeededToggle->mapToScene(QPointF(0, 0)).y();
+
+        // Chronological: 9:00 AM med -> inline 12:00 PM batch card -> 12:00 PM meds -> rolled-up As needed at bottom
+        QVERIFY2(yMed0 < yBatch, "Earlier scheduled med must sit above later inline batch slot");
+        QVERIFY2(yBatch < yMed1, "Inline batch slot must sit right above its first dose");
+        QVERIFY2(yMed1 < yMed2, "Batch doses must stay in order");
+        QVERIFY2(yMed2 < yAsNeeded, "As-needed toggle must sit below all scheduled medications");
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }

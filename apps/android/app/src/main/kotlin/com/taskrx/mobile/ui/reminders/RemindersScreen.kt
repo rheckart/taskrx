@@ -3,11 +3,14 @@ package com.taskrx.mobile.ui.reminders
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -22,9 +25,17 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.taskrx.core.domain.AsNeededTimes
+import com.taskrx.core.domain.DailyTimes
+import com.taskrx.core.domain.IntervalTimes
+import com.taskrx.core.domain.MonthlyTimes
+import com.taskrx.core.domain.NoneTimes
+import com.taskrx.core.domain.OnceTimes
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderAction
 import com.taskrx.core.domain.ReminderKind
+import com.taskrx.core.domain.ScheduleTimes
+import com.taskrx.core.domain.WeeklyTimes
 import com.taskrx.mobile.format.describeSchedule
 import com.taskrx.mobile.format.formatDayTime
 import com.taskrx.mobile.format.kindLabel
@@ -43,6 +54,110 @@ data class RemindersActions(
     val onResume: (Reminder) -> Unit,
     val onSearchDrug: () -> Unit,
 )
+
+/** Schedule filter for the Reminders list. Tasks default to [Recurring] so one-time tasks stay hidden. */
+enum class ReminderScheduleFilter(val wire: String, val label: String) {
+    All("all", "All"),
+    Recurring("recurring", "Recurring"),
+    AsNeeded("as_needed", "As needed"),
+    Backlog("backlog", "Backlog"),
+    Once("once", "One-time"),
+    ;
+
+    fun matches(schedule: ScheduleTimes): Boolean =
+        when (this) {
+            All -> true
+            Recurring ->
+                schedule is DailyTimes ||
+                    schedule is WeeklyTimes ||
+                    schedule is MonthlyTimes ||
+                    schedule is IntervalTimes
+            AsNeeded -> schedule is AsNeededTimes
+            Backlog -> schedule is NoneTimes
+            Once -> schedule is OnceTimes
+        }
+
+    companion object {
+        fun fromWire(wire: String): ReminderScheduleFilter? = entries.firstOrNull { it.wire == wire }
+    }
+}
+
+private fun offeredFiltersFor(
+    kind: ReminderKind,
+    entries: List<ReminderEntry>,
+    selected: ReminderScheduleFilter,
+): List<ReminderScheduleFilter> =
+    when (kind) {
+        ReminderKind.Task ->
+            listOf(
+                ReminderScheduleFilter.Recurring,
+                ReminderScheduleFilter.Backlog,
+                ReminderScheduleFilter.Once,
+                ReminderScheduleFilter.All,
+            )
+        ReminderKind.Medication ->
+            buildList {
+                add(ReminderScheduleFilter.All)
+                add(ReminderScheduleFilter.Recurring)
+                add(ReminderScheduleFilter.AsNeeded)
+                if (selected == ReminderScheduleFilter.Backlog || entries.any { ReminderScheduleFilter.Backlog.matches(it.reminder.schedule) }) {
+                    add(ReminderScheduleFilter.Backlog)
+                }
+                if (selected == ReminderScheduleFilter.Once || entries.any { ReminderScheduleFilter.Once.matches(it.reminder.schedule) }) {
+                    add(ReminderScheduleFilter.Once)
+                }
+            }
+    }
+
+private fun sortEntries(
+    entries: List<ReminderEntry>,
+    filter: ReminderScheduleFilter,
+    now: Long,
+): List<ReminderEntry> =
+    if (filter == ReminderScheduleFilter.Once) {
+        entries.sortedWith(
+            Comparator { a, b ->
+                val atA = (a.reminder.schedule as? OnceTimes)?.at ?: Long.MIN_VALUE
+                val atB = (b.reminder.schedule as? OnceTimes)?.at ?: Long.MIN_VALUE
+                val upA = atA >= now
+                val upB = atB >= now
+                val group = upB.compareTo(upA)
+                if (group != 0) {
+                    group
+                } else {
+                    val time = if (upA) atA.compareTo(atB) else atB.compareTo(atA)
+                    if (time != 0) {
+                        time
+                    } else {
+                        val name = a.reminder.name.lowercase().compareTo(b.reminder.name.lowercase())
+                        if (name != 0) name else a.reminder.id.compareTo(b.reminder.id)
+                    }
+                }
+            },
+        )
+    } else {
+        entries.sortedWith(compareBy<ReminderEntry>({ it.reminder.name.lowercase() }, { it.reminder.id }))
+    }
+
+private fun filteredEmptyCopy(kind: ReminderKind, filter: ReminderScheduleFilter): Pair<String, String> =
+    when (kind to filter) {
+        ReminderKind.Task to ReminderScheduleFilter.Recurring ->
+            "No recurring tasks" to "Choose another filter above to see your other tasks."
+        ReminderKind.Task to ReminderScheduleFilter.Backlog ->
+            "No backlog tasks" to "Tasks without a set time appear here."
+        ReminderKind.Task to ReminderScheduleFilter.Once ->
+            "No one-time tasks" to "Single-occurrence tasks appear here."
+        ReminderKind.Medication to ReminderScheduleFilter.Recurring ->
+            "No recurring medications" to "Choose another filter above to see your other medications."
+        ReminderKind.Medication to ReminderScheduleFilter.AsNeeded ->
+            "No as-needed medications" to "Medications taken as needed appear here."
+        ReminderKind.Medication to ReminderScheduleFilter.Backlog ->
+            "No backlog medications" to "Medications without a set time appear here."
+        ReminderKind.Medication to ReminderScheduleFilter.Once ->
+            "No one-time medications" to "Single-occurrence medications appear here."
+        else ->
+            "No ${tabWord(kind).lowercase()} yet" to "Tap + on the Today screen to add your first."
+    }
 
 /** "Last taken: Never" / "Last done: Aug 4, 09:00": the Kind's word, ADR 0001. */
 fun lastCompletedLine(entry: ReminderEntry): String {
@@ -66,8 +181,18 @@ fun RemindersContent(
 
     // The list is split by Kind, as Today is. Kept as its wire word so it survives rotation.
     var tab by rememberSaveable { mutableStateOf(ReminderKind.Medication.wire) }
+    var medFilterWire by rememberSaveable { mutableStateOf(ReminderScheduleFilter.All.wire) }
+    var taskFilterWire by rememberSaveable { mutableStateOf(ReminderScheduleFilter.Recurring.wire) }
     val kind = ReminderKind.fromWire(tab) ?: ReminderKind.Medication
-    val shown = state.entries.filter { it.reminder.kind == kind }
+    val filter =
+        when (kind) {
+            ReminderKind.Medication -> ReminderScheduleFilter.fromWire(medFilterWire) ?: ReminderScheduleFilter.All
+            ReminderKind.Task -> ReminderScheduleFilter.fromWire(taskFilterWire) ?: ReminderScheduleFilter.Recurring
+        }
+    val kindEntries = state.entries.filter { it.reminder.kind == kind }
+    val filters = offeredFiltersFor(kind, kindEntries, filter)
+    val currentNow = now()
+    val shown = sortEntries(kindEntries.filter { filter.matches(it.reminder.schedule) }, filter, currentNow)
 
     Column(modifier) {
         KindTabs(kind, emptyMap(), { tab = it.wire })
@@ -86,19 +211,36 @@ fun RemindersContent(
                     HorizontalDivider(color = TaskRxColors.Divider)
                 }
             }
+            if (kindEntries.isNotEmpty()) {
+                item(key = "filters") {
+                    ScheduleFilterChips(
+                        filters = filters,
+                        selected = filter,
+                        countOf = { f -> kindEntries.count { f.matches(it.reminder.schedule) } },
+                        onSelect = { chosen ->
+                            when (kind) {
+                                ReminderKind.Medication -> medFilterWire = chosen.wire
+                                ReminderKind.Task -> taskFilterWire = chosen.wire
+                            }
+                        },
+                    )
+                }
+            }
             if (shown.isEmpty()) {
                 item {
-                    EmptyState(
-                        "No ${tabWord(kind).lowercase()} yet",
-                        "Tap + on the Today screen to add your first.",
-                        Modifier.fillParentMaxSize(),
-                    )
+                    val (title, body) =
+                        if (kindEntries.isEmpty()) {
+                            "No ${tabWord(kind).lowercase()} yet" to "Tap + on the Today screen to add your first."
+                        } else {
+                            filteredEmptyCopy(kind, filter)
+                        }
+                    EmptyState(title, body, Modifier.fillParentMaxSize())
                 }
             } else {
                 items(shown, key = { it.reminder.id }) { entry ->
                     ReminderRow(
                         entry,
-                        now = now(),
+                        now = currentNow,
                         onEdit = { actions.onEdit(entry.reminder) },
                         onStop = { confirming = entry.reminder.id },
                         onPause = { pausing = entry.reminder.id },
@@ -135,6 +277,31 @@ fun RemindersContent(
             dismissButton = { TextButton(onClick = { confirming = null }) { Text("Keep it") } },
         )
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ScheduleFilterChips(
+    filters: List<ReminderScheduleFilter>,
+    selected: ReminderScheduleFilter,
+    countOf: (ReminderScheduleFilter) -> Int,
+    onSelect: (ReminderScheduleFilter) -> Unit,
+) {
+    FlowRow(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        for (option in filters) {
+            val count = countOf(option)
+            val text = if (count > 0) "${option.label} ($count)" else option.label
+            FilterChip(
+                selected = option == selected,
+                onClick = { onSelect(option) },
+                label = { Text(text) },
+            )
+        }
+    }
+    HorizontalDivider(color = TaskRxColors.Divider)
 }
 
 @Composable

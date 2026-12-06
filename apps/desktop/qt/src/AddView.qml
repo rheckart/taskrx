@@ -8,6 +8,8 @@ ColumnLayout {
     property var add: ({})
     property bool connected: false
 
+    readonly property bool isTask: !!(root.add && root.add.kind === "task")
+
     spacing: 12
 
     function syncFields() {
@@ -25,48 +27,47 @@ ColumnLayout {
     Component.onCompleted: syncFields()
     onAddChanged: syncFields()
 
-    Label {
+    // Optional quick-fill phrase bar
+    CardRow {
         Layout.fillWidth: true
-        text: "Type it the way you'd say it: “Lisinopril 10mg every morning at 8”, “water the plants every Tuesday”."
-        font.pixelSize: 12
-        color: theme.textSecondary
-        wrapMode: Text.Wrap
-    }
 
-    RowLayout {
-        Layout.fillWidth: true
-        spacing: 8
-
-        StyledTextField {
-            id: phraseField
-            objectName: "phraseInput"
+        Label {
             Layout.fillWidth: true
-            hint: "What to remember, and when"
-            onTextEdited: bridge.dispatch({
-                type: "parse_phrase",
-                phrase: text
-            })
-            onAccepted: bridge.dispatch({
-                type: "parse_phrase",
-                phrase: text
-            })
+            text: "Quick fill (optional) — type it the way you'd say it, or fill in the form below."
+            font.pixelSize: 12
+            color: theme.textSecondary
+            wrapMode: Text.Wrap
         }
 
-        StyledButton {
-            objectName: "readPhraseButton"
-            primary: true
-            text: "Read it"
-            onClicked: bridge.dispatch({
-                type: "parse_phrase",
-                phrase: phraseField.text
-            })
-        }
-    }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
 
-    ColumnLayout {
-        visible: !!(root.add && root.add.has_reading)
-        Layout.fillWidth: true
-        spacing: 10
+            StyledTextField {
+                id: phraseField
+                objectName: "phraseInput"
+                Layout.fillWidth: true
+                hint: "e.g. “Lisinopril 10mg every morning at 8”, “water the plants every Tuesday”"
+                onTextEdited: bridge.dispatch({
+                    type: "parse_phrase",
+                    phrase: text
+                })
+                onAccepted: bridge.dispatch({
+                    type: "parse_phrase",
+                    phrase: text
+                })
+            }
+
+            StyledButton {
+                objectName: "readPhraseButton"
+                primary: true
+                text: "Read it"
+                onClicked: bridge.dispatch({
+                    type: "parse_phrase",
+                    phrase: phraseField.text
+                })
+            }
+        }
 
         Label {
             objectName: "addWarning"
@@ -77,142 +78,153 @@ ColumnLayout {
             color: theme.warning
             wrapMode: Text.Wrap
         }
+    }
 
-        RowLayout {
-            spacing: 8
-
-            StyledButton {
-                objectName: "kindMedicationButton"
-                primary: root.add && root.add.kind === "medication"
-                text: "Medication"
-                onClicked: bridge.dispatch({
-                    type: "set_add_kind",
-                    kind: "medication"
-                })
-            }
-
-            StyledButton {
-                objectName: "kindTaskButton"
-                primary: root.add && root.add.kind === "task"
-                text: "Task"
-                onClicked: bridge.dispatch({
-                    type: "set_add_kind",
-                    kind: "task"
-                })
-            }
-        }
-
-        Label {
-            text: "Name"
-            font.pixelSize: 12
-            color: theme.textSecondary
-        }
-
-        StyledTextField {
-            id: nameField
-            objectName: "addNameInput"
-            Layout.fillWidth: true
-            onTextEdited: bridge.dispatch({
-                type: "set_add_field",
-                field: "name",
-                value: text
-            })
-        }
+    // Always-visible manual form & schedule editor
+    CardRow {
+        Layout.fillWidth: true
 
         ColumnLayout {
-            visible: root.add && root.add.kind === "medication"
             Layout.fillWidth: true
-            spacing: 4
+            spacing: 10
+
+            RowLayout {
+                spacing: 8
+
+                StyledButton {
+                    objectName: "kindMedicationButton"
+                    primary: !root.isTask
+                    text: "Medication"
+                    onClicked: bridge.dispatch({
+                        type: "set_add_kind",
+                        kind: "medication"
+                    })
+                }
+
+                StyledButton {
+                    objectName: "kindTaskButton"
+                    primary: root.isTask
+                    text: "Task"
+                    onClicked: bridge.dispatch({
+                        type: "set_add_kind",
+                        kind: "task"
+                    })
+                }
+            }
 
             Label {
-                text: "Dose"
+                text: root.isTask ? "What do you need to do?" : "Name"
                 font.pixelSize: 12
                 color: theme.textSecondary
             }
 
             StyledTextField {
-                id: dosageField
-                objectName: "addDosageInput"
+                id: nameField
+                objectName: "addNameInput"
                 Layout.fillWidth: true
+                hint: root.isTask ? "e.g. Call the pharmacy" : "e.g. Metformin"
                 onTextEdited: bridge.dispatch({
                     type: "set_add_field",
-                    field: "dosage",
+                    field: "name",
                     value: text
                 })
             }
-        }
 
-        Label {
-            text: "Instructions"
-            font.pixelSize: 12
-            color: theme.textSecondary
-        }
+            ColumnLayout {
+                visible: !root.isTask
+                Layout.fillWidth: true
+                spacing: 4
 
-        StyledTextField {
-            id: instructionsField
-            objectName: "addInstructionsInput"
-            Layout.fillWidth: true
-            onTextEdited: bridge.dispatch({
-                type: "set_add_field",
-                field: "instructions",
-                value: text
-            })
-        }
+                Label {
+                    text: "Dosage (optional)"
+                    font.pixelSize: 12
+                    color: theme.textSecondary
+                }
 
-        ColumnLayout {
-            Layout.fillWidth: true
-            spacing: 4
+                StyledTextField {
+                    id: dosageField
+                    objectName: "addDosageInput"
+                    Layout.fillWidth: true
+                    hint: "e.g. 500mg"
+                    onTextEdited: bridge.dispatch({
+                        type: "set_add_field",
+                        field: "dosage",
+                        value: text
+                    })
+                }
+            }
 
             Label {
-                text: "When"
+                text: root.isTask ? "Notes (optional)" : "Instructions (optional)"
                 font.pixelSize: 12
                 color: theme.textSecondary
             }
 
-            Label {
-                objectName: "addScheduleText"
+            StyledTextField {
+                id: instructionsField
+                objectName: "addInstructionsInput"
                 Layout.fillWidth: true
-                text: root.add ? (root.add.schedule_text || "") : ""
-                font.pixelSize: 14
-                color: theme.foreground
+                hint: root.isTask ? "e.g. ask about the repeat prescription" : "e.g. with food"
+                onTextEdited: bridge.dispatch({
+                    type: "set_add_field",
+                    field: "instructions",
+                    value: text
+                })
+            }
+
+            Label {
+                text: "Schedule"
+                font.pixelSize: 12
+                color: theme.textSecondary
+            }
+
+            ScheduleEditor {
+                id: addScheduleEditor
+                objectName: "addScheduleEditor"
+                Layout.fillWidth: true
+                schedule: root.add ? (root.add.schedule || ({})) : ({})
+                kindAction: "set_add_schedule_kind"
+                dayAction: "toggle_add_schedule_day"
+                fieldAction: "set_add_schedule_field"
+                previewObjectName: "addScheduleText"
+            }
+
+            Label {
+                visible: root.isTask
+                Layout.fillWidth: true
+                text: "Tasks show up on your timeline. They don’t sound an alarm the way a medication does."
+                font.pixelSize: 12
+                color: theme.textSecondary
                 wrapMode: Text.Wrap
             }
 
-            Label {
+            RowLayout {
                 Layout.fillWidth: true
-                text: "To change when, change the phrase and read it again."
-                font.pixelSize: 12
-                color: theme.textSecondary
-                wrapMode: Text.Wrap
-            }
-        }
+                spacing: 8
 
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 8
+                Item { Layout.fillWidth: true }
 
-            Item { Layout.fillWidth: true }
+                Label {
+                    visible: !!(root.add && root.add.saving)
+                    text: (root.add && root.add.waiting_word) ? root.add.waiting_word : "Saving…"
+                    font.pixelSize: 12
+                    color: theme.textSecondary
+                }
 
-            Label {
-                visible: !!(root.add && root.add.saving)
-                text: (root.add && root.add.waiting_word) ? root.add.waiting_word : "Saving…"
-                font.pixelSize: 12
-                color: theme.textSecondary
-            }
+                Label {
+                    visible: !(root.add && root.add.saving) && !(root.add && root.add.can_save)
+                    text: (root.add && root.add.cannot_save_hint) ? root.add.cannot_save_hint : "It needs a name and a time it can keep"
+                    font.pixelSize: 12
+                    color: theme.textSecondary
+                }
 
-            StyledButton {
-                objectName: "saveAddButton"
-                visible: !(root.add && root.add.saving) && !!(root.add && root.add.can_save)
-                primary: true
-                text: "Save"
-                onClicked: bridge.dispatch({ type: "save_add" })
-            }
-
-            Label {
-                visible: !(root.add && root.add.saving) && !(root.add && root.add.can_save)
-                text: (root.add && root.add.cannot_save_hint) ? root.add.cannot_save_hint : "It needs a name and a time it can keep"
-                font.pixelSize: 12
-                color: theme.textSecondary
+                StyledButton {
+                    objectName: "saveAddButton"
+                    visible: !(root.add && root.add.saving) && !!(root.add && root.add.can_save)
+                    primary: true
+                    text: root.isTask ? "Save task" : "Save medication"
+                    onClicked: bridge.dispatch({ type: "save_add" })
+                }
             }
         }
     }

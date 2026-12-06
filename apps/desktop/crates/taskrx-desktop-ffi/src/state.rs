@@ -8,10 +8,10 @@ use std::time::Instant;
 use jiff::tz::TimeZone;
 use taskrx_core::batch::{BatchAction, batch_slots};
 use taskrx_core::domain::{
-    InstanceStatus, NoticeResolution, OccurrenceOverride, ReminderAction, ReminderKind,
+    InstanceStatus, NoticeResolution, OccurrenceOverride, Priority, ReminderAction, ReminderKind,
     ScheduleTimes, with_override,
 };
-use taskrx_core::events::{DomainEvent, MasterKey};
+use taskrx_core::events::{DomainEvent, MasterKey, PatchField};
 use taskrx_core::parser::{
     PhraseReading, ReminderDraft, is_savable_draft, read_phrase, with_kind, with_name,
 };
@@ -27,7 +27,7 @@ use taskrx_desktop_service::screens::backlog::{RECORD_AGAIN_MS, just_recorded, l
 use taskrx_desktop_service::screens::catch_up::catch_up;
 use taskrx_desktop_service::screens::proposals::{apply_patch, proposals};
 use taskrx_desktop_service::screens::timing::{
-    GapUnit, IntervalUnit, TimingForm, TimingKind, form_for, read_form,
+    GapUnit, IntervalUnit, TimingForm, TimingKind, form_for, form_from_schedule, read_form,
 };
 use taskrx_desktop_service::screens::today::{Row, Today, TodayInput, today};
 use taskrx_desktop_service::writes::{
@@ -70,14 +70,98 @@ pub enum Screen {
     Reminders,
 }
 
-/// The Add screen: the phrase typed, and once read, the draft with its editable fields.
-#[derive(Debug, Default)]
+/// Schedule filter on the Reminders screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemindersFilter {
+    All,
+    Recurring,
+    AsNeeded,
+    Backlog,
+    Once,
+}
+
+impl RemindersFilter {
+    pub fn wire(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Recurring => "recurring",
+            Self::AsNeeded => "as_needed",
+            Self::Backlog => "backlog",
+            Self::Once => "once",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Recurring => "Recurring",
+            Self::AsNeeded => "As needed",
+            Self::Backlog => "Backlog",
+            Self::Once => "One-time",
+        }
+    }
+
+    pub fn matches(self, schedule: &ScheduleTimes) -> bool {
+        match self {
+            Self::All => true,
+            Self::Recurring => matches!(
+                schedule,
+                ScheduleTimes::Daily { .. }
+                    | ScheduleTimes::Weekly { .. }
+                    | ScheduleTimes::Monthly { .. }
+                    | ScheduleTimes::Interval { .. }
+            ),
+            Self::AsNeeded => matches!(schedule, ScheduleTimes::AsNeeded { .. }),
+            Self::Backlog => matches!(schedule, ScheduleTimes::None),
+            Self::Once => matches!(schedule, ScheduleTimes::Once { .. }),
+        }
+    }
+}
+
+/// The Add screen: optional quick-fill phrase plus the always-editable form and schedule.
+#[derive(Debug)]
 pub struct Adding {
     pub phrase: String,
     pub reading: Option<PhraseReading>,
+    pub kind: ReminderKind,
     pub name: String,
     pub dosage: String,
     pub instructions: String,
+    pub schedule: TimingForm,
+}
+
+impl Adding {
+    pub fn new_at(now: i64, zone: &TimeZone) -> Adding {
+        Adding {
+            phrase: String::new(),
+            reading: None,
+            kind: ReminderKind::Medication,
+            name: String::new(),
+            dosage: String::new(),
+            instructions: String::new(),
+            schedule: form_for(TimingKind::Daily, now, zone),
+        }
+    }
+}
+
+impl Default for Adding {
+    fn default() -> Self {
+        Self::new_at(
+            jiff::Timestamp::now().as_millisecond(),
+            &TimeZone::system(),
+        )
+    }
+}
+
+/// Inline editor for an existing reminder on the Reminders screen: one open at a time.
+#[derive(Debug, Clone)]
+pub struct EditingReminder {
+    pub reminder_id: String,
+    pub kind: ReminderKind,
+    pub name: String,
+    pub dosage: String,
+    pub instructions: String,
+    pub schedule: TimingForm,
 }
 
 /// "Give it a time" on a Backlog item: which item, and the picker's fields as typed.
@@ -183,7 +267,12 @@ pub struct UiState {
     pub problem: Option<String>,
     pub sync_warning: Option<String>,
     pub screen: Screen,
+    pub reminders_tab: ReminderKind,
+    pub reminders_med_filter: RemindersFilter,
+    pub reminders_task_filter: RemindersFilter,
     pub adding: Adding,
+    /// Inline editor for an existing Reminder on the Reminders screen.
+    pub editing: Option<EditingReminder>,
     /// The Reminder whose Stop was pressed once: a second press stops it for good.
     pub confirm_stop: Option<String>,
     pub armed_at: i64,
@@ -195,6 +284,7 @@ pub struct UiState {
     pub bulk_undo: Option<BulkUndo>,
     pub day_offset: i32,
     pub hide_done: bool,
+    pub as_needed_expanded: bool,
     pub toast: Option<Toast>,
     pub zone: TimeZone,
     /// A fixed clock for headless scenes; the wall clock otherwise.
@@ -233,7 +323,11 @@ impl UiState {
             problem: None,
             sync_warning: None,
             screen: Screen::Today,
+            reminders_tab: ReminderKind::Medication,
+            reminders_med_filter: RemindersFilter::All,
+            reminders_task_filter: RemindersFilter::Recurring,
             adding: Adding::default(),
+            editing: None,
             confirm_stop: None,
             armed_at: 0,
             kind: None,
@@ -243,6 +337,7 @@ impl UiState {
             bulk_undo: None,
             day_offset: 0,
             hide_done: true,
+            as_needed_expanded: false,
             toast: None,
             zone: TimeZone::system(),
             fixed_now: None,
@@ -432,7 +527,12 @@ impl UiState {
         self.confirm_stop = None;
         self.timing = Timing::closed();
         self.bulk_undo = None;
-        self.adding = Adding::default();
+        self.adding = Adding::new_at(self.now(), &self.zone);
+        self.editing = None;
+        self.as_needed_expanded = false;
+        self.reminders_tab = ReminderKind::Medication;
+        self.reminders_med_filter = RemindersFilter::All;
+        self.reminders_task_filter = RemindersFilter::Recurring;
         self.screen = Screen::Today;
     }
 
@@ -678,6 +778,36 @@ impl UiState {
         self.confirm_stop = None;
     }
 
+    pub fn reminders_filter(&self) -> RemindersFilter {
+        match self.reminders_tab {
+            ReminderKind::Medication => self.reminders_med_filter,
+            ReminderKind::Task => self.reminders_task_filter,
+        }
+    }
+
+    pub fn set_reminders_tab(&mut self, tab: ReminderKind) {
+        if self.reminders_tab != tab {
+            self.reminders_tab = tab;
+            self.editing = None;
+            self.confirm_stop = None;
+        }
+    }
+
+    pub fn set_reminders_filter(&mut self, filter: RemindersFilter) {
+        if self.reminders_tab == ReminderKind::Task && filter == RemindersFilter::AsNeeded {
+            return;
+        }
+        let slot = match self.reminders_tab {
+            ReminderKind::Medication => &mut self.reminders_med_filter,
+            ReminderKind::Task => &mut self.reminders_task_filter,
+        };
+        if *slot != filter {
+            *slot = filter;
+            self.editing = None;
+            self.confirm_stop = None;
+        }
+    }
+
     pub fn recently_recorded(&self, reminder_id: &str) -> Option<i64> {
         let now = self.now();
         let here = self
@@ -724,6 +854,9 @@ impl UiState {
     }
 
     pub fn set_timing_kind(&mut self, kind: TimingKind) {
+        if kind == TimingKind::None {
+            return;
+        }
         if kind == TimingKind::AsNeeded && !self.timing_is_medication() {
             return;
         }
@@ -1068,7 +1201,148 @@ impl UiState {
         };
         match events {
             Ok(evs) => {
-                let _ = self.execute_writes(vec![WriteAction::Events(evs)], done);
+                if self.execute_writes(vec![WriteAction::Events(evs)], done)
+                    && action == ReminderAction::Stop
+                    && self
+                        .editing
+                        .as_ref()
+                        .is_some_and(|e| e.reminder_id == reminder_id)
+                {
+                    self.editing = None;
+                }
+            }
+            Err(refusal) => self.refuse(&refusal),
+        }
+    }
+
+    pub fn toggle_edit_reminder(&mut self, reminder_id: &str) {
+        if self
+            .editing
+            .as_ref()
+            .is_some_and(|e| e.reminder_id == reminder_id)
+        {
+            self.editing = None;
+            return;
+        }
+        let now = self.now();
+        let Some(reminder) = self
+            .data
+            .as_ref()
+            .and_then(|d| d.reminder(reminder_id))
+            .cloned()
+        else {
+            self.say("That reminder wasn't found", true);
+            return;
+        };
+        let schedule = form_from_schedule(&reminder.schedule, now, &self.zone);
+        self.editing = Some(EditingReminder {
+            reminder_id: reminder.id,
+            kind: reminder.kind,
+            name: reminder.name,
+            dosage: reminder.dosage.unwrap_or_default(),
+            instructions: reminder.instructions.unwrap_or_default(),
+            schedule,
+        });
+    }
+
+    pub fn set_edit_schedule_kind(&mut self, kind: TimingKind) {
+        let now = self.now();
+        let zone = self.zone.clone();
+        let Some(edit) = self.editing.as_mut() else {
+            return;
+        };
+        if kind == TimingKind::AsNeeded && edit.kind != ReminderKind::Medication {
+            return;
+        }
+        edit.schedule = form_for(kind, now, &zone);
+    }
+
+    pub fn can_save_edit(&self) -> bool {
+        let Some(edit) = self.editing.as_ref() else {
+            return false;
+        };
+        if edit.name.trim().is_empty() {
+            return false;
+        }
+        if edit.schedule.kind == TimingKind::AsNeeded && edit.kind != ReminderKind::Medication {
+            return false;
+        }
+        read_form(&edit.schedule, self.now(), &self.zone).is_ok()
+    }
+
+    pub fn save_edit_reminder(&mut self) {
+        let Some(edit) = self.editing.clone() else {
+            return;
+        };
+        let trimmed_name = edit.name.trim().to_string();
+        if trimmed_name.is_empty() {
+            self.say("Give it a name", true);
+            return;
+        }
+        if edit.schedule.kind == TimingKind::AsNeeded && edit.kind != ReminderKind::Medication {
+            self.say("Only a medication can be taken as needed", true);
+            return;
+        }
+        let now = self.now();
+        let schedule = match read_form(&edit.schedule, now, &self.zone) {
+            Ok(schedule) => schedule,
+            Err(problem) => {
+                self.say(problem.words(), true);
+                return;
+            }
+        };
+        let Some(data) = self.data.as_ref() else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let Some(current) = data.reminder(&edit.reminder_id) else {
+            self.say("That reminder wasn't found", true);
+            self.editing = None;
+            return;
+        };
+
+        let opt = |s: &str| {
+            let t = s.trim();
+            (!t.is_empty()).then(|| t.to_string())
+        };
+        let new_dosage = if edit.kind == ReminderKind::Medication {
+            opt(&edit.dosage)
+        } else {
+            None
+        };
+        let new_instructions = opt(&edit.instructions);
+
+        let patch_field = |new_val: Option<String>, old_val: &Option<String>| {
+            if &new_val == old_val {
+                PatchField::Unchanged
+            } else {
+                match new_val {
+                    Some(v) => PatchField::Set(v),
+                    None => PatchField::Clear,
+                }
+            }
+        };
+
+        let patch = ReminderPatch {
+            name: (trimmed_name != current.name).then(|| trimmed_name.clone()),
+            dosage: if edit.kind == ReminderKind::Medication {
+                patch_field(new_dosage, &current.dosage)
+            } else {
+                PatchField::Unchanged
+            },
+            instructions: patch_field(new_instructions, &current.instructions),
+            schedule: (schedule != current.schedule).then_some(schedule),
+            ..ReminderPatch::default()
+        };
+
+        match reminder_patch_events(data, &edit.reminder_id, &patch, now) {
+            Ok(events) => {
+                if self.execute_writes(
+                    vec![WriteAction::Events(events)],
+                    format!("{trimmed_name} saved"),
+                ) {
+                    self.editing = None;
+                }
             }
             Err(refusal) => self.refuse(&refusal),
         }
@@ -1090,36 +1364,82 @@ impl UiState {
 
     pub fn read_phrase(&mut self) {
         if self.adding.phrase.trim().is_empty() {
-            self.adding.reading = None;
-            self.adding.name.clear();
-            self.adding.dosage.clear();
-            self.adding.instructions.clear();
+            if self.adding.reading.take().is_some() {
+                self.adding.name.clear();
+                self.adding.dosage.clear();
+                self.adding.instructions.clear();
+                self.adding.schedule = form_for(TimingKind::Daily, self.now(), &self.zone);
+            }
             return;
         }
-        let reading = read_phrase(&self.adding.phrase, self.now());
+        let now = self.now();
+        let reading = read_phrase(&self.adding.phrase, now);
+        self.adding.kind = reading.draft.kind;
         self.adding.name = reading.draft.name.clone();
         self.adding.dosage = reading.draft.dosage.clone().unwrap_or_default();
         self.adding.instructions = reading.draft.instructions.clone().unwrap_or_default();
+        self.adding.schedule = form_from_schedule(&reading.draft.schedule, now, &self.zone);
         self.adding.reading = Some(reading);
     }
 
     pub fn draft(&self) -> Option<ReminderDraft> {
-        let reading = self.adding.reading.as_ref()?;
-        let mut draft = reading.draft.clone();
-        if self.adding.name != draft.name {
-            draft = with_name(&draft, &self.adding.name);
+        let now = self.now();
+        if self.adding.schedule.kind == TimingKind::AsNeeded
+            && self.adding.kind != ReminderKind::Medication
+        {
+            return None;
         }
+        let schedule = read_form(&self.adding.schedule, now, &self.zone).ok()?;
         let text = |s: &str| Some(s.to_string()).filter(|t| !t.trim().is_empty());
-        draft.dosage = text(&self.adding.dosage);
-        draft.instructions = text(&self.adding.instructions);
-        Some(draft)
+        let dosage = if self.adding.kind == ReminderKind::Medication {
+            text(&self.adding.dosage)
+        } else {
+            None
+        };
+        let instructions = text(&self.adding.instructions);
+        if let Some(reading) = self.adding.reading.as_ref() {
+            let mut draft = with_kind(&reading.draft, self.adding.kind);
+            if self.adding.name != draft.name {
+                draft = with_name(&draft, &self.adding.name);
+            }
+            draft.dosage = dosage;
+            draft.instructions = instructions;
+            draft.schedule = schedule;
+            return Some(draft);
+        }
+        Some(ReminderDraft {
+            kind: self.adding.kind,
+            name: self.adding.name.clone(),
+            schedule,
+            priority: Priority::Normal,
+            dosage,
+            instructions,
+            pills_remaining: None,
+            pills_per_dose: None,
+            refill_reminder_days: None,
+            rxcui: None,
+            unparsed_tokens: Vec::new(),
+        })
     }
 
     pub fn set_kind(&mut self, kind: ReminderKind) {
+        self.adding.kind = kind;
+        if kind == ReminderKind::Task {
+            self.adding.dosage.clear();
+            if self.adding.schedule.kind == TimingKind::AsNeeded {
+                self.adding.schedule = form_for(TimingKind::None, self.now(), &self.zone);
+            }
+        }
         if let Some(reading) = self.adding.reading.as_mut() {
             reading.draft = with_kind(&reading.draft, kind);
-            self.adding.dosage = reading.draft.dosage.clone().unwrap_or_default();
         }
+    }
+
+    pub fn set_add_schedule_kind(&mut self, kind: TimingKind) {
+        if kind == TimingKind::AsNeeded && self.adding.kind != ReminderKind::Medication {
+            return;
+        }
+        self.adding.schedule = form_for(kind, self.now(), &self.zone);
     }
 
     pub fn can_save(&self) -> bool {
@@ -1142,7 +1462,7 @@ impl UiState {
         match reminder_create_events(&user, &new, self.now()) {
             Ok((_, events)) => {
                 if self.execute_writes(vec![WriteAction::Events(events)], done) {
-                    self.adding = Adding::default();
+                    self.adding = Adding::new_at(self.now(), &self.zone);
                     self.screen = Screen::Today;
                 }
             }
