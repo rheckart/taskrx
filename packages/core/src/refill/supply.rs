@@ -5,6 +5,31 @@ use crate::domain::{InstanceStatus, ReminderKind};
 /// The doses a bottle is drawn down by when `pills_per_dose` is not set.
 pub const DEFAULT_PILLS_PER_DOSE: f64 = 1.0;
 
+/// Trims binary floating-point dust (e.g. `0.1 + 0.2`, `0.3 - 0.1`, `2.4 + 10.2`) for normal
+/// human dose/supply counts without overflowing huge values or zeroing tiny positive inputs.
+pub(crate) fn clean_supply_float(val: f64, min_positive_scale: f64) -> f64 {
+    if !val.is_finite() {
+        return val;
+    }
+    let cleaned = if val.abs() < 1e6 && min_positive_scale >= 1e-9 {
+        (val * 1_000_000_000.0).round() / 1_000_000_000.0
+    } else if val.abs() < 1e9 && min_positive_scale >= 1e-6 {
+        (val * 1_000_000.0).round() / 1_000_000.0
+    } else {
+        val
+    };
+    if cleaned == 0.0 { 0.0 } else { cleaned }
+}
+
+/// Cleans floating-point dust and clamps at `>= 0.0` (converting `-0.0` and `NaN` to `0.0`).
+pub(crate) fn clean_non_negative_supply(val: f64, min_positive_scale: f64) -> f64 {
+    if !val.is_finite() {
+        return 0.0;
+    }
+    let cleaned = clean_supply_float(val, min_positive_scale).max(0.0);
+    if cleaned == 0.0 { 0.0 } else { cleaned }
+}
+
 /// The new `pills_remaining` after an Instance moves `from` a status (`None` for a row created
 /// already settled) `to` another, or `None` when the supply is not touched.
 pub fn supply_after_dose(

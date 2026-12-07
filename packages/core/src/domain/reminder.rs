@@ -42,7 +42,7 @@ pub struct Reminder {
 }
 
 /// The record of what became of one Occurrence. `reminder_id` is the parent's LOCAL id.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct ReminderInstance {
     pub id: String,
@@ -59,6 +59,8 @@ pub struct ReminderInstance {
     pub snooze_count: i32,
     #[serde(default)]
     pub notes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub units_consumed: Option<f64>,
     pub created_at: i64,
     pub updated_at: i64,
 }

@@ -231,6 +231,7 @@ fn delivery_ids_specs_and_budgets() {
         name: "Metformin".into(),
         dosage: Some("500mg".into()),
         fire_at: 1000,
+        dose_units: Some(1.0),
     };
     assert_eq!(medication_spec(&occ).body, "Time to take (500mg)");
     assert_eq!(task_spec(&ScheduledOccurrence { dosage: None, ..occ.clone() }).body, "Time to do it");

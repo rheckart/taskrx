@@ -38,6 +38,7 @@ fn inst(scheduled_time: i64, status: InstanceStatus, reminder_kind: ReminderKind
         snoozed_until: None,
         snooze_count: 0,
         notes: None,
+        units_consumed: None,
         created_at: 0,
         updated_at: 0,
     }

@@ -1,9 +1,12 @@
 use jiff::tz::TimeZone;
 use taskrx_core::domain::{InstanceStatus, Priority, Reminder, ReminderKind, ScheduleTimes};
 use taskrx_core::refill::{
-    PlanRefillOptions, ReconcileRefillsInput, RefillDecision, RefillReconciliation, plan_refill,
-    reconcile_refills, refill_reminder_name, supply_after_dose, supply_after_refill,
+    PlanRefillOptions, ReconcileRefillsInput, RefillDecision, RefillProjection, RefillReconciliation,
+    SupplyNeed, plan_refill, project_refill, project_refill_over_occurrences,
+    project_supply_needed, reconcile_refills, refill_reminder_name, supply_after_dose,
+    supply_after_refill,
 };
+use taskrx_core::schedule::ScheduledOccurrence;
 
 fn utc() -> TimeZone {
     TimeZone::UTC
@@ -299,5 +302,92 @@ fn supply_after_refill_calculations() {
     assert_eq!(
         supply_after_refill(ReminderKind::Task, Some(4.0), 30.0),
         None
+    );
+}
+
+#[test]
+fn walk_based_refill_and_supply_needed_integration() {
+    let tz = utc();
+    let from = aug13(9);
+    let to = aug17(9); // 5 days inclusive (Aug 13..17)
+    let daily_nine = ScheduleTimes::Daily {
+        times: vec!["09:00".into()],
+    };
+    let med_var = med("m-var", "Prednisone", daily_nine.clone(), Some(5.0), Some(1.0), Some(7), true);
+    let occurrences = vec![
+        ScheduledOccurrence {
+            occurrence_id: "m-var:1".into(),
+            reminder_id: "m-var".into(),
+            name: "Prednisone".into(),
+            dosage: None,
+            fire_at: from,
+            dose_units: Some(2.0),
+        },
+        ScheduledOccurrence {
+            occurrence_id: "m-var:2".into(),
+            reminder_id: "m-var".into(),
+            name: "Prednisone".into(),
+            dosage: None,
+            fire_at: from + 86_400_000,
+            dose_units: Some(2.0),
+        },
+        ScheduledOccurrence {
+            occurrence_id: "m-var:3".into(),
+            reminder_id: "m-var".into(),
+            name: "Prednisone".into(),
+            dosage: None,
+            fire_at: from + 2 * 86_400_000,
+            dose_units: Some(1.5),
+        },
+    ];
+    assert_eq!(
+        project_refill_over_occurrences(&med_var, &occurrences, aug13(8), &tz),
+        RefillProjection::Outlook {
+            occurrences_remaining: 2,
+            runs_out_at: Some(from + 2 * 86_400_000),
+            days_remaining: Some(2),
+            warning_window_days: 7,
+            needs_refill: true,
+        }
+    );
+
+    // 0.3 / 0.1 float dust in walk
+    let dusty = med("m-dust", "Dusty", daily_nine.clone(), Some(0.3), Some(0.1), Some(7), true);
+    assert_eq!(
+        project_refill(&dusty, aug13(8), &tz),
+        RefillProjection::Outlook {
+            occurrences_remaining: 3,
+            runs_out_at: Some(from + 3 * 86_400_000),
+            days_remaining: Some(3),
+            warning_window_days: 7,
+            needs_refill: true,
+        }
+    );
+
+    let med_short = med("m-short", "Alpha", daily_nine, Some(3.0), Some(1.5), Some(7), true);
+    let task_ignored = standing_refill("t-1", "Task");
+    let needs = project_supply_needed(&[med_var, med_short, task_ignored], from, to, &tz);
+    assert_eq!(
+        needs,
+        vec![
+            SupplyNeed {
+                reminder_id: "m-short".into(),
+                name: "Alpha".into(),
+                dosage: None,
+                occurrence_count: 5,
+                units_needed: 7.5,
+                pills_remaining: Some(3.0),
+                shortfall_units: Some(4.5),
+            },
+            SupplyNeed {
+                reminder_id: "m-var".into(),
+                name: "Prednisone".into(),
+                dosage: None,
+                occurrence_count: 5,
+                units_needed: 5.0,
+                pills_remaining: Some(5.0),
+                shortfall_units: Some(0.0),
+            },
+        ]
     );
 }

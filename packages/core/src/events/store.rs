@@ -56,6 +56,7 @@ pub struct AnswerOccurrenceInput {
     pub snoozed_until: Option<i64>,
     pub snooze_count_delta: i32,
     pub notes: Option<String>,
+    pub units_consumed: Option<f64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -204,6 +205,11 @@ impl EventStore {
         if events.is_empty() {
             return Ok(Vec::new());
         }
+        if events.iter().any(|e| matches!(e, DomainEvent::Unknown)) {
+            return Err(EventError::InvalidState(
+                "Cannot emit Unknown domain event".to_string(),
+            ));
+        }
         let mut inner = self.lock_inner()?;
         let StoreInner {
             conn,
@@ -259,6 +265,12 @@ impl EventStore {
             return Err(EventError::InvalidState(reason));
         }
 
+        let units_consumed = if input.status == InstanceStatus::Completed {
+            input.units_consumed.filter(|u| u.is_finite() && *u > 0.0)
+        } else {
+            None
+        };
+
         let event = DomainEvent::OccurrenceAnswered {
             instance_id: input.instance_id,
             reminder_id: input.reminder_id,
@@ -270,6 +282,7 @@ impl EventStore {
             snoozed_until: input.snoozed_until,
             snooze_count_delta: input.snooze_count_delta,
             notes: input.notes,
+            units_consumed,
             created_at: input.created_at,
             updated_at: input.updated_at,
         };
@@ -566,6 +579,7 @@ impl EventStore {
                     snoozed_until: inst.snoozed_until,
                     snooze_count_delta: inst.snooze_count,
                     notes: inst.notes.clone(),
+                    units_consumed: inst.units_consumed,
                     created_at: inst.created_at,
                     updated_at: inst.updated_at,
                 },
