@@ -8,8 +8,19 @@ use serde_json::{Map, Value, json};
 
 use super::reminder::whole;
 
+/// One finite stage in a [`ScheduleTimes::Phased`] regimen.
+#[derive(Debug, Clone, PartialEq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PhaseRule {
+    pub duration_days: i32,
+    #[serde(default)]
+    pub times: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dose_units: Option<f64>,
+}
+
 /// When a Reminder comes due. Times are local `"HH:MM"`; instants are Unix milliseconds.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum ScheduleTimes {
     /// Fixed local times every day.
@@ -42,6 +53,24 @@ pub enum ScheduleTimes {
         min_gap_minutes: i32,
         #[serde(rename = "maxPer24h", default, skip_serializing_if = "Option::is_none")]
         max_per_24h: Option<i32>,
+    },
+    /// Repeating active/off calendar cycle anchored on a civil `"YYYY-MM-DD"` date.
+    Cycle {
+        #[serde(rename = "anchorDate")]
+        anchor_date: String,
+        #[serde(rename = "activeDays")]
+        active_days: i32,
+        #[serde(rename = "offDays")]
+        off_days: i32,
+        times: Vec<String>,
+        #[serde(rename = "doseUnits", default, skip_serializing_if = "Option::is_none")]
+        dose_units: Option<f64>,
+    },
+    /// Ordered finite stages anchored on a civil `"YYYY-MM-DD"` date.
+    Phased {
+        #[serde(rename = "anchorDate")]
+        anchor_date: String,
+        phases: Vec<PhaseRule>,
     },
 }
 
@@ -231,6 +260,40 @@ fn parse_instant(value: Option<&Value>) -> Option<i64> {
     is_moment(utc_ms).then_some(utc_ms)
 }
 
+/// Strictly parses an ISO-8601 `"YYYY-MM-DD"` civil calendar date.
+pub fn parse_civil_date(raw: &str) -> Option<jiff::civil::Date> {
+    let bytes = raw.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return None;
+    }
+    if !bytes[..4].iter().all(u8::is_ascii_digit)
+        || !bytes[5..7].iter().all(u8::is_ascii_digit)
+        || !bytes[8..10].iter().all(u8::is_ascii_digit)
+    {
+        return None;
+    }
+    let year: i16 = raw[..4].parse().ok()?;
+    let month: i8 = raw[5..7].parse().ok()?;
+    let day: i8 = raw[8..10].parse().ok()?;
+    jiff::civil::Date::new(year, month, day).ok()
+}
+
+fn parse_civil_date_value(value: Option<&Value>) -> Option<String> {
+    let text = value?.as_str()?;
+    parse_civil_date(text)?;
+    Some(text.to_string())
+}
+
+fn parse_opt_dose_units(value: Option<&Value>) -> Option<Option<f64>> {
+    match value {
+        None | Some(Value::Null) => Some(None),
+        Some(v) => {
+            let d = v.as_f64()?;
+            (d.is_finite() && d > 0.0).then_some(Some(d))
+        }
+    }
+}
+
 fn to_time_only(time: &str) -> Result<String, String> {
     let normalized = parse_time_only(time).ok_or_else(|| {
         format!("Cannot serialize \"{time}\" as a TimeOnly: expected \"HH:MM\".")
@@ -289,6 +352,71 @@ pub fn serialize_schedule_times(schedule: &ScheduleTimes) -> Result<Value, Strin
             }
             Ok(Value::Object(o))
         }
+        ScheduleTimes::Cycle {
+            anchor_date,
+            active_days,
+            off_days,
+            times,
+            dose_units,
+        } => {
+            if parse_civil_date(anchor_date).is_none() {
+                return Err(format!(
+                    "Cannot serialize \"{anchor_date}\" as a civil date: expected \"YYYY-MM-DD\"."
+                ));
+            }
+            let formatted: Vec<String> =
+                times.iter().map(|t| to_time_only(t)).collect::<Result<_, _>>()?;
+            let mut o = Map::new();
+            o.insert("$type".into(), json!("CycleTimes"));
+            o.insert("AnchorDate".into(), json!(anchor_date));
+            o.insert("ActiveDays".into(), json!(active_days));
+            o.insert("OffDays".into(), json!(off_days));
+            o.insert("Times".into(), json!(formatted));
+            if let Some(d) = dose_units {
+                if !d.is_finite() || *d <= 0.0 {
+                    return Err(format!(
+                        "Cannot serialize DoseUnits {d}: expected finite positive number."
+                    ));
+                }
+                o.insert("DoseUnits".into(), json!(d));
+            }
+            Ok(Value::Object(o))
+        }
+        ScheduleTimes::Phased {
+            anchor_date,
+            phases,
+        } => {
+            if parse_civil_date(anchor_date).is_none() {
+                return Err(format!(
+                    "Cannot serialize \"{anchor_date}\" as a civil date: expected \"YYYY-MM-DD\"."
+                ));
+            }
+            let mut serialized_phases = Vec::with_capacity(phases.len());
+            for phase in phases {
+                let formatted: Vec<String> = phase
+                    .times
+                    .iter()
+                    .map(|t| to_time_only(t))
+                    .collect::<Result<_, _>>()?;
+                let mut p = Map::new();
+                p.insert("DurationDays".into(), json!(phase.duration_days));
+                p.insert("Times".into(), json!(formatted));
+                if let Some(d) = phase.dose_units {
+                    if !d.is_finite() || d <= 0.0 {
+                        return Err(format!(
+                            "Cannot serialize DoseUnits {d}: expected finite positive number."
+                        ));
+                    }
+                    p.insert("DoseUnits".into(), json!(d));
+                }
+                serialized_phases.push(Value::Object(p));
+            }
+            Ok(json!({
+                "$type": "PhasedTimes",
+                "AnchorDate": anchor_date,
+                "Phases": serialized_phases,
+            }))
+        }
     }
 }
 
@@ -324,6 +452,43 @@ pub fn parse_schedule_times(value: Option<&Value>) -> Option<ScheduleTimes> {
             Some(ScheduleTimes::AsNeeded {
                 min_gap_minutes: gap,
                 max_per_24h: max,
+            })
+        }
+        "CycleTimes" => {
+            let anchor_date = parse_civil_date_value(o.get("AnchorDate"))?;
+            let active_days = parse_hours(o.get("ActiveDays"))?;
+            let off_days = parse_hours(o.get("OffDays"))?;
+            active_days.checked_add(off_days)?;
+            let times = parse_times(o.get("Times"))?;
+            let dose_units = parse_opt_dose_units(o.get("DoseUnits"))?;
+            Some(ScheduleTimes::Cycle {
+                anchor_date,
+                active_days,
+                off_days,
+                times,
+                dose_units,
+            })
+        }
+        "PhasedTimes" => {
+            let anchor_date = parse_civil_date_value(o.get("AnchorDate"))?;
+            let arr = o.get("Phases")?.as_array()?;
+            let mut phases = Vec::with_capacity(arr.len());
+            let mut total_days: i32 = 0;
+            for item in arr {
+                let p = item.as_object()?;
+                let duration_days = parse_hours(p.get("DurationDays"))?;
+                total_days = total_days.checked_add(duration_days)?;
+                let times = parse_times(p.get("Times"))?;
+                let dose_units = parse_opt_dose_units(p.get("DoseUnits"))?;
+                phases.push(PhaseRule {
+                    duration_days,
+                    times,
+                    dose_units,
+                });
+            }
+            Some(ScheduleTimes::Phased {
+                anchor_date,
+                phases,
             })
         }
         _ => None,

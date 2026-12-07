@@ -389,6 +389,8 @@ const KNOWN_SCHEDULE_TYPES: &[&str] = &[
     "once",
     "none",
     "asNeeded",
+    "cycle",
+    "phased",
 ];
 
 fn replace_unknown_schedule_with_none(schedule_slot: &mut Value) -> bool {

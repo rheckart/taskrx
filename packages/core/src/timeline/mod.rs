@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use jiff::tz::TimeZone;
 
 use crate::domain::{InstanceStatus, Reminder, ReminderInstance, ReminderKind};
-use crate::schedule::next_occurrences;
+use crate::schedule::{next_occurrences, scheduled_dose_units_at};
 
 /// The span the timeline covers, both bounds inclusive, in Unix ms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
@@ -20,7 +20,7 @@ pub struct TimelineWindow {
     pub end: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct TimelineRow {
     pub reminder_id: String,
     /// `None` until the moment has been answered and an Instance exists.
@@ -37,6 +37,8 @@ pub struct TimelineRow {
     pub is_next: bool,
     /// When a completed Instance was recorded as done.
     pub completed_at: Option<i64>,
+    /// Unit dose for medication rows (frozen `units_consumed`, scheduled step dose, or `pills_per_dose`); `None` for tasks.
+    pub dose_units: Option<f64>,
 }
 
 /// The most moments one Reminder may contribute to a one-day window.
@@ -120,6 +122,16 @@ pub fn project_timeline(input: &ProjectTimelineInput) -> Vec<TimelineRow> {
                 completed_at: instance
                     .completed_at
                     .filter(|_| instance.status == InstanceStatus::Completed),
+                dose_units: if reminder.kind == ReminderKind::Medication {
+                    instance
+                        .units_consumed
+                        .filter(|u| u.is_finite() && *u > 0.0)
+                        .or_else(|| {
+                            scheduled_dose_units_at(reminder, instance.scheduled_time, input.zone)
+                        })
+                } else {
+                    None
+                },
             }
         })
         .collect();
@@ -158,6 +170,7 @@ pub fn project_timeline(input: &ProjectTimelineInput) -> Vec<TimelineRow> {
                 snoozed_until: None,
                 is_next: false,
                 completed_at: None,
+                dose_units: occurrence.dose_units,
             });
         }
     }

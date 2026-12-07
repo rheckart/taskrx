@@ -5,9 +5,9 @@ use serde_json::Value;
 
 use crate::domain::{
     DAYS_OF_MONTH, InstanceStatus, Notice, NoticeResolution, NoticeRule, OccurrenceOverride,
-    PauseWindow, Priority, Reminder, ReminderInstance, ReminderKind, ScheduleTimes, SourceKind,
-    WatchedSource, notice_rules_from_json, overrides_from_json, parse_schedule_times,
-    pauses_from_json, whole,
+    PauseWindow, PhaseRule, Priority, Reminder, ReminderInstance, ReminderKind, ScheduleTimes,
+    SourceKind, WatchedSource, notice_rules_from_json, overrides_from_json, parse_civil_date,
+    parse_schedule_times, pauses_from_json, whole,
 };
 
 use super::hlc::Hlc;
@@ -346,6 +346,16 @@ fn legacy_whole_in(value: &Value, range: std::ops::RangeInclusive<i64>) -> Optio
         .map(|n| n as i32)
 }
 
+fn legacy_opt_dose_units(value: Option<&Value>) -> Option<Option<f64>> {
+    match value {
+        None | Some(Value::Null) => Some(None),
+        Some(v) => {
+            let n = v.as_f64()?;
+            (n.is_finite() && n > 0.0).then_some(Some(n))
+        }
+    }
+}
+
 /// Parses legacy Convex-format `ScheduleTimes` JSON (float64 numbers, unpadded `"H:MM"`).
 pub(crate) fn schedule_from_legacy_json(value: &Value) -> Option<ScheduleTimes> {
     let o = value.as_object()?;
@@ -389,6 +399,49 @@ pub(crate) fn schedule_from_legacy_json(value: &Value) -> Option<ScheduleTimes> 
             Some(ScheduleTimes::AsNeeded {
                 min_gap_minutes: gap as i32,
                 max_per_24h: max,
+            })
+        }
+        "cycle" => {
+            let anchor = o.get("anchorDate")?.as_str()?;
+            parse_civil_date(anchor)?;
+            let active_days = whole(o.get("activeDays")).filter(|d| positive.contains(d))? as i32;
+            let off_days = whole(o.get("offDays")).filter(|d| positive.contains(d))? as i32;
+            active_days.checked_add(off_days)?;
+            let times = legacy_times(o.get("times"))?;
+            let dose_units = legacy_opt_dose_units(o.get("doseUnits"))?;
+            Some(ScheduleTimes::Cycle {
+                anchor_date: anchor.to_string(),
+                active_days,
+                off_days,
+                times,
+                dose_units,
+            })
+        }
+        "phased" => {
+            let anchor = o.get("anchorDate")?.as_str()?;
+            parse_civil_date(anchor)?;
+            let arr = o.get("phases")?.as_array()?;
+            let mut phases = Vec::with_capacity(arr.len());
+            let mut total_days: i32 = 0;
+            for item in arr {
+                let p = item.as_object()?;
+                let duration_days =
+                    whole(p.get("durationDays")).filter(|d| positive.contains(d))? as i32;
+                total_days = total_days.checked_add(duration_days)?;
+                let times = match p.get("times") {
+                    None | Some(Value::Null) => Vec::new(),
+                    Some(v) => legacy_times(Some(v))?,
+                };
+                let dose_units = legacy_opt_dose_units(p.get("doseUnits"))?;
+                phases.push(PhaseRule {
+                    duration_days,
+                    times,
+                    dose_units,
+                });
+            }
+            Some(ScheduleTimes::Phased {
+                anchor_date: anchor.to_string(),
+                phases,
             })
         }
         _ => None,

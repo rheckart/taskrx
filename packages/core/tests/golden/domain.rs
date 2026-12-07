@@ -48,6 +48,7 @@ fn sorted<'a>(items: impl IntoIterator<Item = &'a str>) -> Value {
 fn phase(p: ReminderPhase) -> Value {
     match p {
         ReminderPhase::Active => json!({ "phase": "active" }),
+        ReminderPhase::CourseCompleted => json!({ "phase": "courseCompleted" }),
         ReminderPhase::Stopped => json!({ "phase": "stopped" }),
         ReminderPhase::Paused(w) => json!({ "phase": "paused", "from": w.from, "until": w.until }),
     }

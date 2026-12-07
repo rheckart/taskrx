@@ -11,7 +11,7 @@ use crate::timeline::TimelineRow;
 /// As far back as the sweep reaches, since Catch up lists what the sweep recorded.
 pub const CATCH_UP_WINDOW_MS: i64 = SWEEP_LOOKBACK_MS;
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct CatchUpDay {
     pub day_start: i64,
     pub rows: Vec<TimelineRow>,
