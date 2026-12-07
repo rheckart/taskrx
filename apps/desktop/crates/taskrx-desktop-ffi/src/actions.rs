@@ -7,11 +7,12 @@ use taskrx_core::batch::BatchAction;
 use taskrx_core::domain::{InstanceStatus, ReminderAction, ReminderKind};
 use taskrx_core::tasks::{plus_days_at_same_time, tomorrow_at_same_time};
 use taskrx_desktop_service::screens::timing::{
-    GapUnit, IntervalUnit, TimingForm, TimingKind, read_clock, read_date, toggle_day,
+    GapUnit, IntervalUnit, PhaseDraft, TimingForm, TimingKind, read_clock, read_date, toggle_day,
 };
 use taskrx_desktop_service::writes::Answer;
 
 use crate::state::{RemindersFilter, Screen, UiState};
+use crate::words;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -61,7 +62,7 @@ pub enum AuthFieldWire {
     RecoveryKey,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RowAnswerAction {
     Take,
@@ -119,6 +120,8 @@ pub enum TimingKindWire {
     Weekly,
     Monthly,
     Interval,
+    Cycle,
+    Phased,
     Once,
     None,
     AsNeeded,
@@ -131,6 +134,8 @@ impl From<TimingKindWire> for TimingKind {
             TimingKindWire::Weekly => TimingKind::Weekly,
             TimingKindWire::Monthly => TimingKind::Monthly,
             TimingKindWire::Interval => TimingKind::Interval,
+            TimingKindWire::Cycle => TimingKind::Cycle,
+            TimingKindWire::Phased => TimingKind::Phased,
             TimingKindWire::Once => TimingKind::Once,
             TimingKindWire::None => TimingKind::None,
             TimingKindWire::AsNeeded => TimingKind::AsNeeded,
@@ -150,6 +155,35 @@ pub enum TimingFieldWire {
     Gap,
     GapUnit,
     Limit,
+    StartDate,
+    ActiveDays,
+    OffDays,
+    #[serde(alias = "dose_units")]
+    CycleDoseUnits,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PhaseFieldWire {
+    #[serde(alias = "days")]
+    DurationDays,
+    Times,
+    DoseUnits,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScheduleTargetWire {
+    Add,
+    Edit,
+    Timing,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum DaysInput {
+    Text(String),
+    Int(i64),
 }
 
 #[derive(Debug, Deserialize)]
@@ -233,6 +267,8 @@ pub enum Action {
         reminder_id: String,
         scheduled_time_ms: i64,
         action: RowAnswerAction,
+        #[serde(default)]
+        units_consumed: Option<f64>,
     },
     BatchAnswer {
         scheduled_time_ms: i64,
@@ -328,6 +364,27 @@ pub enum Action {
         value: String,
     },
     SaveEditReminder,
+    AddPhase {
+        #[serde(default)]
+        target: Option<ScheduleTargetWire>,
+    },
+    RemovePhase {
+        #[serde(default)]
+        target: Option<ScheduleTargetWire>,
+        index: usize,
+    },
+    SetPhaseField {
+        #[serde(default)]
+        target: Option<ScheduleTargetWire>,
+        index: usize,
+        field: PhaseFieldWire,
+        value: String,
+    },
+    ToggleSupplyCheck,
+    SetSupplyCheckDays {
+        #[serde(alias = "value")]
+        days: DaysInput,
+    },
     Pause {
         reminder_id: String,
     },
@@ -412,7 +469,15 @@ pub fn dispatch(s: &mut UiState, action: Action) {
             reminder_id,
             scheduled_time_ms,
             action,
+            units_consumed,
         } => {
+            if action == RowAnswerAction::Take
+                && let Some(u) = units_consumed
+                && (!u.is_finite() || u <= 0.0)
+            {
+                s.say("Type a positive number of units, like 1 or 0.5", true);
+                return;
+            }
             let Some(today) = s.today() else {
                 s.say("Not signed in", true);
                 return;
@@ -438,8 +503,18 @@ pub fn dispatch(s: &mut UiState, action: Action) {
                     } else {
                         s.now()
                     };
-                    let verb = if task { "done" } else { "taken" };
-                    (Answer::Take { at }, format!("{name} {verb}"))
+                    let custom = (!task).then_some(units_consumed).flatten();
+                    let done = match custom {
+                        Some(u) => format!("{name} taken ({})", words::units_with_word(u)),
+                        None => format!("{name} {}", if task { "done" } else { "taken" }),
+                    };
+                    (
+                        Answer::Take {
+                            at,
+                            units_consumed: custom,
+                        },
+                        done,
+                    )
                 }
                 RowAnswerAction::Snooze => (
                     Answer::Snooze {
@@ -543,25 +618,9 @@ pub fn dispatch(s: &mut UiState, action: Action) {
                 s.timing.days_of_week = toggle_day(&s.timing.days_of_week, day);
             }
         }
-        Action::SetTimingField { field, value } => match field {
-            TimingFieldWire::Times => s.timing.times = value,
-            TimingFieldWire::DaysOfMonth => s.timing.days_of_month = value,
-            TimingFieldWire::Every => s.timing.every = value,
-            TimingFieldWire::Unit => {
-                if let Some(unit) = parse_interval_unit(&value) {
-                    s.timing.unit = unit;
-                }
-            }
-            TimingFieldWire::Date => s.timing.date = value,
-            TimingFieldWire::At => s.timing.at = value,
-            TimingFieldWire::Gap => s.timing.gap = value,
-            TimingFieldWire::GapUnit => {
-                if let Some(unit) = parse_gap_unit(&value) {
-                    s.timing.gap_unit = unit;
-                }
-            }
-            TimingFieldWire::Limit => s.timing.limit = value,
-        },
+        Action::SetTimingField { field, value } => {
+            apply_timing_field(&mut s.timing.form, field, value);
+        }
         Action::CommitTiming => {
             s.move_to_timeline();
         }
@@ -636,6 +695,44 @@ pub fn dispatch(s: &mut UiState, action: Action) {
         Action::SaveEditReminder => {
             s.save_edit_reminder();
         }
+        Action::AddPhase { target } => {
+            if let Some(form) = target_form_mut(s, target) {
+                form.phases.push(PhaseDraft::default_stage());
+            }
+        }
+        Action::RemovePhase { target, index } => {
+            if let Some(form) = target_form_mut(s, target)
+                && form.phases.len() > 1
+                && index < form.phases.len()
+            {
+                form.phases.remove(index);
+            }
+        }
+        Action::SetPhaseField {
+            target,
+            index,
+            field,
+            value,
+        } => {
+            if let Some(form) = target_form_mut(s, target)
+                && let Some(phase) = form.phases.get_mut(index)
+            {
+                match field {
+                    PhaseFieldWire::DurationDays => phase.duration_days = value,
+                    PhaseFieldWire::Times => phase.times = value,
+                    PhaseFieldWire::DoseUnits => phase.dose_units = value,
+                }
+            }
+        }
+        Action::ToggleSupplyCheck => {
+            s.supply_check_open = !s.supply_check_open;
+        }
+        Action::SetSupplyCheckDays { days } => {
+            s.supply_check_days = match days {
+                DaysInput::Text(t) => t,
+                DaysInput::Int(n) => n.to_string(),
+            };
+        }
         Action::Pause { reminder_id } => {
             s.reminder_action(&reminder_id, ReminderAction::Pause);
         }
@@ -645,6 +742,23 @@ pub fn dispatch(s: &mut UiState, action: Action) {
         Action::Stop { reminder_id } => {
             s.reminder_action(&reminder_id, ReminderAction::Stop);
         }
+    }
+}
+
+fn target_form_mut(
+    s: &mut UiState,
+    explicit: Option<ScheduleTargetWire>,
+) -> Option<&mut TimingForm> {
+    let target = explicit.or(match s.screen {
+        Screen::Add => Some(ScheduleTargetWire::Add),
+        Screen::Reminders => Some(ScheduleTargetWire::Edit),
+        Screen::Backlog => Some(ScheduleTargetWire::Timing),
+        _ => None,
+    })?;
+    match target {
+        ScheduleTargetWire::Add => Some(&mut s.adding.schedule),
+        ScheduleTargetWire::Edit => s.editing.as_mut().map(|e| &mut e.schedule),
+        ScheduleTargetWire::Timing => s.timing.reminder.is_some().then_some(&mut s.timing.form),
     }
 }
 
@@ -667,6 +781,10 @@ fn apply_timing_field(form: &mut TimingForm, field: TimingFieldWire, value: Stri
             }
         }
         TimingFieldWire::Limit => form.limit = value,
+        TimingFieldWire::StartDate => form.start_date = value,
+        TimingFieldWire::ActiveDays => form.active_days = value,
+        TimingFieldWire::OffDays => form.off_days = value,
+        TimingFieldWire::CycleDoseUnits => form.cycle_dose_units = value,
     }
 }
 

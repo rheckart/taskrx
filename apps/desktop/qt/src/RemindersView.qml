@@ -7,9 +7,32 @@ ColumnLayout {
     property var reminders: ({})
     property bool connected: false
 
+    readonly property var supplyCheck: (root.reminders && root.reminders.supply_check)
+                                       ? root.reminders.supply_check
+                                       : ({})
+
     spacing: 10
 
-    // Kind tabs: Medications | Tasks (matching TodayView)
+    function toneColor(tone) {
+        if (tone === "success")
+            return theme.success
+        if (tone === "danger")
+            return theme.danger
+        return theme.textSecondary
+    }
+
+    function syncSupplyDays() {
+        const sc = (root.reminders && root.reminders.supply_check) ? root.reminders.supply_check : ({})
+        const target = sc.days_text || ""
+        if (supplyDaysField.text !== target)
+            supplyDaysField.text = target
+    }
+
+    Component.onCompleted: syncSupplyDays()
+    onSupplyCheckChanged: syncSupplyDays()
+    onRemindersChanged: syncSupplyDays()
+
+    // Kind tabs: Medications | Tasks (matching TodayView) + Supply check toggle on Medications
     RowLayout {
         Layout.fillWidth: true
         spacing: 8
@@ -29,6 +52,14 @@ ColumnLayout {
         }
 
         Item { Layout.fillWidth: true }
+
+        StyledButton {
+            objectName: "supplyCheckToggleButton"
+            visible: (root.reminders.tab || "medication") === "medication"
+            primary: !!root.supplyCheck.open
+            text: "Supply check"
+            onClicked: bridge.dispatch({ type: "toggle_supply_check" })
+        }
     }
 
     // Schedule filter chips (Tasks defaults to Recurring so one-time tasks stay hidden)
@@ -52,6 +83,149 @@ ColumnLayout {
                     type: "set_reminders_filter",
                     filter: modelData.filter
                 })
+            }
+        }
+    }
+
+    // Collapsible Supply / Travel Packing Check panel on Medications tab
+    CardRow {
+        id: supplyCheckPanel
+        objectName: "supplyCheckPanel"
+        visible: (root.reminders.tab || "medication") === "medication" && !!root.supplyCheck.open
+        highlighted: true
+        Layout.fillWidth: true
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+
+            Label {
+                text: "Supply check"
+                font.pixelSize: 14
+                font.bold: true
+                color: theme.foreground
+            }
+
+            Item { Layout.fillWidth: true }
+
+            StyledButton {
+                objectName: "supplyPreset7d"
+                compact: true
+                primary: root.supplyCheck.days === 7
+                text: "7d"
+                onClicked: bridge.dispatch({ type: "set_supply_check_days", days: "7" })
+            }
+
+            StyledButton {
+                objectName: "supplyPreset14d"
+                compact: true
+                primary: root.supplyCheck.days === 14
+                text: "14d"
+                onClicked: bridge.dispatch({ type: "set_supply_check_days", days: "14" })
+            }
+
+            StyledButton {
+                objectName: "supplyPreset30d"
+                compact: true
+                primary: root.supplyCheck.days === 30
+                text: "30d"
+                onClicked: bridge.dispatch({ type: "set_supply_check_days", days: "30" })
+            }
+
+            Label {
+                text: "Days"
+                font.pixelSize: 12
+                color: theme.textSecondary
+            }
+
+            StyledTextField {
+                id: supplyDaysField
+                objectName: "supplyCheckDaysInput"
+                Layout.preferredWidth: 72
+                hint: "7"
+                onTextEdited: bridge.dispatch({
+                    type: "set_supply_check_days",
+                    days: text
+                })
+            }
+        }
+
+        Label {
+            objectName: "supplyCheckError"
+            visible: !!(root.supplyCheck.error_text && root.supplyCheck.error_text.length > 0)
+            Layout.fillWidth: true
+            text: root.supplyCheck.error_text || ""
+            font.pixelSize: 12
+            color: theme.warning
+            wrapMode: Text.Wrap
+        }
+
+        Label {
+            objectName: "supplyCheckEmpty"
+            visible: !!root.supplyCheck.days_valid
+                     && (root.supplyCheck.items || []).length === 0
+                     && !!(root.supplyCheck.empty_text)
+            Layout.fillWidth: true
+            text: root.supplyCheck.empty_text || ""
+            font.pixelSize: 12
+            color: theme.textSecondary
+            wrapMode: Text.Wrap
+        }
+
+        Repeater {
+            model: (root.supplyCheck && root.supplyCheck.items) ? root.supplyCheck.items.length : 0
+            delegate: Rectangle {
+                required property int index
+                readonly property var need: (root.supplyCheck && root.supplyCheck.items && index < root.supplyCheck.items.length)
+                                            ? root.supplyCheck.items[index]
+                                            : ({})
+                objectName: "supplyCheckItem"
+                Layout.fillWidth: true
+                implicitHeight: needRow.implicitHeight + 14
+                radius: Math.min(8, theme.radius)
+                color: theme.background
+                border.width: 1
+                border.color: theme.border
+
+                RowLayout {
+                    id: needRow
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
+                    anchors.topMargin: 7
+                    anchors.bottomMargin: 7
+                    spacing: 10
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+
+                        Label {
+                            Layout.fillWidth: true
+                            text: need.dosage ? ((need.name || "") + " · " + need.dosage) : (need.name || "")
+                            font.pixelSize: 13
+                            font.bold: true
+                            color: theme.foreground
+                            elide: Text.ElideRight
+                        }
+
+                        Label {
+                            Layout.fillWidth: true
+                            text: (need.occurrences_text || "") + " · " + (need.units_needed_text || "") + " · " + (need.on_hand_text || "")
+                            font.pixelSize: 12
+                            color: theme.textSecondary
+                            elide: Text.ElideRight
+                        }
+                    }
+
+                    Label {
+                        objectName: "supplyCheckBadge"
+                        text: need.status_text || ""
+                        font.pixelSize: 12
+                        font.bold: true
+                        color: root.toneColor(need.status_tone)
+                    }
+                }
             }
         }
     }
@@ -108,12 +282,16 @@ ColumnLayout {
                     }
 
                     Label {
+                        objectName: "reminderPhaseLabel"
                         visible: !!(reminderItem.phase_text && reminderItem.phase_text.length > 0)
                         text: reminderItem.phase_text || ""
                         font.pixelSize: 12
+                        font.bold: reminderItem.phase === "course_completed"
                         color: reminderItem.phase === "paused"
                                ? theme.warning
-                               : (reminderItem.phase === "stopped" ? theme.danger : theme.textSecondary)
+                               : (reminderItem.phase === "course_completed"
+                                  ? theme.success
+                                  : (reminderItem.phase === "stopped" ? theme.danger : theme.textSecondary))
                     }
 
                     Label {
@@ -254,6 +432,7 @@ ColumnLayout {
                     kindAction: "set_edit_schedule_kind"
                     dayAction: "toggle_edit_schedule_day"
                     fieldAction: "set_edit_schedule_field"
+                    targetScope: "edit"
                 }
 
                 RowLayout {

@@ -27,7 +27,7 @@ use crate::data::Data;
 const DAY_MS: i64 = 86_400_000;
 
 /// One row as drawn.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Row {
     pub row: TimelineRow,
     /// What the row reads as: Missed for a moment past its grace with no answer, else its status.
@@ -42,7 +42,7 @@ impl Row {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TaskDay {
     pub day_start: i64,
     pub rows: Vec<Row>,
@@ -56,7 +56,7 @@ pub struct AsNeeded {
     pub status: AsNeededStatus,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Today {
     /// 0 is today, -1 yesterday. Medications never look ahead of today.
     pub day_offset: i32,

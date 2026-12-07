@@ -5,8 +5,10 @@ use serde::Serialize;
 use taskrx_core::batch::{batch_slots, batch_text};
 use taskrx_core::domain::{
     InstanceStatus, ReminderAction, ReminderKind, ReminderPhase, ScheduleTimes, reminder_actions,
-    reminder_phase,
+    reminder_phase_in_zone,
 };
+use taskrx_core::schedule::scheduled_dose_units_at;
+use taskrx_core::tasks::plus_days_at_same_time;
 use taskrx_core::timeline::TimelineRow;
 use taskrx_desktop_service::data::Data;
 use taskrx_desktop_service::screens::backlog::{BacklogEntry, backlog, just_recorded};
@@ -101,6 +103,9 @@ pub struct TimelineRowSnapshot {
     pub waiting_word: Option<&'static str>,
     pub take_label: &'static str,
     pub can_reschedule: bool,
+    pub dose_units: Option<f64>,
+    pub units_consumed: Option<f64>,
+    pub dose_text: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -227,6 +232,14 @@ pub struct TimingUnitOption {
 }
 
 #[derive(Debug, Serialize)]
+pub struct PhaseDraftSnapshot {
+    pub duration_days: String,
+    pub times: String,
+    pub dose_units: String,
+    pub is_rest: bool,
+}
+
+#[derive(Debug, Serialize)]
 pub struct ScheduleFormSnapshot {
     pub is_medication: bool,
     pub kind: &'static str,
@@ -243,6 +256,11 @@ pub struct ScheduleFormSnapshot {
     pub gap_unit: &'static str,
     pub offered_gap_units: Vec<TimingUnitOption>,
     pub limit: String,
+    pub start_date: String,
+    pub active_days: String,
+    pub off_days: String,
+    pub cycle_dose_units: String,
+    pub phases: Vec<PhaseDraftSnapshot>,
     pub reading_text: String,
     pub reading_valid: bool,
     pub in_the_past: bool,
@@ -366,6 +384,34 @@ pub struct RemindersFilterOptionSnapshot {
 }
 
 #[derive(Debug, Serialize)]
+pub struct SupplyNeedSnapshot {
+    pub key: String,
+    pub reminder_id: String,
+    pub name: String,
+    pub dosage: Option<String>,
+    pub occurrence_count: i64,
+    pub occurrences_text: String,
+    pub units_needed: f64,
+    pub units_needed_text: String,
+    pub pills_remaining: Option<f64>,
+    pub on_hand_text: String,
+    pub shortfall_units: Option<f64>,
+    pub status_text: String,
+    pub status_tone: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SupplyCheckSnapshot {
+    pub open: bool,
+    pub days_text: String,
+    pub days: Option<i32>,
+    pub days_valid: bool,
+    pub error_text: Option<&'static str>,
+    pub empty_text: Option<&'static str>,
+    pub items: Vec<SupplyNeedSnapshot>,
+}
+
+#[derive(Debug, Serialize)]
 pub struct RemindersSnapshot {
     pub tab: &'static str,
     pub filter: &'static str,
@@ -375,6 +421,7 @@ pub struct RemindersSnapshot {
     pub empty_text: Option<String>,
     pub items: Vec<ReminderItemSnapshot>,
     pub editing: Option<EditReminderSnapshot>,
+    pub supply_check: SupplyCheckSnapshot,
 }
 
 pub fn timing_kind_wire(kind: TimingKind) -> &'static str {
@@ -383,6 +430,8 @@ pub fn timing_kind_wire(kind: TimingKind) -> &'static str {
         TimingKind::Weekly => "weekly",
         TimingKind::Monthly => "monthly",
         TimingKind::Interval => "interval",
+        TimingKind::Cycle => "cycle",
+        TimingKind::Phased => "phased",
         TimingKind::Once => "once",
         TimingKind::None => "none",
         TimingKind::AsNeeded => "as_needed",
@@ -432,7 +481,49 @@ fn visible(s: &UiState, row: &Row) -> bool {
         )
 }
 
-fn build_today_row(s: &UiState, r: &Row, task: bool) -> TimelineRowSnapshot {
+fn dose_snapshot_fields(
+    s: &UiState,
+    data: &Data,
+    row: &TimelineRow,
+) -> (Option<f64>, Option<f64>, Option<String>) {
+    if row.kind == ReminderKind::Task {
+        return (None, None, None);
+    }
+    let reminder = data.reminder(&row.reminder_id);
+    let instance = row.instance_id.as_deref().and_then(|id| data.instance(id));
+    let recorded_units = if row.status == InstanceStatus::Completed {
+        instance
+            .and_then(|i| i.units_consumed)
+            .filter(|u| u.is_finite() && *u > 0.0)
+    } else {
+        None
+    };
+    let scheduled_units = reminder
+        .and_then(|rem| scheduled_dose_units_at(rem, row.scheduled_time, &s.zone))
+        .or_else(|| row.dose_units.filter(|u| u.is_finite() && *u > 0.0));
+    let pills_per_dose = reminder
+        .and_then(|rem| rem.pills_per_dose)
+        .filter(|p| p.is_finite() && *p > 0.0);
+    let scheduled_differs = match (scheduled_units, pills_per_dose) {
+        (Some(d), Some(p)) => (d - p).abs() > 1e-9,
+        (Some(_), None) => true,
+        _ => false,
+    };
+    let dose_text = if let Some(u) = recorded_units {
+        Some(format!("{} taken", words::units_with_word(u)))
+    } else if row.status != InstanceStatus::Completed && scheduled_differs {
+        scheduled_units.map(|u| format!("Dose: {}", words::units_with_word(u)))
+    } else {
+        None
+    };
+    let dose_units = row
+        .dose_units
+        .filter(|u| u.is_finite() && *u > 0.0)
+        .or(scheduled_units);
+    (dose_units, recorded_units, dose_text)
+}
+
+fn build_today_row(s: &UiState, data: &Data, r: &Row, task: bool) -> TimelineRowSnapshot {
     let key = row_key(&r.row.reminder_id, r.row.scheduled_time);
     let status_text = if r.shown == InstanceStatus::Snoozed {
         r.row
@@ -450,6 +541,7 @@ fn build_today_row(s: &UiState, r: &Row, task: bool) -> TimelineRowSnapshot {
         r.row.scheduled_time
     };
     let answerable = r.is_answerable();
+    let (dose_units, units_consumed, dose_text) = dose_snapshot_fields(s, data, &r.row);
     TimelineRowSnapshot {
         key,
         reminder_id: r.row.reminder_id.clone(),
@@ -473,12 +565,16 @@ fn build_today_row(s: &UiState, r: &Row, task: bool) -> TimelineRowSnapshot {
         waiting_word: None,
         take_label: if task { "Done" } else { "Take" },
         can_reschedule: task && answerable,
+        dose_units,
+        units_consumed,
+        dose_text,
     }
 }
 
-fn build_late_row(s: &UiState, r: &TimelineRow) -> TimelineRowSnapshot {
+fn build_late_row(s: &UiState, data: &Data, r: &TimelineRow) -> TimelineRowSnapshot {
     let key = row_key(&r.reminder_id, r.scheduled_time);
     let task = r.kind == ReminderKind::Task;
+    let (dose_units, units_consumed, dose_text) = dose_snapshot_fields(s, data, r);
     TimelineRowSnapshot {
         key,
         reminder_id: r.reminder_id.clone(),
@@ -502,6 +598,9 @@ fn build_late_row(s: &UiState, r: &TimelineRow) -> TimelineRowSnapshot {
         waiting_word: None,
         take_label: if task { "Done" } else { "Taken" },
         can_reschedule: false,
+        dose_units,
+        units_consumed,
+        dose_text,
     }
 }
 
@@ -586,7 +685,7 @@ fn build_today(s: &UiState, data: &Data, today: &Today, now: i64) -> TodaySnapsh
         .medications
         .iter()
         .filter(|r| visible(s, r))
-        .map(|r| build_today_row(s, r, false))
+        .map(|r| build_today_row(s, data, r, false))
         .collect();
     let medications_empty_text = if medications.is_empty() {
         Some(if today.medications.is_empty() {
@@ -602,13 +701,13 @@ fn build_today(s: &UiState, data: &Data, today: &Today, now: i64) -> TodaySnapsh
         .overdue
         .iter()
         .filter(|r| visible(s, r))
-        .map(|r| build_today_row(s, r, true))
+        .map(|r| build_today_row(s, data, r, true))
         .collect();
     let due_today: Vec<TimelineRowSnapshot> = today
         .due_today
         .iter()
         .filter(|r| visible(s, r))
-        .map(|r| build_today_row(s, r, true))
+        .map(|r| build_today_row(s, data, r, true))
         .collect();
     let upcoming: Vec<TaskDaySnapshot> = today
         .upcoming
@@ -618,7 +717,7 @@ fn build_today(s: &UiState, data: &Data, today: &Today, now: i64) -> TodaySnapsh
                 .rows
                 .iter()
                 .filter(|r| visible(s, r))
-                .map(|r| build_today_row(s, r, true))
+                .map(|r| build_today_row(s, data, r, true))
                 .collect();
             if rows.is_empty() {
                 None
@@ -658,7 +757,7 @@ fn build_today(s: &UiState, data: &Data, today: &Today, now: i64) -> TodaySnapsh
     }
 }
 
-fn build_catch_up(s: &UiState, days: &[CatchUpDay]) -> CatchUpSnapshot {
+fn build_catch_up(s: &UiState, data: &Data, days: &[CatchUpDay]) -> CatchUpSnapshot {
     let total_count = total(days);
     CatchUpSnapshot {
         total: total_count,
@@ -674,7 +773,7 @@ fn build_catch_up(s: &UiState, days: &[CatchUpDay]) -> CatchUpSnapshot {
                 day_start_ms: d.day_start,
                 day_text: words::day(d.day_start, &s.zone),
                 can_batch_day: d.rows.len() > 1,
-                rows: d.rows.iter().map(|r| build_late_row(s, r)).collect(),
+                rows: d.rows.iter().map(|r| build_late_row(s, data, r)).collect(),
             })
             .collect(),
     }
@@ -729,6 +828,20 @@ fn build_schedule_form(
             })
             .collect(),
         limit: form.limit.clone(),
+        start_date: form.start_date.clone(),
+        active_days: form.active_days.clone(),
+        off_days: form.off_days.clone(),
+        cycle_dose_units: form.cycle_dose_units.clone(),
+        phases: form
+            .phases
+            .iter()
+            .map(|p| PhaseDraftSnapshot {
+                duration_days: p.duration_days.clone(),
+                times: p.times.clone(),
+                dose_units: p.dose_units.clone(),
+                is_rest: p.times.trim().is_empty(),
+            })
+            .collect(),
         reading_text,
         reading_valid,
         in_the_past: past,
@@ -1081,10 +1194,11 @@ fn build_reminders(s: &UiState, data: &Data, now: i64) -> RemindersSnapshot {
         .into_iter()
         .map(|r| {
             let key = format!("reminder-{}", r.id);
-            let phase = reminder_phase(r, now);
+            let phase = reminder_phase_in_zone(r, now, &s.zone);
             let (phase_wire, phase_text, paused) = match phase {
                 ReminderPhase::Active => ("active", "", false),
                 ReminderPhase::Paused(_) => ("paused", "Paused", true),
+                ReminderPhase::CourseCompleted => ("course_completed", "Course completed", false),
                 ReminderPhase::Stopped => ("stopped", "Stopped", false),
             };
             let title = match &r.dosage {
@@ -1141,6 +1255,89 @@ fn build_reminders(s: &UiState, data: &Data, now: i64) -> RemindersSnapshot {
         empty_text,
         items,
         editing: build_edit_reminder(s, now),
+        supply_check: build_supply_check(s, data, tab, now),
+    }
+}
+
+pub const MAX_SUPPLY_CHECK_DAYS: i32 = 365;
+
+fn build_supply_check(
+    s: &UiState,
+    data: &Data,
+    tab: ReminderKind,
+    now: i64,
+) -> SupplyCheckSnapshot {
+    let parsed_days = s
+        .supply_check_days
+        .trim()
+        .parse::<i32>()
+        .ok()
+        .filter(|&d| (1..=MAX_SUPPLY_CHECK_DAYS).contains(&d));
+    let days_valid = parsed_days.is_some();
+    let error_text = (!days_valid).then_some("Type a whole number of days from 1 to 365");
+
+    let items = if s.supply_check_open && tab == ReminderKind::Medication {
+        if let Some(days) = parsed_days {
+            let from_ms = now;
+            let to_ms = plus_days_at_same_time(now, i64::from(days), &s.zone)
+                .saturating_sub(1)
+                .max(from_ms);
+            data.supply_needed(from_ms, to_ms, &s.zone)
+                .into_iter()
+                .map(|n| {
+                    let occurrences_text = if n.occurrence_count == 1 {
+                        "1 occurrence".to_string()
+                    } else {
+                        format!("{} occurrences", n.occurrence_count)
+                    };
+                    let units_needed_text = format!("{} needed", words::units_with_word(n.units_needed));
+                    let on_hand_text = n.pills_remaining.map_or_else(
+                        || "Supply not tracked".to_string(),
+                        |rem| format!("{} on hand", words::units(rem)),
+                    );
+                    let (status_text, status_tone) = match n.shortfall_units {
+                        None => ("Not tracked".to_string(), "neutral"),
+                        Some(short) if short <= 1e-9 => ("Enough".to_string(), "success"),
+                        Some(short) => (format!("Short {}", words::units(short)), "danger"),
+                    };
+                    SupplyNeedSnapshot {
+                        key: format!("supply-{}", n.reminder_id),
+                        reminder_id: n.reminder_id,
+                        name: n.name,
+                        dosage: n.dosage,
+                        occurrence_count: n.occurrence_count,
+                        occurrences_text,
+                        units_needed: n.units_needed,
+                        units_needed_text,
+                        pills_remaining: n.pills_remaining,
+                        on_hand_text,
+                        shortfall_units: n.shortfall_units,
+                        status_text,
+                        status_tone,
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        }
+    } else {
+        Vec::new()
+    };
+
+    let empty_text = (s.supply_check_open
+        && tab == ReminderKind::Medication
+        && days_valid
+        && items.is_empty())
+    .then_some("No scheduled medications due in this window.");
+
+    SupplyCheckSnapshot {
+        open: s.supply_check_open && tab == ReminderKind::Medication,
+        days_text: s.supply_check_days.clone(),
+        days: parsed_days,
+        days_valid,
+        error_text,
+        empty_text,
+        items,
     }
 }
 
@@ -1194,7 +1391,7 @@ impl Snapshot {
                 (
                     badges,
                     Some(build_today(s, data, &today_data, now)),
-                    Some(build_catch_up(s, &late)),
+                    Some(build_catch_up(s, data, &late)),
                     Some(build_backlog(s, &loose, now)),
                     Some(build_proposals(s, &notices)),
                     Some(build_reminders(s, data, now)),

@@ -193,6 +193,7 @@ private slots:
 
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         QVERIFY(window);
+        window->resize(920, 960);
         QVERIFY(QTest::qWaitForWindowExposed(window));
         window->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(window));
@@ -445,7 +446,7 @@ private slots:
         Theme theme(dir.path());
         Bridge bridge;
 
-        QQmlEngine engine;
+        QQmlApplicationEngine engine;
         QStringList warnings;
         connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
             for (const auto &error : errors)
@@ -503,7 +504,7 @@ private slots:
         Theme theme(dir.path());
         Bridge bridge;
 
-        QQmlEngine engine;
+        QQmlApplicationEngine engine;
         QStringList warnings;
         connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
             for (const auto &error : errors)
@@ -627,6 +628,374 @@ private slots:
         QVERIFY2(yBatch < yMed1, "Inline batch slot must sit right above its first dose");
         QVERIFY2(yMed1 < yMed2, "Batch doses must stay in order");
         QVERIFY2(yMed2 < yAsNeeded, "As-needed toggle must sit below all scheduled medications");
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
+    void cycleAndPhasedScheduleEditorCreatesRegimensWithoutWarnings() {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        Bridge bridge;
+        QVERIFY(bridge.loadScene("day"));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("bridge", &bridge);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        window->resize(920, 960);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        // Switch to Add screen and select Cycle.
+        QTest::keyClick(window, Qt::Key_6);
+        QTRY_COMPARE(bridge.screen(), QString("add"));
+        auto *addScheduleEditor = findItem(window->contentItem(), "addScheduleEditor");
+        QVERIFY(addScheduleEditor);
+
+        QQuickItem *cycleBtn = nullptr;
+        QTRY_VERIFY((cycleBtn = findButtonByText(addScheduleEditor, "Cycle")) != nullptr);
+        clickItem(window, cycleBtn);
+        QTRY_COMPARE(bridge.state().value("add").toMap().value("schedule").toMap().value("kind").toString(),
+                     QString("cycle"));
+
+        auto *startDateField = findItem(addScheduleEditor, "addScheduleEditor_startDate");
+        auto *activeDaysField = findItem(addScheduleEditor, "addScheduleEditor_activeDays");
+        auto *offDaysField = findItem(addScheduleEditor, "addScheduleEditor_offDays");
+        auto *cycleDoseField = findItem(addScheduleEditor, "addScheduleEditor_cycleDoseUnits");
+        QVERIFY(startDateField && activeDaysField && offDaysField && cycleDoseField);
+        QTRY_VERIFY(startDateField->isVisible() && activeDaysField->isVisible()
+                    && offDaysField->isVisible() && cycleDoseField->isVisible());
+
+        // Switch to Phased and add/remove stages.
+        QQuickItem *phasedBtn = nullptr;
+        QTRY_VERIFY((phasedBtn = findButtonByText(addScheduleEditor, "Phased")) != nullptr);
+        clickItem(window, phasedBtn);
+        QTRY_COMPARE(bridge.state().value("add").toMap().value("schedule").toMap().value("kind").toString(),
+                     QString("phased"));
+
+        auto *addPhaseBtn = findItem(addScheduleEditor, "addScheduleEditor_addPhase");
+        QVERIFY(addPhaseBtn);
+        clickItem(window, addPhaseBtn);
+        QTRY_COMPARE(bridge.state().value("add").toMap().value("schedule").toMap()
+                         .value("phases").toList().size(),
+                     2);
+
+        auto *phase1Times = findItem(addScheduleEditor, "addScheduleEditor_phaseTimes_1");
+        auto *removePhase1 = findItem(addScheduleEditor, "addScheduleEditor_removePhase_1");
+        QVERIFY(phase1Times && removePhase1);
+        QTRY_VERIFY(phase1Times->isVisible() && removePhase1->isVisible());
+
+        // Make stage 1 a rest stage via bridge/input, then verify Remove reduces stages back to 1.
+        bridge.dispatch({
+            {"type", "set_phase_field"},
+            {"target", "add"},
+            {"index", 1},
+            {"field", "times"},
+            {"value", ""},
+        });
+        QTRY_COMPARE(phase1Times->property("text").toString(), QString(""));
+        clickItem(window, removePhase1);
+        QTRY_COMPARE(bridge.state().value("add").toMap().value("schedule").toMap()
+                         .value("phases").toList().size(),
+                     1);
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
+    void remindersViewCourseCompletedAndSupplyCheckPanelWorkWithoutWarnings() {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        Bridge bridge;
+        QVERIFY(bridge.loadScene("reminders"));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("bridge", &bridge);
+
+        // 1. Test live Bridge Supply Check toggle + presets on Main.qml -> Reminders.
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        window->resize(920, 960);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        auto *supplyToggle = findItem(window->contentItem(), "supplyCheckToggleButton");
+        auto *supplyPanel = findItem(window->contentItem(), "supplyCheckPanel");
+        QVERIFY(supplyToggle && supplyPanel);
+        QVERIFY(supplyToggle->isVisible());
+        QVERIFY(!supplyPanel->isVisible());
+
+        clickItem(window, supplyToggle);
+        QTRY_VERIFY(supplyPanel->isVisible());
+        QTRY_COMPARE(bridge.state().value("reminders").toMap().value("supply_check").toMap()
+                         .value("days").toInt(),
+                     7);
+
+        auto *preset14 = findItem(window->contentItem(), "supplyPreset14d");
+        auto *daysInput = findItem(window->contentItem(), "supplyCheckDaysInput");
+        QVERIFY(preset14 && daysInput);
+        clickItem(window, preset14);
+        QTRY_COMPARE(bridge.state().value("reminders").toMap().value("supply_check").toMap()
+                         .value("days").toInt(),
+                     14);
+        QTRY_COMPARE(daysInput->property("text").toString(), QString("14"));
+        QVERIFY(findAllVisibleItems(window->contentItem(), "supplyCheckItem").size() >= 1);
+
+        // 2. Test Course completed badge styling & Supply check shortfall badges in RemindersView component.
+        QQmlComponent component(&engine, QUrl("qrc:/RemindersView.qml"));
+        QVERIFY2(!component.isError(), qPrintable(component.errorString()));
+
+        QQuickWindow compWin;
+        compWin.resize(840, 720);
+        auto *remindersView = qobject_cast<QQuickItem *>(component.create());
+        QVERIFY(remindersView);
+        remindersView->setParentItem(compWin.contentItem());
+        remindersView->setWidth(840);
+
+        const QVariantList items = {
+            QVariantMap{
+                {"key", "reminder-p1"},
+                {"id", "p1"},
+                {"name", "Prednisone Taper"},
+                {"title", "Prednisone Taper · 10mg"},
+                {"kind", "medication"},
+                {"schedule_text", "Phased (15d): 5d 3 units -> 5d 2 units -> 5d 1 unit"},
+                {"phase", "course_completed"},
+                {"phase_text", "Course completed"},
+                {"paused", false},
+                {"editing", false},
+                {"in_flight", false},
+                {"confirm_stop", false},
+                {"actions", QVariantList{QVariantMap{{"action", "stop"}, {"label", "Stop"}, {"confirming", false}}}},
+            },
+        };
+        const QVariantList supplyItems = {
+            QVariantMap{
+                {"key", "supply-m1"},
+                {"reminder_id", "m1"},
+                {"name", "Aspirin"},
+                {"dosage", "81mg"},
+                {"occurrence_count", 14},
+                {"occurrences_text", "14 occurrences"},
+                {"units_needed", 14.0},
+                {"units_needed_text", "14 units needed"},
+                {"pills_remaining", 30.0},
+                {"on_hand_text", "30 on hand"},
+                {"shortfall_units", 0.0},
+                {"status_text", "Enough"},
+                {"status_tone", "success"},
+            },
+            QVariantMap{
+                {"key", "supply-m2"},
+                {"reminder_id", "m2"},
+                {"name", "Prednisone"},
+                {"dosage", "10mg"},
+                {"occurrence_count", 14},
+                {"occurrences_text", "14 occurrences"},
+                {"units_needed", 28.0},
+                {"units_needed_text", "28 units needed"},
+                {"pills_remaining", 10.0},
+                {"on_hand_text", "10 on hand"},
+                {"shortfall_units", 18.0},
+                {"status_text", "Short 18"},
+                {"status_tone", "danger"},
+            },
+            QVariantMap{
+                {"key", "supply-m3"},
+                {"reminder_id", "m3"},
+                {"name", "Vitamin C"},
+                {"occurrences_text", "14 occurrences"},
+                {"units_needed", 14.0},
+                {"units_needed_text", "14 units needed"},
+                {"on_hand_text", "Supply not tracked"},
+                {"status_text", "Not tracked"},
+                {"status_tone", "neutral"},
+            },
+        };
+        remindersView->setProperty("reminders", QVariantMap{
+            {"tab", "medication"},
+            {"filter", "all"},
+            {"filters", QVariantList{}},
+            {"items", items},
+            {"supply_check", QVariantMap{
+                {"open", true},
+                {"days_text", "14"},
+                {"days", 14},
+                {"days_valid", true},
+                {"items", supplyItems},
+            }},
+        });
+        compWin.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&compWin));
+        QTest::qWait(50);
+
+        auto *phaseLabel = findItem(compWin.contentItem(), "reminderPhaseLabel");
+        QVERIFY(phaseLabel && phaseLabel->isVisible());
+        QCOMPARE(phaseLabel->property("text").toString(), QString("Course completed"));
+        QCOMPARE(phaseLabel->property("color").value<QColor>(), theme.success());
+
+        const auto badges = findAllVisibleItems(compWin.contentItem(), "supplyCheckBadge");
+        QCOMPARE(badges.size(), 3);
+        QCOMPARE(badges[0]->property("text").toString(), QString("Enough"));
+        QCOMPARE(badges[0]->property("color").value<QColor>(), theme.success());
+        QCOMPARE(badges[1]->property("text").toString(), QString("Short 18"));
+        QCOMPARE(badges[1]->property("color").value<QColor>(), theme.danger());
+        QCOMPARE(badges[2]->property("text").toString(), QString("Not tracked"));
+        QCOMPARE(badges[2]->property("color").value<QColor>(), theme.textSecondary());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
+    void todayViewCustomDoseOverrideAndDoseLabelsWorkWithoutWarnings() {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        Bridge bridge;
+        QVERIFY(bridge.loadScene("day"));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("bridge", &bridge);
+
+        // 1. Component check for scheduled dose_text and completed units_consumed label + validation.
+        QQmlComponent component(&engine, QUrl("qrc:/TodayView.qml"));
+        QVERIFY2(!component.isError(), qPrintable(component.errorString()));
+
+        QQuickWindow compWin;
+        compWin.resize(840, 720);
+        auto *todayView = qobject_cast<QQuickItem *>(component.create());
+        QVERIFY(todayView);
+        todayView->setParentItem(compWin.contentItem());
+        todayView->setWidth(840);
+
+        const QVariantList medications = {
+            QVariantMap{
+                {"key", "row-r1-1000"},
+                {"reminder_id", "r1"},
+                {"name", "Prednisone Taper"},
+                {"dosage", "10 mg"},
+                {"scheduled_time_ms", 1000},
+                {"time_text", "9:00 AM"},
+                {"status", "pending"},
+                {"status_text", "Due"},
+                {"status_tone", "neutral"},
+                {"is_next", true},
+                {"answerable", true},
+                {"undoable", false},
+                {"in_flight", false},
+                {"take_label", "Take"},
+                {"dose_units", 3.0},
+                {"dose_text", "Dose: 3 units"},
+            },
+            QVariantMap{
+                {"key", "row-r2-2000"},
+                {"reminder_id", "r2"},
+                {"name", "Vitamin D"},
+                {"dosage", "1000 IU"},
+                {"scheduled_time_ms", 2000},
+                {"time_text", "10:00 AM"},
+                {"status", "completed"},
+                {"status_text", "Taken"},
+                {"status_tone", "success"},
+                {"is_next", false},
+                {"answerable", false},
+                {"undoable", true},
+                {"in_flight", false},
+                {"take_label", "Take"},
+                {"dose_units", 1.5},
+                {"units_consumed", 1.5},
+                {"dose_text", "1.5 units taken"},
+            },
+        };
+        todayView->setProperty("today", QVariantMap{
+            {"tab", "medication"},
+            {"day_offset", 0},
+            {"day_heading", "Today"},
+            {"can_go_next_day", false},
+            {"hide_done", false},
+            {"as_needed_expanded", false},
+            {"medications", medications},
+            {"batch_slots", QVariantList{}},
+            {"as_needed", QVariantList{}},
+        });
+        compWin.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&compWin));
+        QTest::qWait(50);
+
+        const auto doseLabels = findAllVisibleItems(compWin.contentItem(), "medDoseText");
+        QCOMPARE(doseLabels.size(), 2);
+        QCOMPARE(doseLabels[0]->property("text").toString(), QString("Dose: 3 units"));
+        QCOMPARE(doseLabels[1]->property("text").toString(), QString("1.5 units taken"));
+        QCOMPARE(doseLabels[1]->property("color").value<QColor>(), theme.success());
+
+        QQuickItem *doseBtn = nullptr;
+        QTRY_VERIFY((doseBtn = findButtonByText(compWin.contentItem(), "Dose…")) != nullptr);
+        clickItem(&compWin, doseBtn);
+
+        auto *customDoseInput = findItem(compWin.contentItem(), "customDoseInput");
+        auto *takeCustomBtn = findItem(compWin.contentItem(), "takeCustomDoseButton");
+        QVERIFY(customDoseInput && takeCustomBtn);
+        QTRY_VERIFY(customDoseInput->isVisible() && takeCustomBtn->isVisible());
+        QCOMPARE(customDoseInput->property("text").toString(), QString("3"));
+        QVERIFY(takeCustomBtn->isEnabled());
+
+        customDoseInput->setProperty("text", QString("0"));
+        QTRY_VERIFY(!takeCustomBtn->isEnabled());
+        customDoseInput->setProperty("text", QString("2.5"));
+        QTRY_VERIFY(takeCustomBtn->isEnabled());
+
+        // 2. End-to-end custom dose log via Main.qml + Bridge on "day" scene.
+        QQmlApplicationEngine mainEngine;
+        connect(&mainEngine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        mainEngine.rootContext()->setContextProperty("theme", &theme);
+        mainEngine.rootContext()->setContextProperty("bridge", &bridge);
+        mainEngine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!mainEngine.rootObjects().isEmpty());
+        auto *mainWin = qobject_cast<QQuickWindow *>(mainEngine.rootObjects().first());
+        QVERIFY(mainWin);
+        QVERIFY(QTest::qWaitForWindowExposed(mainWin));
+        mainWin->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(mainWin));
+
+        QQuickItem *liveDoseBtn = nullptr;
+        QTRY_VERIFY((liveDoseBtn = findButtonByText(mainWin->contentItem(), "Dose…")) != nullptr);
+        clickItem(mainWin, liveDoseBtn);
+        auto *liveInput = findItem(mainWin->contentItem(), "customDoseInput");
+        auto *liveLogBtn = findItem(mainWin->contentItem(), "takeCustomDoseButton");
+        QVERIFY(liveInput && liveLogBtn);
+        liveInput->setProperty("text", QString("1.5"));
+        QTRY_VERIFY(liveLogBtn->isEnabled());
+        clickItem(mainWin, liveLogBtn);
+
+        auto *toastBar = findItem(mainWin->contentItem(), "toastBar");
+        QVERIFY(toastBar);
+        QTRY_VERIFY(toastBar->isVisible());
+        QVERIFY(bridge.state().value("toast").toMap().value("text").toString().contains("1.5 units"));
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }

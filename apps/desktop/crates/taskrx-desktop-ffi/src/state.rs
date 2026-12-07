@@ -27,7 +27,7 @@ use taskrx_desktop_service::screens::backlog::{RECORD_AGAIN_MS, just_recorded, l
 use taskrx_desktop_service::screens::catch_up::catch_up;
 use taskrx_desktop_service::screens::proposals::{apply_patch, proposals};
 use taskrx_desktop_service::screens::timing::{
-    GapUnit, IntervalUnit, TimingForm, TimingKind, form_for, form_from_schedule, read_form,
+    TimingForm, TimingKind, form_for, form_from_schedule, read_form,
 };
 use taskrx_desktop_service::screens::today::{Row, Today, TodayInput, today};
 use taskrx_desktop_service::writes::{
@@ -110,6 +110,8 @@ impl RemindersFilter {
                     | ScheduleTimes::Weekly { .. }
                     | ScheduleTimes::Monthly { .. }
                     | ScheduleTimes::Interval { .. }
+                    | ScheduleTimes::Cycle { .. }
+                    | ScheduleTimes::Phased { .. }
             ),
             Self::AsNeeded => matches!(schedule, ScheduleTimes::AsNeeded { .. }),
             Self::Backlog => matches!(schedule, ScheduleTimes::None),
@@ -168,17 +170,21 @@ pub struct EditingReminder {
 pub struct Timing {
     /// The item whose picker is open; one at a time.
     pub reminder: Option<String>,
-    pub kind: TimingKind,
-    pub times: String,
-    pub days_of_week: Vec<i32>,
-    pub days_of_month: String,
-    pub every: String,
-    pub unit: IntervalUnit,
-    pub date: String,
-    pub at: String,
-    pub gap: String,
-    pub gap_unit: GapUnit,
-    pub limit: String,
+    pub form: TimingForm,
+}
+
+impl std::ops::Deref for Timing {
+    type Target = TimingForm;
+
+    fn deref(&self) -> &Self::Target {
+        &self.form
+    }
+}
+
+impl std::ops::DerefMut for Timing {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.form
+    }
 }
 
 impl Timing {
@@ -186,38 +192,13 @@ impl Timing {
         Timing::starting(None, form_for(TimingKind::Daily, 0, &TimeZone::UTC))
     }
 
-    pub fn starting(reminder: Option<String>, f: TimingForm) -> Timing {
-        Timing {
-            reminder,
-            kind: f.kind,
-            times: f.times,
-            days_of_week: f.days_of_week,
-            days_of_month: f.days_of_month,
-            every: f.every,
-            unit: f.unit,
-            date: f.date,
-            at: f.at,
-            gap: f.gap,
-            gap_unit: f.gap_unit,
-            limit: f.limit,
-        }
+    pub fn starting(reminder: Option<String>, form: TimingForm) -> Timing {
+        Timing { reminder, form }
     }
 
     /// The fields as the service reads them.
     pub fn form(&self) -> TimingForm {
-        TimingForm {
-            kind: self.kind,
-            times: self.times.clone(),
-            days_of_week: self.days_of_week.clone(),
-            days_of_month: self.days_of_month.clone(),
-            every: self.every.clone(),
-            unit: self.unit,
-            date: self.date.clone(),
-            at: self.at.clone(),
-            gap: self.gap.clone(),
-            gap_unit: self.gap_unit,
-            limit: self.limit.clone(),
-        }
+        self.form.clone()
     }
 }
 
@@ -270,6 +251,8 @@ pub struct UiState {
     pub reminders_tab: ReminderKind,
     pub reminders_med_filter: RemindersFilter,
     pub reminders_task_filter: RemindersFilter,
+    pub supply_check_open: bool,
+    pub supply_check_days: String,
     pub adding: Adding,
     /// Inline editor for an existing Reminder on the Reminders screen.
     pub editing: Option<EditingReminder>,
@@ -326,6 +309,8 @@ impl UiState {
             reminders_tab: ReminderKind::Medication,
             reminders_med_filter: RemindersFilter::All,
             reminders_task_filter: RemindersFilter::Recurring,
+            supply_check_open: false,
+            supply_check_days: "7".to_string(),
             adding: Adding::default(),
             editing: None,
             confirm_stop: None,
@@ -533,6 +518,8 @@ impl UiState {
         self.reminders_tab = ReminderKind::Medication;
         self.reminders_med_filter = RemindersFilter::All;
         self.reminders_task_filter = RemindersFilter::Recurring;
+        self.supply_check_open = false;
+        self.supply_check_days = "7".to_string();
         self.screen = Screen::Today;
     }
 
@@ -604,11 +591,14 @@ impl UiState {
                 instance_id: r.instance_id.as_deref(),
             };
             let answer = match action {
-                BatchAction::Take => Answer::Take { at: now },
+                BatchAction::Take => Answer::Take {
+                    at: now,
+                    units_consumed: None,
+                },
                 BatchAction::Snooze => Answer::Snooze { until: snooze },
                 BatchAction::Skip => Answer::Skip,
             };
-            match answer_events(data, &user, &moment, answer, now) {
+            match answer_events(data, &user, &moment, answer, now, &self.zone) {
                 Ok(w) => writes.push(w),
                 Err(refusal) => {
                     self.refuse(&refusal);
@@ -746,7 +736,10 @@ impl UiState {
         };
         if self.send_moment(
             &moment,
-            Answer::Take { at: now },
+            Answer::Take {
+                at: now,
+                units_consumed: None,
+            },
             format!("{name} recorded as taken"),
         ) {
             self.recorded.insert(reminder_id.to_string(), now);
@@ -839,7 +832,14 @@ impl UiState {
         } else {
             format!("{name} recorded as done")
         };
-        if self.send_moment(&moment, Answer::Take { at: now }, done) {
+        if self.send_moment(
+            &moment,
+            Answer::Take {
+                at: now,
+                units_consumed: None,
+            },
+            done,
+        ) {
             self.recorded.insert(reminder_id.to_string(), now);
         }
     }
@@ -893,10 +893,12 @@ impl UiState {
             self.say("Not signed in", true);
             return;
         };
-        let name = data
-            .reminder(&id)
-            .map(|r| r.name.clone())
-            .unwrap_or_default();
+        let Some(reminder) = data.reminder(&id) else {
+            self.say("That reminder wasn't found", true);
+            return;
+        };
+        let schedule = sanitize_schedule_for_kind(reminder.kind, schedule);
+        let name = reminder.name.clone();
         let patch = ReminderPatch {
             schedule: Some(schedule),
             ..ReminderPatch::default()
@@ -965,11 +967,12 @@ impl UiState {
             let answer = if take {
                 Answer::Take {
                     at: r.scheduled_time,
+                    units_consumed: None,
                 }
             } else {
                 Answer::Skip
             };
-            match answer_events(data, &user, &moment, answer, now) {
+            match answer_events(data, &user, &moment, answer, now, &self.zone) {
                 Ok(w) => {
                     writes.push(w);
                     moments.push((r.reminder_id.clone(), r.scheduled_time));
@@ -1030,7 +1033,7 @@ impl UiState {
                 scheduled_time: *time,
                 instance_id: Some(instance_id),
             };
-            if let Ok(w) = answer_events(data, "", &moment, Answer::Reopen, now) {
+            if let Ok(w) = answer_events(data, "", &moment, Answer::Reopen, now, &self.zone) {
                 writes.push(w);
             }
         }
@@ -1192,7 +1195,7 @@ impl UiState {
             return;
         };
         let name = reminder.name.clone();
-        let events = reminder_action_patch(reminder, action, now)
+        let events = reminder_action_patch(reminder, action, now, &self.zone)
             .and_then(|patch| reminder_patch_events(data, reminder_id, &patch, now));
         let done = match action {
             ReminderAction::Pause => format!("{name} paused"),
@@ -1323,6 +1326,7 @@ impl UiState {
             }
         };
 
+        let schedule = sanitize_schedule_for_kind(current.kind, schedule);
         let patch = ReminderPatch {
             name: (trimmed_name != current.name).then(|| trimmed_name.clone()),
             dosage: if edit.kind == ReminderKind::Medication {
@@ -1353,7 +1357,7 @@ impl UiState {
             self.say("Not signed in", true);
             return false;
         };
-        match answer_events(data, &user, moment, answer, self.now()) {
+        match answer_events(data, &user, moment, answer, self.now(), &self.zone) {
             Ok(write) => self.execute_writes(vec![write], done),
             Err(refusal) => {
                 self.say(refused(&refusal), true);
@@ -1389,7 +1393,10 @@ impl UiState {
         {
             return None;
         }
-        let schedule = read_form(&self.adding.schedule, now, &self.zone).ok()?;
+        let schedule = sanitize_schedule_for_kind(
+            self.adding.kind,
+            read_form(&self.adding.schedule, now, &self.zone).ok()?,
+        );
         let text = |s: &str| Some(s.to_string()).filter(|t| !t.trim().is_empty());
         let dosage = if self.adding.kind == ReminderKind::Medication {
             text(&self.adding.dosage)
@@ -1426,6 +1433,10 @@ impl UiState {
         self.adding.kind = kind;
         if kind == ReminderKind::Task {
             self.adding.dosage.clear();
+            self.adding.schedule.cycle_dose_units.clear();
+            for phase in &mut self.adding.schedule.phases {
+                phase.dose_units.clear();
+            }
             if self.adding.schedule.kind == TimingKind::AsNeeded {
                 self.adding.schedule = form_for(TimingKind::None, self.now(), &self.zone);
             }
@@ -1480,6 +1491,41 @@ impl UiState {
 
     pub fn snooze_until(&self) -> i64 {
         snooze_until(self.now(), snooze_minutes_or_default(None))
+    }
+}
+
+fn sanitize_schedule_for_kind(kind: ReminderKind, schedule: ScheduleTimes) -> ScheduleTimes {
+    if kind == ReminderKind::Medication {
+        return schedule;
+    }
+    match schedule {
+        ScheduleTimes::Cycle {
+            anchor_date,
+            active_days,
+            off_days,
+            times,
+            dose_units: _,
+        } => ScheduleTimes::Cycle {
+            anchor_date,
+            active_days,
+            off_days,
+            times,
+            dose_units: None,
+        },
+        ScheduleTimes::Phased {
+            anchor_date,
+            phases,
+        } => ScheduleTimes::Phased {
+            anchor_date,
+            phases: phases
+                .into_iter()
+                .map(|mut p| {
+                    p.dose_units = None;
+                    p
+                })
+                .collect(),
+        },
+        other => other,
     }
 }
 
@@ -1717,7 +1763,10 @@ mod tests {
         ui.set_timing_kind(TimingKind::AsNeeded);
         assert_eq!(ui.timing.kind, TimingKind::AsNeeded);
         assert_eq!(ui.timing.gap, "4");
-        assert_eq!(ui.timing.gap_unit, GapUnit::Hours);
+        assert_eq!(
+            ui.timing.gap_unit,
+            taskrx_desktop_service::screens::timing::GapUnit::Hours
+        );
         assert_eq!(ui.timing.limit, "");
     }
 

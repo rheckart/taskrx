@@ -16,7 +16,7 @@ use taskrx_core::timeline::{
 use super::today::shown_missed;
 use crate::data::Data;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CatchUpDay {
     pub day_start: i64,
     pub rows: Vec<TimelineRow>,

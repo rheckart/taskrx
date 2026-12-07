@@ -1233,3 +1233,409 @@ fn ffi_variable_units_consumed_deducts_and_reopens_supply() {
         taskrx_app_free(app);
     }
 }
+
+#[test]
+fn ffi_cycle_and_phased_editing_and_course_completed_lifecycle() {
+    unsafe {
+        let app = taskrx_app_new();
+        assert!(load_scene(app, "day"));
+        let now = snapshot(app)["now_ms"].as_i64().unwrap();
+        let backend = attach_recording(app, LegacySnapshot::default(), now);
+
+        // 1. Add a Cycle medication on Add screen.
+        dispatch(app, json!({ "type": "switch_screen", "screen": "add" }));
+        dispatch(
+            app,
+            json!({ "type": "set_add_field", "field": "name", "value": "Hormone Cycle" }),
+        );
+        dispatch(app, json!({ "type": "set_add_schedule_kind", "kind": "cycle" }));
+        dispatch(
+            app,
+            json!({ "type": "set_add_schedule_field", "field": "start_date", "value": "2026-11-24" }),
+        );
+        dispatch(
+            app,
+            json!({ "type": "set_add_schedule_field", "field": "active_days", "value": "21" }),
+        );
+        dispatch(
+            app,
+            json!({ "type": "set_add_schedule_field", "field": "off_days", "value": "7" }),
+        );
+        dispatch(
+            app,
+            json!({ "type": "set_add_schedule_field", "field": "times", "value": "8:00 AM" }),
+        );
+        dispatch(
+            app,
+            json!({ "type": "set_add_schedule_field", "field": "cycle_dose_units", "value": "2" }),
+        );
+        let before_cycle = snapshot(app);
+        assert_eq!(before_cycle["add"]["can_save"], true);
+        assert_eq!(
+            before_cycle["add"]["schedule"]["reading_text"],
+            "21d on / 7d off at 8:00 AM · 2 units · from Nov 24, 2026"
+        );
+        dispatch(app, json!({ "type": "save_add" }));
+        assert_eq!(snapshot(app)["toast"]["text"], "Hormone Cycle added");
+
+        // 2. Add a Phased medication with a rest stage + remove_phase action.
+        dispatch(app, json!({ "type": "switch_screen", "screen": "add" }));
+        dispatch(
+            app,
+            json!({ "type": "set_add_field", "field": "name", "value": "Prednisone Taper" }),
+        );
+        dispatch(app, json!({ "type": "set_add_schedule_kind", "kind": "phased" }));
+        dispatch(
+            app,
+            json!({ "type": "set_add_schedule_field", "field": "start_date", "value": "2026-11-24" }),
+        );
+        dispatch(
+            app,
+            json!({ "type": "set_phase_field", "target": "add", "index": 0, "field": "duration_days", "value": "5" }),
+        );
+        dispatch(
+            app,
+            json!({ "type": "set_phase_field", "target": "add", "index": 0, "field": "times", "value": "9:00 AM" }),
+        );
+        dispatch(
+            app,
+            json!({ "type": "set_phase_field", "target": "add", "index": 0, "field": "dose_units", "value": "3" }),
+        );
+        dispatch(app, json!({ "type": "add_phase", "target": "add" }));
+        dispatch(
+            app,
+            json!({ "type": "set_phase_field", "target": "add", "index": 1, "field": "duration_days", "value": "2" }),
+        );
+        dispatch(
+            app,
+            json!({ "type": "set_phase_field", "target": "add", "index": 1, "field": "times", "value": "" }),
+        );
+        dispatch(app, json!({ "type": "add_phase", "target": "add" }));
+        dispatch(
+            app,
+            json!({ "type": "set_phase_field", "target": "add", "index": 2, "field": "duration_days", "value": "4" }),
+        );
+        dispatch(
+            app,
+            json!({ "type": "set_phase_field", "target": "add", "index": 2, "field": "dose_units", "value": "1" }),
+        );
+        // Remove the extra rest stage, then verify 2 stages remain.
+        dispatch(app, json!({ "type": "remove_phase", "target": "add", "index": 1 }));
+        let before_phased = snapshot(app);
+        assert_eq!(before_phased["add"]["schedule"]["phases"].as_array().unwrap().len(), 2);
+        assert_eq!(before_phased["add"]["can_save"], true);
+        dispatch(app, json!({ "type": "save_add" }));
+        assert_eq!(snapshot(app)["toast"]["text"], "Prednisone Taper added");
+
+        // Both Cycle and Phased appear under Reminders -> Medications -> Recurring filter.
+        dispatch(app, json!({ "type": "switch_screen", "screen": "reminders" }));
+        dispatch(app, json!({ "type": "set_reminders_filter", "filter": "recurring" }));
+        let rem_names: Vec<String> = snapshot(app)["reminders"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["name"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(rem_names, vec!["Hormone Cycle", "Prednisone Taper"]);
+
+        // Edit Prednisone Taper and confirm phase stages round-trip into editor.
+        let pred_id = snapshot(app)["reminders"]["items"][1]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        dispatch(
+            app,
+            json!({ "type": "toggle_edit_reminder", "reminder_id": pred_id }),
+        );
+        let edit_snap = snapshot(app);
+        assert_eq!(edit_snap["reminders"]["editing"]["schedule"]["kind"], "phased");
+        assert_eq!(
+            edit_snap["reminders"]["editing"]["schedule"]["phases"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            edit_snap["reminders"]["editing"]["schedule"]["phases"][0]["dose_units"],
+            "3"
+        );
+        assert_eq!(
+            edit_snap["reminders"]["editing"]["schedule"]["phases"][1]["duration_days"],
+            "4"
+        );
+        let _ = backend.take_writes();
+
+        // 3. CourseCompleted snapshot state: finished Phased emits course_completed + Stop only,
+        // while a Phased course with a future live override remains active.
+        let seed_finished = LegacySnapshot {
+            reminders: vec![
+                LegacyReminder {
+                    id: "p_done".into(),
+                    user_id: "user_scene".into(),
+                    kind: ReminderKind::Medication,
+                    name: "Finished Taper".into(),
+                    rxcui: None,
+                    dosage: None,
+                    instructions: None,
+                    schedule: ScheduleTimes::Phased {
+                        anchor_date: "2026-11-01".into(),
+                        phases: vec![taskrx_core::domain::PhaseRule {
+                            duration_days: 5,
+                            times: vec!["09:00".into()],
+                            dose_units: Some(2.0),
+                        }],
+                    },
+                    priority: Priority::Normal,
+                    tags: Vec::new(),
+                    pills_remaining: None,
+                    pills_per_dose: None,
+                    refill_reminder_days: None,
+                    caregiver_ids: Vec::new(),
+                    active: true,
+                    created_at: now - 30 * 86_400_000,
+                    updated_at: now - 30 * 86_400_000,
+                    pauses: Vec::new(),
+                    overrides: Vec::new(),
+                    notice_rules: Vec::new(),
+                },
+                LegacyReminder {
+                    id: "p_override".into(),
+                    user_id: "user_scene".into(),
+                    kind: ReminderKind::Medication,
+                    name: "Moved Final Dose".into(),
+                    rxcui: None,
+                    dosage: None,
+                    instructions: None,
+                    schedule: ScheduleTimes::Phased {
+                        anchor_date: "2026-11-01".into(),
+                        phases: vec![taskrx_core::domain::PhaseRule {
+                            duration_days: 5,
+                            times: vec!["09:00".into()],
+                            dose_units: Some(2.0),
+                        }],
+                    },
+                    priority: Priority::Normal,
+                    tags: Vec::new(),
+                    pills_remaining: None,
+                    pills_per_dose: None,
+                    refill_reminder_days: None,
+                    caregiver_ids: Vec::new(),
+                    active: true,
+                    created_at: now - 30 * 86_400_000,
+                    updated_at: now - 30 * 86_400_000,
+                    pauses: Vec::new(),
+                    overrides: vec![taskrx_core::domain::OccurrenceOverride {
+                        from: "2026-11-05T09:00[America/New_York]"
+                            .parse::<jiff::Zoned>()
+                            .unwrap()
+                            .timestamp()
+                            .as_millisecond(),
+                        to: now + 86_400_000,
+                        notice_id: None,
+                    }],
+                    notice_rules: Vec::new(),
+                },
+            ],
+            ..LegacySnapshot::default()
+        };
+        let _backend2 = attach_recording(app, seed_finished, now);
+        dispatch(app, json!({ "type": "set_reminders_filter", "filter": "all" }));
+        let lifecycle_snap = snapshot(app);
+        let items = lifecycle_snap["reminders"]["items"].as_array().unwrap();
+        let done_item = items.iter().find(|r| r["id"] == "p_done").unwrap();
+        assert_eq!(done_item["phase"], "course_completed");
+        assert_eq!(done_item["phase_text"], "Course completed");
+        let done_actions: Vec<&str> = done_item["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["action"].as_str().unwrap())
+            .collect();
+        assert_eq!(done_actions, vec!["stop"]);
+
+        let override_item = items.iter().find(|r| r["id"] == "p_override").unwrap();
+        assert_eq!(override_item["phase"], "active");
+
+        // Attempting to pause a course-completed reminder is refused.
+        dispatch(app, json!({ "type": "pause", "reminder_id": "p_done" }));
+        assert_eq!(snapshot(app)["toast"]["failed"], true);
+
+        taskrx_app_free(app);
+    }
+}
+
+#[test]
+fn ffi_supply_check_and_custom_dose_override_surface_correctly() {
+    unsafe {
+        let app = taskrx_app_new();
+        assert!(load_scene(app, "day"));
+        let now = snapshot(app)["now_ms"].as_i64().unwrap();
+        let scheduled = now - 1_800_000;
+        let zone = jiff::tz::TimeZone::get("America/New_York").unwrap();
+        let z = jiff::Timestamp::from_millisecond(scheduled)
+            .unwrap()
+            .to_zoned(zone);
+        let sched_clock = format!("{:02}:{:02}", z.hour(), z.minute());
+        let anchor_date = z.date().to_string();
+
+        let make_med = |id: &str, name: &str, schedule: ScheduleTimes, rem: Option<f64>, per_dose: Option<f64>| {
+            LegacyReminder {
+                id: id.into(),
+                user_id: "user_scene".into(),
+                kind: ReminderKind::Medication,
+                name: name.into(),
+                rxcui: None,
+                dosage: Some("10mg".into()),
+                instructions: None,
+                schedule,
+                priority: Priority::Normal,
+                tags: Vec::new(),
+                pills_remaining: rem,
+                pills_per_dose: per_dose,
+                refill_reminder_days: Some(7),
+                caregiver_ids: Vec::new(),
+                active: true,
+                created_at: now - 86_400_000,
+                updated_at: now - 86_400_000,
+                pauses: Vec::new(),
+                overrides: Vec::new(),
+                notice_rules: Vec::new(),
+            }
+        };
+
+        let seed = LegacySnapshot {
+            reminders: vec![
+                make_med(
+                    "m_taper",
+                    "Prednisone",
+                    ScheduleTimes::Phased {
+                        anchor_date,
+                        phases: vec![taskrx_core::domain::PhaseRule {
+                            duration_days: 5,
+                            times: vec![sched_clock.clone()],
+                            dose_units: Some(3.0),
+                        }],
+                    },
+                    Some(10.0),
+                    Some(1.0),
+                ),
+                make_med(
+                    "m_daily",
+                    "Aspirin",
+                    ScheduleTimes::Daily {
+                        times: vec![sched_clock],
+                    },
+                    Some(30.0),
+                    Some(2.0),
+                ),
+                make_med(
+                    "m_untracked",
+                    "Vitamin C",
+                    ScheduleTimes::Daily {
+                        times: vec!["22:00".into()],
+                    },
+                    None,
+                    Some(1.0),
+                ),
+            ],
+            ..LegacySnapshot::default()
+        };
+        let _backend = attach_recording(app, seed, now);
+
+        // 1. Today rows surface scheduled dose_units when it differs from pills_per_dose.
+        let today_snap = snapshot(app);
+        let meds = today_snap["today"]["medications"].as_array().unwrap();
+        let taper_row = meds.iter().find(|r| r["reminder_id"] == "m_taper").unwrap();
+        assert_eq!(taper_row["dose_units"], 3.0);
+        assert_eq!(taper_row["dose_text"], "Dose: 3 units");
+
+        let daily_row = meds.iter().find(|r| r["reminder_id"] == "m_daily").unwrap();
+        assert_eq!(daily_row["dose_units"], 2.0);
+        assert!(daily_row["dose_text"].is_null());
+
+        // Invalid custom units_consumed is refused with error toast.
+        dispatch(
+            app,
+            json!({
+                "type": "answer",
+                "reminder_id": "m_daily",
+                "scheduled_time_ms": scheduled,
+                "action": "take",
+                "units_consumed": -1.0
+            }),
+        );
+        assert_eq!(snapshot(app)["toast"]["failed"], true);
+
+        // Custom dose override freezes explicit 1.5 instead of 2.0 and surfaces on completed row.
+        dispatch(
+            app,
+            json!({
+                "type": "answer",
+                "reminder_id": "m_daily",
+                "scheduled_time_ms": scheduled,
+                "action": "take",
+                "units_consumed": 1.5
+            }),
+        );
+        assert_eq!(snapshot(app)["toast"]["text"], "Aspirin taken (1.5 units)");
+
+        // 1-click Take on Phased row freezes scheduled_dose_units_at (3.0) rather than pills_per_dose (1.0).
+        dispatch(
+            app,
+            json!({
+                "type": "answer",
+                "reminder_id": "m_taper",
+                "scheduled_time_ms": scheduled,
+                "action": "take"
+            }),
+        );
+        assert_eq!(snapshot(app)["toast"]["text"], "Prednisone taken");
+
+        dispatch(app, json!({ "type": "toggle_hide_done" }));
+        let done_snap = snapshot(app);
+        let done_meds = done_snap["today"]["medications"].as_array().unwrap();
+        let done_daily = done_meds.iter().find(|r| r["reminder_id"] == "m_daily").unwrap();
+        assert_eq!(done_daily["units_consumed"], 1.5);
+        assert_eq!(done_daily["dose_text"], "1.5 units taken");
+
+        let done_taper = done_meds.iter().find(|r| r["reminder_id"] == "m_taper").unwrap();
+        assert_eq!(done_taper["units_consumed"], 3.0);
+        assert_eq!(done_taper["dose_text"], "3 units taken");
+
+        // 2. Supply check on Reminders -> Medications tab.
+        dispatch(app, json!({ "type": "switch_screen", "screen": "reminders" }));
+        assert_eq!(snapshot(app)["reminders"]["supply_check"]["open"], false);
+        dispatch(app, json!({ "type": "toggle_supply_check" }));
+        dispatch(app, json!({ "type": "set_supply_check_days", "days": "14" }));
+
+        let sc_snap = snapshot(app);
+        let sc = &sc_snap["reminders"]["supply_check"];
+        assert_eq!(sc["open"], true);
+        assert_eq!(sc["days"], 14);
+        assert_eq!(sc["days_valid"], true);
+        let sc_items = sc["items"].as_array().unwrap();
+        assert_eq!(sc_items.len(), 3);
+
+        // Sorted alphabetically: Aspirin (28.5 remaining, 28 needed -> Enough),
+        // Prednisone (7 remaining, 12 needed -> Short 5),
+        // Vitamin C (untracked -> Not tracked).
+        assert_eq!(sc_items[0]["name"], "Aspirin");
+        assert_eq!(sc_items[0]["status_text"], "Enough");
+        assert_eq!(sc_items[1]["name"], "Prednisone");
+        assert_eq!(sc_items[1]["occurrence_count"], 4);
+        assert_eq!(sc_items[1]["units_needed"], 12.0);
+        assert_eq!(sc_items[1]["status_text"], "Short 5");
+        assert_eq!(sc_items[2]["name"], "Vitamin C");
+        assert_eq!(sc_items[2]["status_text"], "Not tracked");
+
+        // Invalid custom days surfaces error_text and empties items.
+        dispatch(app, json!({ "type": "set_supply_check_days", "days": "0" }));
+        let bad_sc = snapshot(app);
+        assert_eq!(bad_sc["reminders"]["supply_check"]["days_valid"], false);
+        assert!(bad_sc["reminders"]["supply_check"]["error_text"].is_string());
+        assert!(bad_sc["reminders"]["supply_check"]["items"].as_array().unwrap().is_empty());
+
+        taskrx_app_free(app);
+    }
+}

@@ -8,6 +8,7 @@ ColumnLayout {
     property var today: ({})
     property var badges: ({})
     property bool connected: false
+    property string customDoseKey: ""
 
     signal rescheduleRequested(var row)
 
@@ -242,9 +243,32 @@ ColumnLayout {
                 }
 
                 CardRow {
+                    id: scheduledCard
                     objectName: "scheduledMedCard"
                     highlighted: !!medRow.is_next
                     Layout.fillWidth: true
+
+                    function parsedCustomUnits() {
+                        const raw = customDoseInput.text.trim()
+                        if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(raw))
+                            return NaN
+                        const val = Number(raw)
+                        return (Number.isFinite(val) && val > 0) ? val : NaN
+                    }
+
+                    function submitCustomDose() {
+                        const units = scheduledCard.parsedCustomUnits()
+                        if (Number.isFinite(units)) {
+                            root.customDoseKey = ""
+                            bridge.dispatch({
+                                type: "answer",
+                                reminder_id: medRow.reminder_id,
+                                scheduled_time_ms: medRow.scheduled_time_ms,
+                                action: "take",
+                                units_consumed: units
+                            })
+                        }
+                    }
 
                     RowLayout {
                         Layout.fillWidth: true
@@ -276,6 +300,16 @@ ColumnLayout {
                                 color: theme.textSecondary
                                 elide: Text.ElideRight
                             }
+                            Label {
+                                objectName: "medDoseText"
+                                visible: !!(medRow.dose_text && medRow.dose_text.length > 0)
+                                Layout.fillWidth: true
+                                text: medRow.dose_text || ""
+                                font.pixelSize: 12
+                                font.bold: medRow.status === "completed"
+                                color: medRow.status === "completed" ? theme.success : theme.accent
+                                elide: Text.ElideRight
+                            }
                         }
 
                         Label {
@@ -303,34 +337,60 @@ ColumnLayout {
                             visible: !medRow.in_flight && !!medRow.answerable
                             primary: true
                             text: medRow.take_label || "Take"
-                            onClicked: bridge.dispatch({
-                                type: "answer",
-                                reminder_id: medRow.reminder_id,
-                                scheduled_time_ms: medRow.scheduled_time_ms,
-                                action: "take"
-                            })
+                            onClicked: {
+                                if (root.customDoseKey === medRow.key)
+                                    root.customDoseKey = ""
+                                bridge.dispatch({
+                                    type: "answer",
+                                    reminder_id: medRow.reminder_id,
+                                    scheduled_time_ms: medRow.scheduled_time_ms,
+                                    action: "take"
+                                })
+                            }
+                        }
+
+                        StyledButton {
+                            visible: !medRow.in_flight && !!medRow.answerable
+                            compact: true
+                            text: "Dose…"
+                            onClicked: {
+                                if (root.customDoseKey === medRow.key) {
+                                    root.customDoseKey = ""
+                                } else {
+                                    customDoseInput.text = root.isSet(medRow.dose_units) ? String(medRow.dose_units) : ""
+                                    root.customDoseKey = medRow.key
+                                }
+                            }
                         }
 
                         StyledButton {
                             visible: !medRow.in_flight && !!medRow.answerable
                             text: "Snooze"
-                            onClicked: bridge.dispatch({
-                                type: "answer",
-                                reminder_id: medRow.reminder_id,
-                                scheduled_time_ms: medRow.scheduled_time_ms,
-                                action: "snooze"
-                            })
+                            onClicked: {
+                                if (root.customDoseKey === medRow.key)
+                                    root.customDoseKey = ""
+                                bridge.dispatch({
+                                    type: "answer",
+                                    reminder_id: medRow.reminder_id,
+                                    scheduled_time_ms: medRow.scheduled_time_ms,
+                                    action: "snooze"
+                                })
+                            }
                         }
 
                         StyledButton {
                             visible: !medRow.in_flight && !!medRow.answerable
                             text: "Skip"
-                            onClicked: bridge.dispatch({
-                                type: "answer",
-                                reminder_id: medRow.reminder_id,
-                                scheduled_time_ms: medRow.scheduled_time_ms,
-                                action: "skip"
-                            })
+                            onClicked: {
+                                if (root.customDoseKey === medRow.key)
+                                    root.customDoseKey = ""
+                                bridge.dispatch({
+                                    type: "answer",
+                                    reminder_id: medRow.reminder_id,
+                                    scheduled_time_ms: medRow.scheduled_time_ms,
+                                    action: "skip"
+                                })
+                            }
                         }
 
                         StyledButton {
@@ -343,6 +403,46 @@ ColumnLayout {
                                 action: "reopen"
                             })
                         }
+                    }
+
+                    RowLayout {
+                        id: customDoseRow
+                        visible: !medRow.in_flight && !!medRow.answerable && root.customDoseKey === medRow.key
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        Item { Layout.preferredWidth: 64 }
+
+                        Label {
+                            text: "Units taken:"
+                            font.pixelSize: 12
+                            color: theme.textSecondary
+                        }
+
+                        StyledTextField {
+                            id: customDoseInput
+                            objectName: customDoseRow.visible ? "customDoseInput" : ""
+                            Layout.preferredWidth: 96
+                            hint: "e.g. 1.5"
+                            onAccepted: scheduledCard.submitCustomDose()
+                        }
+
+                        StyledButton {
+                            objectName: customDoseRow.visible ? "takeCustomDoseButton" : ""
+                            primary: true
+                            compact: true
+                            text: "Log dose"
+                            enabled: Number.isFinite(scheduledCard.parsedCustomUnits())
+                            onClicked: scheduledCard.submitCustomDose()
+                        }
+
+                        StyledButton {
+                            compact: true
+                            text: "Cancel"
+                            onClicked: root.customDoseKey = ""
+                        }
+
+                        Item { Layout.fillWidth: true }
                     }
                 }
             }
