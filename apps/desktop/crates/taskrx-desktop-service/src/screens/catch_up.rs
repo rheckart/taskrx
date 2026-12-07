@@ -126,6 +126,7 @@ mod tests {
                     snoozed_until: None,
                     snooze_count: 0,
                     notes: None,
+                    units_consumed: None,
                     created_at: 1,
                     updated_at: 2,
                 }],
@@ -164,6 +165,7 @@ mod tests {
             snoozed_until: None,
             snooze_count: 0,
             notes: None,
+            units_consumed: None,
             created_at: 1,
             updated_at: updated,
         };

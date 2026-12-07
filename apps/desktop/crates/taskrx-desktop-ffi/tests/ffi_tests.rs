@@ -1122,3 +1122,114 @@ fn reminders_tabs_and_schedule_filters_hide_one_time_tasks_by_default() {
         taskrx_app_free(app);
     }
 }
+
+#[test]
+fn ffi_variable_units_consumed_deducts_and_reopens_supply() {
+    unsafe {
+        let app = taskrx_app_new();
+        assert!(load_scene(app, "day"));
+        let now = snapshot(app)["now_ms"].as_i64().unwrap();
+        let scheduled = now - 1_800_000;
+
+        let make_med = |id: &str, name: &str, schedule: ScheduleTimes, remaining: f64, per_dose: f64| {
+            LegacyReminder {
+                id: id.into(),
+                user_id: "user_scene".into(),
+                kind: ReminderKind::Medication,
+                name: name.into(),
+                rxcui: None,
+                dosage: Some("10mg".into()),
+                instructions: None,
+                schedule,
+                priority: Priority::Normal,
+                tags: Vec::new(),
+                pills_remaining: Some(remaining),
+                pills_per_dose: Some(per_dose),
+                refill_reminder_days: Some(7),
+                caregiver_ids: Vec::new(),
+                active: true,
+                created_at: now - 86_400_000,
+                updated_at: now - 86_400_000,
+                pauses: Vec::new(),
+                overrides: Vec::new(),
+                notice_rules: Vec::new(),
+            }
+        };
+
+        let sched_clock = {
+            let z = jiff::Timestamp::from_millisecond(scheduled)
+                .unwrap()
+                .to_zoned(jiff::tz::TimeZone::get("America/New_York").unwrap());
+            format!("{:02}:{:02}", z.hour(), z.minute())
+        };
+
+        let seed = LegacySnapshot {
+            reminders: vec![
+                make_med(
+                    "m_sched",
+                    "Prednisone",
+                    ScheduleTimes::Daily {
+                        times: vec![sched_clock],
+                    },
+                    10.0,
+                    2.5,
+                ),
+                make_med(
+                    "m_prn",
+                    "Ibuprofen",
+                    ScheduleTimes::AsNeeded {
+                        min_gap_minutes: 240,
+                        max_per_24h: Some(4),
+                    },
+                    6.0,
+                    1.5,
+                ),
+            ],
+            ..LegacySnapshot::default()
+        };
+        let backend = attach_recording(app, seed, now);
+
+        // Take scheduled dose -> deducts 2.5 (remaining = 7.5).
+        dispatch(
+            app,
+            json!({
+                "type": "answer",
+                "reminder_id": "m_sched",
+                "scheduled_time_ms": scheduled,
+                "action": "take"
+            }),
+        );
+        let data = taskrx_desktop_service::data::Data::from_store(&backend.inner.store, "user_scene").unwrap();
+        assert_eq!(data.reminder("m_sched").unwrap().pills_remaining, Some(7.5));
+        assert_eq!(data.instances.len(), 1);
+        assert_eq!(data.instances[0].units_consumed, Some(2.5));
+
+        // Reopen scheduled dose -> refunds 2.5 (remaining = 10.0).
+        dispatch(
+            app,
+            json!({
+                "type": "answer",
+                "reminder_id": "m_sched",
+                "scheduled_time_ms": scheduled,
+                "action": "reopen"
+            }),
+        );
+        let data = taskrx_desktop_service::data::Data::from_store(&backend.inner.store, "user_scene").unwrap();
+        assert_eq!(data.reminder("m_sched").unwrap().pills_remaining, Some(10.0));
+        assert_eq!(data.instances[0].units_consumed, None);
+
+        // Take as-needed dose -> deducts 1.5 (remaining = 4.5); undo_recent refunds 1.5 (remaining = 6.0).
+        dispatch(app, json!({ "type": "take_as_needed", "reminder_id": "m_prn" }));
+        let data = taskrx_desktop_service::data::Data::from_store(&backend.inner.store, "user_scene").unwrap();
+        assert_eq!(data.reminder("m_prn").unwrap().pills_remaining, Some(4.5));
+
+        dispatch(
+            app,
+            json!({ "type": "undo_recent", "reminder_id": "m_prn", "source": "as_needed" }),
+        );
+        let data = taskrx_desktop_service::data::Data::from_store(&backend.inner.store, "user_scene").unwrap();
+        assert_eq!(data.reminder("m_prn").unwrap().pills_remaining, Some(6.0));
+
+        taskrx_app_free(app);
+    }
+}
