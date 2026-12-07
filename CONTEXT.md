@@ -10,8 +10,17 @@ same kind of commitment, seen in one place.
 
 **Reminder**:
 Something the user has committed to doing, together with the rule for when it
-comes due. The single top-level thing this app manages.
+comes due. The single top-level thing this app manages. Every Reminder belongs
+to one immutable Profile.
 _Avoid_: Item, Entry, Todo
+
+**Profile**:
+The person (such as a child, elder, or pet) whose commitment a Reminder is,
+separate from the account that owns the encrypted store and sync stream.
+Single-person accounts use the default `"self"` Profile silently. A Reminder
+Instance inherits its Profile from its Reminder rather than carrying a separate
+copy.
+_Avoid_: Account, User, Patient, Dependent, Workspace
 
 **Kind**:
 Whether a Reminder is a medication or a task. An axis on a Reminder, never a
@@ -31,14 +40,46 @@ _Avoid_: Todo, Chore, Activity
 
 **Schedule**:
 The rule that determines when a Reminder comes due. Either recurring (daily,
-weekly, monthly, or every N hours), a single moment, or absent.
+weekly, monthly, every N hours, or a Cycle), a finite Phased Regimen, a single
+moment, or absent, resolved against the Reminder's timezone policy.
 _Avoid_: Recurrence, Frequency, Timing
+
+**Cycle**:
+A repeating Schedule of active days and rest days anchored to a civil calendar
+date (e.g., 21 days on, 7 days off).
+_Avoid_: Loop, Custom recurrence, Period (Period is for Adherence or Grace Period)
+
+**Phased Regimen**:
+A finite Schedule of ordered stages anchored to a civil start date, each with
+its own duration, times, and optional Occurrence Dose. When the final stage ends,
+its derived phase becomes Course Completed rather than generating Missed
+verdicts.
+_Avoid_: Taper plan (too narrow), Protocol, Prescription
 
 **Occurrence**:
 A single moment at which a Reminder comes due, derived from its Schedule. An
 Occurrence is computed, never stored — it has no identity of its own and no
 record that it happened.
 _Avoid_: Event, Slot, Due date
+
+**Occurrence Dose**:
+The unit quantity carried by a single computed Occurrence (derived from the
+Schedule or the Reminder's Dose), and frozen as consumed on the Reminder Instance
+when Completed so later edits to the Reminder never rewrite history.
+_Avoid_: Actual dose, Prescription strength, Titration
+
+**Spacing Rule**:
+A user-declared minimum time gap between two Reminders in the same Profile. It
+splits shared batches automatically and reports wait state without making any
+clinical claim.
+_Avoid_: Drug interaction, Conflict check, Contraindication, Warning
+
+**Plan**:
+A named anchor moment for one Profile that generates Proposals for a coordinated
+set of Reminders. External Notices still never move Medications, and nothing
+inside a Plan changes a Reminder until the person approves the Proposal; Schedule
+evaluation remains single-Reminder pure.
+_Avoid_: Care plan, Protocol, Template, Auto-schedule
 
 **Reminder Instance**:
 The record of what the user did about one Occurrence. Distinct from the
@@ -140,13 +181,15 @@ _Avoid_: Priority, Level, Class
 ### Health
 
 **Adherence**:
-The proportion of a person's medication commitments they actually met, over a
-period. A medication concept only — tasks never contribute to it.
+The proportion of a Profile's medication commitments they actually met, over a
+period. A medication concept only — tasks never contribute to it, and Adherence
+never blends across Profiles.
 _Avoid_: Compliance, Streak, Score
 
 **Refill**:
-The point at which a medication's remaining supply will run out, and the
-Reminder raised to act before it does.
+The point at which a medication's remaining supply will run out (walking its
+scheduled Occurrence Doses), and the Refill Reminder raised for that Profile to
+act before it does.
 _Avoid_: Restock, Reorder
 
 **Caregiver**:
@@ -164,6 +207,8 @@ or did not. Two classes are out on principle, not for want of time:
 
 - **Adjudication.** Interaction checking, dose advice, "is this safe" — the app reports what
   happened; it does not decide what should. A log that warns is making a clinical claim.
+  As-needed limits and Spacing Rules are strictly user-declared timing rules, never
+  clinical warnings.
 - **Clinical measurement.** Vitals, symptoms, mood, side effects — accumulating readings
   turns the store into a record and the product into someone else's category.
 
