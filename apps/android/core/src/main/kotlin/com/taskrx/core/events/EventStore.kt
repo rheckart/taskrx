@@ -10,7 +10,6 @@ import com.taskrx.core.domain.WatchedSource
 import com.taskrx.core.internal.ffiCall
 import com.taskrx.core.internal.toDomain
 import com.taskrx.core.internal.toFfi
-import uniffi.taskrx_core.FfiAnswerOccurrenceInput
 import uniffi.taskrx_core.FfiEventStore
 import uniffi.taskrx_core.ImportReport as FfiImportReport
 import uniffi.taskrx_core.IngestReport as FfiIngestReport
@@ -55,6 +54,7 @@ data class AnswerOccurrenceInput(
     val notes: String?,
     val createdAt: Long,
     val updatedAt: Long,
+    val unitsConsumed: Double? = null,
 )
 
 /** Recovery key and sealed-notice envelope helpers backed by `taskrx_core`. */
@@ -102,22 +102,6 @@ private fun FfiIngestReport.toDomain(): EventIngestReport =
         duplicates = duplicates,
         rejected = rejected,
         highestServerSeq = highestServerSeq,
-    )
-
-private fun AnswerOccurrenceInput.toFfi(): FfiAnswerOccurrenceInput =
-    FfiAnswerOccurrenceInput(
-        instanceId = instanceId,
-        reminderId = reminderId,
-        userId = userId,
-        reminderKind = reminderKind.toFfi(),
-        scheduledTime = scheduledTime,
-        status = status.toFfi(),
-        completedAt = completedAt,
-        snoozedUntil = snoozedUntil,
-        snoozeCountDelta = snoozeCountDelta,
-        notes = notes,
-        createdAt = createdAt,
-        updatedAt = updatedAt,
     )
 
 /**

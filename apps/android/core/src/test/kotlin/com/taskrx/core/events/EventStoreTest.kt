@@ -276,4 +276,141 @@ class EventStoreTest {
 
         tmpDir.toFile().deleteRecursively()
     }
+
+    @Test
+    fun `variable unitsConsumed PN-counter, timestamp edit preservation, reanchoring, and reopen`() {
+        val key = RecoveryKeys.generate()
+        EventStore.openInMemory(key, "dev-a").use { storeA ->
+            EventStore.openInMemory(key, "dev-b").use { storeB ->
+                val med =
+                    createReminder(
+                        id = "med-v",
+                        userId = "u1",
+                        kind = ReminderKind.Medication,
+                        name = "Prednisone",
+                        dosage = "5mg",
+                        schedule = dailyTimes(listOf("09:00")),
+                        pillsRemaining = 20.0,
+                        pillsPerDose = 1.0,
+                        refillReminderDays = 7,
+                        createdAt = 1_000L,
+                        updatedAt = 1_000L,
+                    )
+                storeA.createReminder(med, null, 1_000L)
+
+                val legacyInstId = instanceIdFor("med-v", 10_000L)
+                val varInstId = instanceIdFor("med-v", 20_000L)
+                storeA.answerOccurrence(
+                    AnswerOccurrenceInput(
+                        instanceId = legacyInstId,
+                        reminderId = "med-v",
+                        userId = "u1",
+                        reminderKind = ReminderKind.Medication,
+                        scheduledTime = 10_000L,
+                        status = InstanceStatus.Completed,
+                        completedAt = 10_100L,
+                        snoozedUntil = null,
+                        snoozeCountDelta = 0,
+                        notes = null,
+                        createdAt = 10_000L,
+                        updatedAt = 10_100L,
+                    ),
+                    10_100L,
+                )
+                storeA.answerOccurrence(
+                    AnswerOccurrenceInput(
+                        instanceId = varInstId,
+                        reminderId = "med-v",
+                        userId = "u1",
+                        reminderKind = ReminderKind.Medication,
+                        scheduledTime = 20_000L,
+                        status = InstanceStatus.Completed,
+                        completedAt = 20_100L,
+                        snoozedUntil = null,
+                        snoozeCountDelta = 0,
+                        notes = null,
+                        createdAt = 20_000L,
+                        updatedAt = 20_100L,
+                        unitsConsumed = 2.5,
+                    ),
+                    20_100L,
+                )
+                // Changing completedAt with unitsConsumed = null preserves frozen 2.5
+                storeA.answerOccurrence(
+                    AnswerOccurrenceInput(
+                        instanceId = varInstId,
+                        reminderId = "med-v",
+                        userId = "u1",
+                        reminderKind = ReminderKind.Medication,
+                        scheduledTime = 20_000L,
+                        status = InstanceStatus.Completed,
+                        completedAt = 20_200L,
+                        snoozedUntil = null,
+                        snoozeCountDelta = 0,
+                        notes = null,
+                        createdAt = 20_000L,
+                        updatedAt = 20_200L,
+                    ),
+                    20_200L,
+                )
+                assertNull(storeA.getInstance(legacyInstId)?.unitsConsumed)
+                assertEquals(2.5, storeA.getInstance(varInstId)?.unitsConsumed)
+
+                // Updating pillsPerDose to 2.0 affects legacy (null) dose only; frozen 2.5 stays 2.5 -> 20 - 4.5 = 15.5
+                storeA.updateReminderPatchJson(
+                    "med-v",
+                    """{"pillsPerDose":{"op":"set","value":2.0}}""",
+                    21_000L,
+                    21_000L,
+                )
+                assertEquals(15.5, storeA.getReminder("med-v")?.pillsRemaining)
+
+                // SupplySet re-anchoring to 0.3 + three 0.1 doses -> exact 0.0 (float dust cleaned)
+                storeA.setSupply("med-v", 0.3, 30_000L, 30_000L)
+                val postIds =
+                    (0L until 3L).map { k ->
+                        val sched = 40_000L + k * 1_000L
+                        val iid = instanceIdFor("med-v", sched)
+                        storeA.answerOccurrence(
+                            AnswerOccurrenceInput(
+                                instanceId = iid,
+                                reminderId = "med-v",
+                                userId = "u1",
+                                reminderKind = ReminderKind.Medication,
+                                scheduledTime = sched,
+                                status = InstanceStatus.Completed,
+                                completedAt = sched + 50L,
+                                snoozedUntil = null,
+                                snoozeCountDelta = 0,
+                                notes = null,
+                                createdAt = sched,
+                                updatedAt = sched + 50L,
+                                unitsConsumed = 0.1,
+                            ),
+                            sched + 50L,
+                        )
+                        iid
+                    }
+                assertEquals(0.0, storeA.getReminder("med-v")?.pillsRemaining)
+
+                // Reopening pre-anchor variable dose must not change post-anchor supply
+                storeA.reopenOccurrence(varInstId, 50_000L, 50_000L)
+                assertNull(storeA.getInstance(varInstId)?.unitsConsumed)
+                assertEquals(0.0, storeA.getReminder("med-v")?.pillsRemaining)
+
+                // Reopening post-anchor dose refunds exact 0.1 and clears unitsConsumed
+                storeA.reopenOccurrence(postIds[0], 51_000L, 51_000L)
+                assertNull(storeA.getInstance(postIds[0])?.unitsConsumed)
+                assertEquals(0.1, storeA.getReminder("med-v")?.pillsRemaining)
+
+                // Sync to peer store B and confirm identical projection
+                storeB.ingestRemoteEventsJson(storeA.pendingEventsJson())
+                assertEquals(storeA.getReminder("med-v"), storeB.getReminder("med-v"))
+                assertEquals(
+                    storeA.listInstances("u1", "med-v", null, null, null, null),
+                    storeB.listInstances("u1", "med-v", null, null, null, null),
+                )
+            }
+        }
+    }
 }

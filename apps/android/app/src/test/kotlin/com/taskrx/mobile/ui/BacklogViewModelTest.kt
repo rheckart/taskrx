@@ -147,4 +147,21 @@ class BacklogViewModelTest {
             assertNotNull(vm.state.value.error)
             assertFalse(vm.state.value.loading)
         }
+
+    @Test
+    fun `completing a backlog medication records pillsPerDose onto unitsConsumed and draws supply`() =
+        withUi(NOW) {
+            val med =
+                reminder("med", ReminderKind.Medication, noneTimes(), name = "Ibuprofen") {
+                    it.copy(pillsRemaining = 10.0, pillsPerDose = 1.5)
+                }
+            val vm = BacklogViewModel(container)
+            vm.refresh().join()
+
+            vm.complete(med).join()
+
+            val instance = container.instances.list(InstanceFilter(USER)).single()
+            assertEquals(1.5, instance.unitsConsumed)
+            assertEquals(8.5, container.reminders.get("med")!!.pillsRemaining)
+        }
 }

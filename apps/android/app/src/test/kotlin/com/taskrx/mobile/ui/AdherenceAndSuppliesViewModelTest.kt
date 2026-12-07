@@ -333,8 +333,26 @@ class SuppliesViewModelTest {
             assertEquals(InstanceStatus.Completed, row.status)
             assertEquals(sevenAm - 30 * 60_000, row.scheduledTime)
             assertEquals(row.scheduledTime, row.completedAt)
+            assertEquals(1.0, row.unitsConsumed)
             assertEquals(29.0, vm.state.value.rows.single().medication.pillsRemaining)
             assertEquals("Recorded as taken", container.toaster.current.value?.message)
+        }
+
+    @Test
+    fun `recording a fractional dose records pillsPerDose onto unitsConsumed and draws supply cleanly`() =
+        withUi(sevenAm) {
+            val med = medication(0.3, perDose = 0.1)
+            val vm = recordingVm()
+            vm.refresh().join()
+
+            vm.recordDose(med, 7, 30).join()
+            vm.recordDose(med, 7, 31).join()
+            vm.recordDose(med, 7, 32).join()
+
+            val rows = container.instances.list(InstanceFilter(USER))
+            assertEquals(3, rows.size)
+            assertTrue(rows.all { it.unitsConsumed == 0.1 })
+            assertEquals(0.0, vm.state.value.rows.single().medication.pillsRemaining)
         }
 
     @Test

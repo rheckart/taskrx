@@ -270,6 +270,7 @@ class CreateReminderInstanceTest {
                 notes = "after lunch",
                 createdAt = CREATED_AT,
                 updatedAt = CREATED_AT + 1000,
+                unitsConsumed = 1.5,
             )
 
         assertEquals(InstanceStatus.Snoozed, instance.status)
@@ -277,6 +278,7 @@ class CreateReminderInstanceTest {
         assertEquals(CREATED_AT + 600_000, instance.snoozedUntil)
         assertEquals(2, instance.snoozeCount)
         assertEquals("after lunch", instance.notes)
+        assertEquals(1.5, instance.unitsConsumed)
     }
 }
 

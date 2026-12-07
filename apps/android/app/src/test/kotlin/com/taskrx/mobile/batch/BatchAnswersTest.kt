@@ -2,12 +2,15 @@ package com.taskrx.mobile.batch
 
 import com.taskrx.core.batch.BatchAction
 import com.taskrx.core.domain.InstanceStatus
+import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.dailyTimes
 import com.taskrx.mobile.DAY
 import com.taskrx.mobile.Fixture
 import com.taskrx.mobile.HOUR
 import com.taskrx.mobile.USER
+import com.taskrx.mobile.data.Change
 import com.taskrx.mobile.data.InstanceFilter
+import com.taskrx.mobile.data.UpdateReminderPatch
 import com.taskrx.mobile.ui.withUi
 import java.time.Instant
 import kotlin.test.Test
@@ -196,6 +199,32 @@ class BatchAnswersTest {
 
             assertEquals(3 to 0, result.changed to result.failed)
             assertEquals(listOf("reschedule after a batch failed"), logged)
+        }
+
+    @Test
+    fun `take all records each medication's pillsPerDose onto unitsConsumed and freezes past supply deductions`() =
+        withUi(NINE + 5 * 60_000) {
+            reminder("m1", ReminderKind.Medication, dailyTimes(listOf("09:00")), createdAt = MIDNIGHT - 10 * DAY) {
+                it.copy(pillsRemaining = 10.0, pillsPerDose = 2.5)
+            }
+            reminder("m2", ReminderKind.Medication, dailyTimes(listOf("09:00")), createdAt = MIDNIGHT - 10 * DAY) {
+                it.copy(pillsRemaining = 10.0, pillsPerDose = 0.0)
+            }
+            reminder("t1", ReminderKind.Task, dailyTimes(listOf("09:00")), createdAt = MIDNIGHT - 10 * DAY)
+
+            val result = container.batch.answer(BatchAction.Take, NINE, listOf("m1", "m2", "t1"))
+
+            assertEquals(3 to 0, result.changed to result.failed)
+            val rows = instances().associateBy { it.reminderId }
+            assertEquals(2.5, rows.getValue("m1").unitsConsumed)
+            assertNull(rows.getValue("m2").unitsConsumed)
+            assertNull(rows.getValue("t1").unitsConsumed)
+            assertEquals(7.5, container.reminders.get("m1")!!.pillsRemaining)
+            assertEquals(9.0, container.reminders.get("m2")!!.pillsRemaining)
+
+            // Updating m1's pillsPerDose afterwards does not alter the already-frozen 2.5 deduction.
+            container.reminders.update("m1", UpdateReminderPatch(pillsPerDose = Change.To(1.0)))
+            assertEquals(7.5, container.reminders.get("m1")!!.pillsRemaining)
         }
 
     private fun Fixture.batch(

@@ -322,6 +322,7 @@ class AppContainer(
                                 put("snoozedUntil", i.snoozedUntil)
                                 put("snoozeCount", i.snoozeCount)
                                 put("notes", i.notes)
+                                i.unitsConsumed?.let { put("unitsConsumed", it) }
                                 put("createdAt", i.createdAt)
                                 put("updatedAt", i.updatedAt)
                             },

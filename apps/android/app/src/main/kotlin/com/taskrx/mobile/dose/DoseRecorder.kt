@@ -5,6 +5,7 @@ import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.isAnswerable
 import com.taskrx.mobile.data.CreateReminderInstanceInput
 import com.taskrx.mobile.data.ReminderInstancesRepository
+import com.taskrx.mobile.data.consumedUnitsFor
 import kotlinx.coroutines.CancellationException
 
 /** How recording a dose went. */
@@ -34,7 +35,7 @@ class DoseRecorder(
         val existing = instances.findAnyForOccurrence(user, medication.id, at)
         if (existing != null && !isAnswerable(existing.status)) return RecordResult.AlreadyRecorded
         val instance = existing ?: instances.create(CreateReminderInstanceInput(user, medication.id, medication.kind, at))
-        instances.markCompleted(instance.id, at)
+        instances.markCompleted(instance.id, at, unitsConsumed = consumedUnitsFor(medication))
         rescheduleAfterWrite(user)
         // The row is written and is what syncs; a failure to clear the shade must not read as a failed dose.
         try {

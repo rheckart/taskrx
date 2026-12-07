@@ -12,6 +12,7 @@ import com.taskrx.core.domain.isWellFormedSchedule
 import com.taskrx.mobile.AppContainer
 import com.taskrx.mobile.data.CreateReminderInstanceInput
 import com.taskrx.mobile.data.UpdateReminderPatch
+import com.taskrx.mobile.data.consumedUnitsFor
 import com.taskrx.mobile.ui.components.ToastKind
 import com.taskrx.mobile.ui.components.ToastRequest
 import kotlinx.coroutines.CancellationException
@@ -93,6 +94,7 @@ class BacklogViewModel(private val app: AppContainer) : ViewModel() {
                     scheduledTime = plan.scheduledTime,
                     status = plan.status,
                     completedAt = plan.completedAt,
+                    unitsConsumed = consumedUnitsFor(reminder),
                 ),
             )
         }

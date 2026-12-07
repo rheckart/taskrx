@@ -654,4 +654,28 @@ class AnswerViewModelTest {
             assertEquals(InstanceStatus.Snoozed, row.status)
             assertEquals(now + 15 * 60_000, row.snoozedUntil)
         }
+
+    @Test
+    fun `completing a medication records pillsPerDose onto unitsConsumed and freezes supply deduction`() =
+        withUi(NOW) {
+            reminder("med", ReminderKind.Medication, dailyTimes(listOf("09:00")), createdAt = NOW - 10 * DAY) {
+                it.copy(pillsRemaining = 10.0, pillsPerDose = 2.0)
+            }
+            val vm = vm()
+            vm.load("med", NINE).join()
+
+            vm.complete().join()
+
+            val row = stored().single()
+            assertEquals(2.0, row.unitsConsumed)
+            assertEquals(8.0, container.reminders.get("med")!!.pillsRemaining)
+
+            container.reminders.update(
+                "med",
+                com.taskrx.mobile.data.UpdateReminderPatch(
+                    pillsPerDose = com.taskrx.mobile.data.Change.To(1.0),
+                ),
+            )
+            assertEquals(8.0, container.reminders.get("med")!!.pillsRemaining)
+        }
 }

@@ -6,6 +6,7 @@ import com.taskrx.mobile.data.Clock
 import com.taskrx.mobile.data.CreateReminderInstanceInput
 import com.taskrx.mobile.data.ReminderInstancesRepository
 import com.taskrx.mobile.data.RemindersRepository
+import com.taskrx.mobile.data.consumedUnitsFor
 import com.taskrx.core.snooze.snoozeUntil
 import kotlinx.coroutines.CancellationException
 
@@ -66,7 +67,7 @@ class BatchAnswers(
                     instance = instances.create(CreateReminderInstanceInput(user, reminderId, reminder.kind, scheduledTime))
                 }
                 when (action) {
-                    BatchAction.Take -> instances.markCompleted(instance.id, takenAt ?: now)
+                    BatchAction.Take -> instances.markCompleted(instance.id, takenAt ?: now, unitsConsumed = consumedUnitsFor(reminder))
                     BatchAction.Skip -> instances.markSkipped(instance.id)
                     BatchAction.Snooze -> {
                         instances.markSnoozed(instance.id, snoozeUntil)

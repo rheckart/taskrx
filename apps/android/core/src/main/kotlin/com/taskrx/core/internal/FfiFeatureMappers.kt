@@ -20,6 +20,7 @@ import com.taskrx.core.notifications.TapOutcome
 import com.taskrx.core.notifications.TapTarget
 import com.taskrx.core.notifications.Tier
 import com.taskrx.core.parser.ReminderDraft
+import com.taskrx.core.refill.SupplyNeed
 import com.taskrx.core.schedule.ScheduledOccurrence
 import com.taskrx.core.timeline.TimelineRow
 import java.time.LocalDate
@@ -43,6 +44,7 @@ import uniffi.taskrx_core.RearmCause as FfiRearmCause
 import uniffi.taskrx_core.Reminder as FfiReminder
 import uniffi.taskrx_core.ReminderDraft as FfiReminderDraft
 import uniffi.taskrx_core.ScheduledOccurrence as FfiScheduledOccurrence
+import uniffi.taskrx_core.SupplyNeed as FfiSupplyNeed
 import uniffi.taskrx_core.TapOutcome as FfiTapOutcome
 import uniffi.taskrx_core.TapTarget as FfiTapTarget
 import uniffi.taskrx_core.Tier as FfiTier
@@ -64,6 +66,28 @@ internal fun FfiScheduledOccurrence.toDomain(): ScheduledOccurrence =
         name = name,
         dosage = dosage,
         fireAt = fireAt,
+        doseUnits = doseUnits,
+    )
+
+internal fun ScheduledOccurrence.toFfi(): FfiScheduledOccurrence =
+    FfiScheduledOccurrence(
+        occurrenceId = occurrenceId,
+        reminderId = reminderId,
+        name = name,
+        dosage = dosage,
+        fireAt = fireAt,
+        doseUnits = doseUnits,
+    )
+
+internal fun FfiSupplyNeed.toDomain(): SupplyNeed =
+    SupplyNeed(
+        reminderId = reminderId,
+        name = name,
+        dosage = dosage,
+        occurrenceCount = occurrenceCount,
+        unitsNeeded = unitsNeeded,
+        pillsRemaining = pillsRemaining,
+        shortfallUnits = shortfallUnits,
     )
 
 internal fun TimelineRow.toFfi(): FfiTimelineRow =

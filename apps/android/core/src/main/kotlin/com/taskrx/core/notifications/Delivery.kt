@@ -8,7 +8,6 @@ import com.taskrx.core.schedule.ScheduledOccurrence
 import java.time.ZoneId
 import uniffi.taskrx_core.FfiOccurrenceKey
 import uniffi.taskrx_core.NotificationSpec as FfiNotificationSpec
-import uniffi.taskrx_core.ScheduledOccurrence as FfiScheduledOccurrence
 import uniffi.taskrx_core.asNeededReadySpec as ffiAsNeededReadySpec
 import uniffi.taskrx_core.belongsToReminder as ffiBelongsToReminder
 import uniffi.taskrx_core.deliveryFor as ffiDeliveryFor
@@ -89,9 +88,6 @@ data class NotificationSpec(
     val snoozed: Boolean = false,
     val asNeeded: Boolean = false,
 )
-
-private fun ScheduledOccurrence.toFfi(): FfiScheduledOccurrence =
-    FfiScheduledOccurrence(occurrenceId, reminderId, name, dosage, fireAt)
 
 fun medicationSpec(occurrence: ScheduledOccurrence): NotificationSpec =
     ffiMedicationSpec(occurrence.toFfi()).toDomain()

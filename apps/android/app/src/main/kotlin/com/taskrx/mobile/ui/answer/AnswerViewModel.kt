@@ -8,6 +8,7 @@ import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderInstance
 import com.taskrx.mobile.AppContainer
 import com.taskrx.mobile.data.CreateReminderInstanceInput
+import com.taskrx.mobile.data.consumedUnitsFor
 import com.taskrx.core.snooze.rescheduleInstant
 import com.taskrx.core.time.takenAtOrNull
 import com.taskrx.mobile.format.formatDayTime
@@ -151,7 +152,7 @@ class AnswerViewModel(
         return answer(Action.Completing, failure = "Couldn't record it — will retry on next sync") { loaded ->
             val now = app.clock()
             val at = if (stated) takenAtOrNull(loaded.scheduledTime, hour, minute, now) ?: now else now
-            app.instances.markCompleted(loaded.instance.id, at)
+            app.instances.markCompleted(loaded.instance.id, at, unitsConsumed = consumedUnitsFor(loaded.reminder))
             toast(ToastRequest(wordsFor(loaded.reminder.kind).completed, ToastKind.Success))
             at
         }
