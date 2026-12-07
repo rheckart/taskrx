@@ -113,6 +113,7 @@ mod tests {
             snoozed_until: None,
             snooze_count: 0,
             notes: None,
+            units_consumed: None,
             created_at: at,
             updated_at: at,
         }

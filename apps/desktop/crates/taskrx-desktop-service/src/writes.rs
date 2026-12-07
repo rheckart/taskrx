@@ -79,6 +79,7 @@ pub enum WriteAction {
         snoozed_until: Option<i64>,
         snooze_count_delta: i32,
         notes: Option<String>,
+        units_consumed: Option<f64>,
         created_at: i64,
         updated_at: i64,
     },
@@ -114,6 +115,7 @@ pub fn execute_writes(
                 snoozed_until,
                 snooze_count_delta,
                 notes,
+                units_consumed,
                 created_at,
                 updated_at,
             } => {
@@ -130,6 +132,7 @@ pub fn execute_writes(
                             snoozed_until: *snoozed_until,
                             snooze_count_delta: *snooze_count_delta,
                             notes: notes.clone(),
+                            units_consumed: *units_consumed,
                             created_at: *created_at,
                             updated_at: *updated_at,
                         },
@@ -148,6 +151,13 @@ pub fn execute_writes(
         }
     }
     Ok(())
+}
+
+fn dose_units_for(reminder: &Reminder) -> Option<f64> {
+    (reminder.kind == ReminderKind::Medication)
+        .then_some(reminder.pills_per_dose)
+        .flatten()
+        .filter(|p| p.is_finite() && *p > 0.0)
 }
 
 /// Builds the write action for answering or reopening a `Moment`.
@@ -177,6 +187,16 @@ pub fn answer_events(
                 updated_at: now,
             });
         }
+        let units_consumed = if to != InstanceStatus::Completed {
+            None
+        } else if instance.status == InstanceStatus::Completed {
+            // Updating an already-completed instance's timestamp preserves its frozen deduction.
+            instance.units_consumed.filter(|u| u.is_finite() && *u > 0.0)
+        } else if instance.reminder_kind == ReminderKind::Medication {
+            data.reminder(&instance.reminder_id).and_then(dose_units_for)
+        } else {
+            None
+        };
         return Ok(WriteAction::Answer {
             instance_id: instance.id.clone(),
             reminder_id: instance.reminder_id.clone(),
@@ -188,6 +208,7 @@ pub fn answer_events(
             snoozed_until,
             snooze_count_delta,
             notes: None,
+            units_consumed,
             created_at: instance.created_at,
             updated_at: now,
         });
@@ -197,6 +218,11 @@ pub fn answer_events(
         return Err(Refusal::NothingToReopen);
     }
     let parent = data.reminder(moment.reminder_id).ok_or(Refusal::NotFound)?;
+    let units_consumed = if to == InstanceStatus::Completed {
+        dose_units_for(parent)
+    } else {
+        None
+    };
     Ok(WriteAction::Answer {
         instance_id: instance_id_for(moment.reminder_id, moment.scheduled_time),
         reminder_id: parent.id.clone(),
@@ -208,6 +234,7 @@ pub fn answer_events(
         snoozed_until,
         snooze_count_delta,
         notes: None,
+        units_consumed,
         created_at: now,
         updated_at: now,
     })
@@ -241,6 +268,7 @@ pub fn take_back_record_events(
             snoozed_until: None,
             snooze_count_delta: 0,
             notes: None,
+            units_consumed: None,
             created_at: instance.created_at,
             updated_at: now,
         },
@@ -498,6 +526,7 @@ mod tests {
                 snoozed_until: None,
                 snooze_count: 0,
                 notes: None,
+                units_consumed: None,
                 created_at: 1,
                 updated_at: 2,
             }],
@@ -831,5 +860,340 @@ mod tests {
         let r = after_clear.reminder("r1").unwrap();
         assert_eq!(r.dosage, None);
         assert_eq!(r.instructions, None);
+    }
+
+    #[test]
+    fn variable_units_consumed_pn_counter_preserves_on_retime_and_refunds_on_reopen() {
+        let store = EventStore::open_in_memory(MasterKey::generate(), "dev_test").unwrap();
+        let (med_id, create_events) = reminder_create_events(
+            "user_1",
+            &NewReminder {
+                kind: ReminderKind::Medication,
+                name: "Prednisone".into(),
+                dosage: Some("5mg".into()),
+                instructions: None,
+                schedule: ScheduleTimes::Daily {
+                    times: vec!["08:00".into()],
+                },
+                priority: Some(Priority::Normal),
+                rxcui: None,
+                pills_remaining: Some(10.0),
+                pills_per_dose: Some(2.5),
+                refill_reminder_days: Some(7),
+            },
+            AT,
+        )
+        .unwrap();
+        execute_writes(&store, &[WriteAction::Events(create_events)], AT).unwrap();
+        let data = Data::from_store(&store, "user_1").unwrap();
+
+        // 1. Take first dose at 2.5 units -> pills_remaining drops to 7.5.
+        let sched_1 = AT + 86_400_000;
+        let inst_1 = instance_id_for(&med_id, sched_1);
+        let take_1 = answer_events(
+            &data,
+            "user_1",
+            &Moment {
+                reminder_id: &med_id,
+                scheduled_time: sched_1,
+                instance_id: None,
+            },
+            Answer::Take { at: sched_1 + 60_000 },
+            sched_1 + 60_000,
+        )
+        .unwrap();
+        assert!(matches!(
+            &take_1,
+            WriteAction::Answer {
+                units_consumed: Some(u),
+                ..
+            } if (*u - 2.5).abs() < f64::EPSILON
+        ));
+        execute_writes(&store, &[take_1], sched_1 + 60_000).unwrap();
+
+        let after_1 = Data::from_store(&store, "user_1").unwrap();
+        assert_eq!(after_1.instance(&inst_1).unwrap().units_consumed, Some(2.5));
+        assert_eq!(after_1.reminder(&med_id).unwrap().pills_remaining, Some(7.5));
+
+        // 2. Tapering dose: pills_per_dose changes to 1.0; past dose stays frozen at 2.5.
+        let patch_dose = DomainEvent::ReminderFieldUpdated {
+            reminder_id: med_id.clone(),
+            patch: ReminderEventPatch {
+                pills_per_dose: PatchField::Set(1.0),
+                ..ReminderEventPatch::default()
+            },
+            updated_at: sched_1 + 120_000,
+        };
+        execute_writes(
+            &store,
+            &[WriteAction::Events(vec![patch_dose])],
+            sched_1 + 120_000,
+        )
+        .unwrap();
+        let after_patch = Data::from_store(&store, "user_1").unwrap();
+        assert_eq!(after_patch.reminder(&med_id).unwrap().pills_remaining, Some(7.5));
+
+        // 3. Take second dose at new 1.0 units -> pills_remaining drops to 6.5.
+        let sched_2 = AT + 2 * 86_400_000;
+        let take_2 = answer_events(
+            &after_patch,
+            "user_1",
+            &Moment {
+                reminder_id: &med_id,
+                scheduled_time: sched_2,
+                instance_id: None,
+            },
+            Answer::Take { at: sched_2 + 30_000 },
+            sched_2 + 30_000,
+        )
+        .unwrap();
+        assert!(matches!(
+            &take_2,
+            WriteAction::Answer {
+                units_consumed: Some(u),
+                ..
+            } if (*u - 1.0).abs() < f64::EPSILON
+        ));
+        execute_writes(&store, &[take_2], sched_2 + 30_000).unwrap();
+        let after_2 = Data::from_store(&store, "user_1").unwrap();
+        assert_eq!(after_2.reminder(&med_id).unwrap().pills_remaining, Some(6.5));
+
+        // 4. Updating already-completed inst_1 time preserves its frozen 2.5 units_consumed.
+        let retime_1 = answer_events(
+            &after_2,
+            "user_1",
+            &Moment {
+                reminder_id: &med_id,
+                scheduled_time: sched_1,
+                instance_id: Some(&inst_1),
+            },
+            Answer::Take { at: sched_1 + 90_000 },
+            sched_2 + 40_000,
+        )
+        .unwrap();
+        assert!(matches!(
+            &retime_1,
+            WriteAction::Answer {
+                units_consumed: Some(u),
+                ..
+            } if (*u - 2.5).abs() < f64::EPSILON
+        ));
+        execute_writes(&store, &[retime_1], sched_2 + 40_000).unwrap();
+        let after_retime = Data::from_store(&store, "user_1").unwrap();
+        assert_eq!(
+            after_retime.instance(&inst_1).unwrap().completed_at,
+            Some(sched_1 + 90_000)
+        );
+        assert_eq!(
+            after_retime.instance(&inst_1).unwrap().units_consumed,
+            Some(2.5)
+        );
+        assert_eq!(
+            after_retime.reminder(&med_id).unwrap().pills_remaining,
+            Some(6.5)
+        );
+
+        // 5. Reopening inst_1 refunds the exact 2.5 (leaving 10.0 - 1.0 = 9.0).
+        let reopen_1 = answer_events(
+            &after_retime,
+            "user_1",
+            &Moment {
+                reminder_id: &med_id,
+                scheduled_time: sched_1,
+                instance_id: Some(&inst_1),
+            },
+            Answer::Reopen,
+            sched_2 + 50_000,
+        )
+        .unwrap();
+        execute_writes(&store, &[reopen_1], sched_2 + 50_000).unwrap();
+        let after_reopen = Data::from_store(&store, "user_1").unwrap();
+        assert_eq!(
+            after_reopen.instance(&inst_1).unwrap().status,
+            InstanceStatus::Pending
+        );
+        assert_eq!(
+            after_reopen.instance(&inst_1).unwrap().units_consumed,
+            None
+        );
+        assert_eq!(
+            after_reopen.reminder(&med_id).unwrap().pills_remaining,
+            Some(9.0)
+        );
+    }
+
+    #[test]
+    fn fractional_units_avoid_float_dust_and_take_back_refunds_variable_dose() {
+        let store = EventStore::open_in_memory(MasterKey::generate(), "dev_test").unwrap();
+        let (med_id, create_events) = reminder_create_events(
+            "user_1",
+            &NewReminder {
+                kind: ReminderKind::Medication,
+                name: "Drops".into(),
+                dosage: None,
+                instructions: None,
+                schedule: ScheduleTimes::None,
+                priority: Some(Priority::Normal),
+                rxcui: None,
+                pills_remaining: Some(0.3),
+                pills_per_dose: Some(0.1),
+                refill_reminder_days: None,
+            },
+            AT,
+        )
+        .unwrap();
+        execute_writes(&store, &[WriteAction::Events(create_events)], AT).unwrap();
+
+        for i in 0..3 {
+            let data = Data::from_store(&store, "user_1").unwrap();
+            let sched = AT + (i + 1) * 60_000;
+            let take = answer_events(
+                &data,
+                "user_1",
+                &Moment {
+                    reminder_id: &med_id,
+                    scheduled_time: sched,
+                    instance_id: None,
+                },
+                Answer::Take { at: sched },
+                sched,
+            )
+            .unwrap();
+            execute_writes(&store, &[take], sched).unwrap();
+        }
+
+        let empty = Data::from_store(&store, "user_1").unwrap();
+        assert_eq!(empty.reminder(&med_id).unwrap().pills_remaining, Some(0.0));
+
+        // Taking back the last 0.1 record restores clean 0.1.
+        let last_inst = instance_id_for(&med_id, AT + 180_000);
+        let actions = take_back_record_events(&empty, &last_inst, AT + 240_000).unwrap();
+        execute_writes(&store, &actions, AT + 240_000).unwrap();
+        let refunded = Data::from_store(&store, "user_1").unwrap();
+        assert_eq!(refunded.reminder(&med_id).unwrap().pills_remaining, Some(0.1));
+        assert_eq!(refunded.instance(&last_inst).unwrap().units_consumed, None);
+    }
+
+    #[test]
+    fn tasks_unset_and_non_take_answers_omit_units_consumed_and_unknown_event_is_rejected() {
+        let store = EventStore::open_in_memory(MasterKey::generate(), "dev_test").unwrap();
+        let (task_id, task_ev) = reminder_create_events(
+            "user_1",
+            &NewReminder::task("Call doctor".into(), None, AT),
+            AT,
+        )
+        .unwrap();
+        let (unset_med_id, unset_ev) = reminder_create_events(
+            "user_1",
+            &NewReminder {
+                kind: ReminderKind::Medication,
+                name: "Vitamin C".into(),
+                dosage: None,
+                instructions: None,
+                schedule: ScheduleTimes::Daily {
+                    times: vec!["09:00".into()],
+                },
+                priority: Some(Priority::Normal),
+                rxcui: None,
+                pills_remaining: Some(10.0),
+                pills_per_dose: None,
+                refill_reminder_days: None,
+            },
+            AT,
+        )
+        .unwrap();
+        let (med_id, med_ev) = reminder_create_events(
+            "user_1",
+            &NewReminder {
+                kind: ReminderKind::Medication,
+                name: "Zinc".into(),
+                dosage: None,
+                instructions: None,
+                schedule: ScheduleTimes::Daily {
+                    times: vec!["09:00".into()],
+                },
+                priority: Some(Priority::Normal),
+                rxcui: None,
+                pills_remaining: Some(10.0),
+                pills_per_dose: Some(2.0),
+                refill_reminder_days: None,
+            },
+            AT,
+        )
+        .unwrap();
+        execute_writes(
+            &store,
+            &[
+                WriteAction::Events(task_ev),
+                WriteAction::Events(unset_ev),
+                WriteAction::Events(med_ev),
+            ],
+            AT,
+        )
+        .unwrap();
+        let data = Data::from_store(&store, "user_1").unwrap();
+
+        let task_take = answer_events(
+            &data,
+            "user_1",
+            &Moment {
+                reminder_id: &task_id,
+                scheduled_time: AT,
+                instance_id: None,
+            },
+            Answer::Take { at: AT },
+            AT,
+        )
+        .unwrap();
+        assert!(matches!(
+            task_take,
+            WriteAction::Answer {
+                units_consumed: None,
+                ..
+            }
+        ));
+
+        let unset_take = answer_events(
+            &data,
+            "user_1",
+            &Moment {
+                reminder_id: &unset_med_id,
+                scheduled_time: AT + 60_000,
+                instance_id: None,
+            },
+            Answer::Take { at: AT + 60_000 },
+            AT + 60_000,
+        )
+        .unwrap();
+        assert!(matches!(
+            unset_take,
+            WriteAction::Answer {
+                units_consumed: None,
+                ..
+            }
+        ));
+
+        let med_skip = answer_events(
+            &data,
+            "user_1",
+            &Moment {
+                reminder_id: &med_id,
+                scheduled_time: AT + 60_000,
+                instance_id: None,
+            },
+            Answer::Skip,
+            AT + 60_000,
+        )
+        .unwrap();
+        assert!(matches!(
+            med_skip,
+            WriteAction::Answer {
+                units_consumed: None,
+                ..
+            }
+        ));
+
+        // Unknown forward-compat variant can never be emitted locally.
+        assert!(execute_writes(&store, &[WriteAction::Events(vec![DomainEvent::Unknown])], AT).is_err());
     }
 }
