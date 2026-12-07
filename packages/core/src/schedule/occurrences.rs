@@ -14,7 +14,8 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 
 use crate::domain::{
-    DAYS_OF_MONTH, OccurrenceOverride, Reminder, ReminderKind, ScheduleTimes, is_paused_at,
+    DAYS_OF_MONTH, OccurrenceOverride, PauseWindow, PhaseRule, Reminder, ReminderKind,
+    ScheduleTimes, is_paused_at, parse_civil_date,
 };
 use crate::time::{instant_at, local_date};
 
@@ -24,6 +25,10 @@ const DAILY_HORIZON_DAYS: i32 = 60;
 const WEEKLY_HORIZON_DAYS: i32 = 56;
 /// A year of local days, and a margin: the timeline asks a monthly reminder furthest ahead.
 const MONTHLY_HORIZON_DAYS: i32 = 400;
+/// Adaptive safety ceiling for repeating `Cycle` regimens in `next_occurrences`.
+const CYCLE_MAX_HORIZON_DAYS: i64 = 730;
+/// Bounded backward lookback for `latest_occurrence_before` on `Cycle` and `Phased`.
+const LATEST_LOOKBACK_DAYS: i64 = 730;
 
 /// One computed Occurrence, with what a notification shows. `dosage` and `dose_units` are `None` for a task (or unset).
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -63,9 +68,56 @@ fn weekday_of(day: Date) -> i32 {
     i32::from(day.weekday().to_sunday_zero_offset())
 }
 
-fn occurrence_at(source: &Reminder, fire_at: i64) -> ScheduledOccurrence {
+/// Proleptic Gregorian epoch days since 1970-01-01 (`days_from_civil`).
+fn epoch_days(day: Date) -> i64 {
+    let y = i64::from(day.year()) - i64::from(day.month() <= 2);
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u64;
+    let m = u64::from(day.month() as u8);
+    let d = u64::from(day.day() as u8);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + (doe as i64) - 719_468
+}
+
+/// Proleptic Gregorian `Date` from epoch days since 1970-01-01 (`civil_from_days`).
+fn day_from_epoch(z: i64) -> Option<Date> {
+    let z = z.checked_add(719_468)?;
+    let era = if z >= 0 { z } else { z.checked_sub(146_096)? } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = i16::try_from(y + i64::from(m <= 2)).ok()?;
+    let month = i8::try_from(m).ok()?;
+    let day = i8::try_from(d).ok()?;
+    Date::new(year, month, day).ok()
+}
+
+fn day_from_epoch_clamped(z: i64) -> Date {
+    let min_e = epoch_days(Date::MIN);
+    let max_e = epoch_days(Date::MAX);
+    day_from_epoch(z.clamp(min_e, max_e)).expect("clamped epoch day is valid")
+}
+
+fn try_local_date(ms: i64, tz: &TimeZone) -> Option<Date> {
+    jiff::Timestamp::from_millisecond(ms)
+        .ok()
+        .map(|ts| ts.to_zoned(tz.clone()).date())
+}
+
+fn occurrence_at_with_units(
+    source: &Reminder,
+    fire_at: i64,
+    step_dose_units: Option<f64>,
+) -> ScheduledOccurrence {
     let dose_units = if source.kind == ReminderKind::Medication {
-        source.pills_per_dose.filter(|p| p.is_finite() && *p > 0.0)
+        step_dose_units
+            .filter(|u| u.is_finite() && *u > 0.0)
+            .or_else(|| source.pills_per_dose.filter(|p| p.is_finite() && *p > 0.0))
     } else {
         None
     };
@@ -77,6 +129,10 @@ fn occurrence_at(source: &Reminder, fire_at: i64) -> ScheduledOccurrence {
         fire_at,
         dose_units,
     }
+}
+
+fn occurrence_at(source: &Reminder, fire_at: i64) -> ScheduledOccurrence {
+    occurrence_at_with_units(source, fire_at, None)
 }
 
 struct DayWalkBounds {
@@ -160,6 +216,214 @@ fn day_of_month_in(day: Date, day_of_month: i32) -> Date {
         .day(day_of_month.min(last) as i8)
         .build()
         .expect("a date in the month")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_day_occurrences(
+    source: &Reminder,
+    day: Date,
+    times: &[(i8, i8)],
+    dose_units: Option<f64>,
+    min_fire_at: i64,
+    max_fire_at: Option<i64>,
+    max_count: usize,
+    tz: &TimeZone,
+    results: &mut Vec<ScheduledOccurrence>,
+) {
+    if results.len() >= max_count {
+        return;
+    }
+    let mut day_occs = Vec::with_capacity(times.len());
+    for &(hour, minute) in times {
+        let fire_at = instant_at(day, hour, minute, 0, 0, tz);
+        if fire_at < min_fire_at || max_fire_at.is_some_and(|max| fire_at > max) {
+            continue;
+        }
+        day_occs.push(occurrence_at_with_units(source, fire_at, dose_units));
+    }
+    // Preserve chronological order if a spring-forward gap makes local wall times non-monotonic.
+    day_occs.sort_by_key(|o| o.fire_at);
+    let remaining = max_count - results.len();
+    results.extend(day_occs.into_iter().take(remaining));
+}
+
+struct CycleParams<'a> {
+    anchor_date: &'a str,
+    active_days: i32,
+    off_days: i32,
+    times: &'a [String],
+    dose_units: Option<f64>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn walk_cycle_bounded(
+    source: &Reminder,
+    cycle: CycleParams<'_>,
+    start_day: Date,
+    end_day: Date,
+    min_fire_at: i64,
+    max_fire_at: Option<i64>,
+    max_count: usize,
+    tz: &TimeZone,
+) -> Vec<ScheduledOccurrence> {
+    let Some(anchor) = parse_civil_date(cycle.anchor_date) else {
+        return Vec::new();
+    };
+    if cycle.active_days < 1
+        || cycle.off_days < 1
+        || cycle.active_days.checked_add(cycle.off_days).is_none()
+    {
+        return Vec::new();
+    }
+    let times = sorted_times(cycle.times);
+    if times.is_empty() || max_count == 0 {
+        return Vec::new();
+    }
+
+    let anchor_epoch = epoch_days(anchor);
+    let active_len = i64::from(cycle.active_days);
+    let off_len = i64::from(cycle.off_days);
+    let cycle_len = active_len + off_len;
+
+    let mut day_epoch = epoch_days(start_day.max(anchor));
+    let end_epoch = epoch_days(end_day);
+    let mut results = Vec::new();
+
+    while day_epoch <= end_epoch && results.len() < max_count {
+        let offset = day_epoch - anchor_epoch;
+        let pos = offset.rem_euclid(cycle_len);
+        if pos >= active_len {
+            day_epoch = day_epoch.saturating_add(cycle_len - pos);
+            continue;
+        }
+        let Some(day) = day_from_epoch(day_epoch) else {
+            break;
+        };
+        emit_day_occurrences(
+            source,
+            day,
+            &times,
+            cycle.dose_units,
+            min_fire_at,
+            max_fire_at,
+            max_count,
+            tz,
+            &mut results,
+        );
+        let step = if pos + 1 >= active_len { 1 + off_len } else { 1 };
+        day_epoch = day_epoch.saturating_add(step);
+    }
+    results
+}
+
+struct PhaseRange<'a> {
+    start: i64,
+    end: i64,
+    rule: &'a PhaseRule,
+}
+
+fn validate_phased<'a>(
+    anchor_date: &str,
+    phases: &'a [PhaseRule],
+) -> Option<(Date, Vec<PhaseRange<'a>>)> {
+    let anchor = parse_civil_date(anchor_date)?;
+    if phases.is_empty() {
+        return None;
+    }
+    let mut total_days: i32 = 0;
+    let mut ranges = Vec::with_capacity(phases.len());
+    let mut cursor = epoch_days(anchor);
+    for rule in phases {
+        if rule.duration_days < 1 {
+            return None;
+        }
+        total_days = total_days.checked_add(rule.duration_days)?;
+        let end = cursor.saturating_add(i64::from(rule.duration_days));
+        ranges.push(PhaseRange {
+            start: cursor,
+            end,
+            rule,
+        });
+        cursor = end;
+    }
+    Some((anchor, ranges))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn walk_phased_bounded(
+    source: &Reminder,
+    anchor_date: &str,
+    phases: &[PhaseRule],
+    from_day: Date,
+    end_epoch_limit: Option<i64>,
+    min_fire_at: i64,
+    max_fire_at: Option<i64>,
+    max_count: usize,
+    tz: &TimeZone,
+) -> Vec<ScheduledOccurrence> {
+    let Some((anchor, ranges)) = validate_phased(anchor_date, phases) else {
+        return Vec::new();
+    };
+    if max_count == 0 {
+        return Vec::new();
+    }
+    let start_epoch = epoch_days(from_day.max(anchor));
+    let max_date_epoch = epoch_days(Date::MAX);
+    let mut results = Vec::new();
+
+    for phase in ranges {
+        if phase.end <= start_epoch {
+            continue;
+        }
+        if let Some(limit) = end_epoch_limit
+            && phase.start > limit
+        {
+            break;
+        }
+        let times = sorted_times(&phase.rule.times);
+        if times.is_empty() {
+            continue;
+        }
+        let active_start = phase.start.max(start_epoch);
+        let active_end = match end_epoch_limit {
+            Some(limit) => (phase.end - 1).min(limit),
+            None => phase.end - 1,
+        }
+        .min(max_date_epoch);
+
+        for day_epoch in active_start..=active_end {
+            if results.len() >= max_count {
+                return results;
+            }
+            let Some(day) = day_from_epoch(day_epoch) else {
+                break;
+            };
+            emit_day_occurrences(
+                source,
+                day,
+                &times,
+                phase.rule.dose_units,
+                min_fire_at,
+                max_fire_at,
+                max_count,
+                tz,
+                &mut results,
+            );
+        }
+    }
+    results
+}
+
+fn cycle_adaptive_horizon_days(active_days: i32, off_days: i32, time_count: usize, count: usize) -> i64 {
+    let active_len = i64::from(active_days.max(1));
+    let off_len = i64::from(off_days.max(1));
+    let cycle_len = active_len + off_len;
+    let doses_per_cycle = active_len.saturating_mul((time_count as i64).max(1)).max(1);
+    let cycles_needed = ((count as i64).saturating_add(doses_per_cycle - 1)) / doses_per_cycle;
+    cycles_needed
+        .saturating_mul(cycle_len)
+        .saturating_add(off_len)
+        .clamp(i64::from(DAILY_HORIZON_DAYS), CYCLE_MAX_HORIZON_DAYS)
 }
 
 fn scheduled_occurrences(
@@ -249,14 +513,136 @@ fn scheduled_occurrences(
         }
         // The Backlog has no moments, and a medication taken as needed has none by design.
         ScheduleTimes::None | ScheduleTimes::AsNeeded { .. } => Vec::new(),
+        ScheduleTimes::Cycle {
+            anchor_date,
+            active_days,
+            off_days,
+            times,
+            dose_units,
+        } => {
+            if from_ms == i64::MAX || count == 0 {
+                return Vec::new();
+            }
+            let Some(anchor) = parse_civil_date(anchor_date) else {
+                return Vec::new();
+            };
+            let Some(from_day) = try_local_date(from_ms, tz) else {
+                return Vec::new();
+            };
+            let start_day = from_day.max(anchor);
+            let parsed_times = sorted_times(times);
+            if parsed_times.is_empty() {
+                return Vec::new();
+            }
+            let horizon_days =
+                cycle_adaptive_horizon_days(*active_days, *off_days, parsed_times.len(), count);
+            let end_day = day_from_epoch_clamped(epoch_days(start_day).saturating_add(horizon_days - 1));
+            walk_cycle_bounded(
+                reminder,
+                CycleParams {
+                    anchor_date,
+                    active_days: *active_days,
+                    off_days: *off_days,
+                    times,
+                    dose_units: *dose_units,
+                },
+                start_day,
+                end_day,
+                from_ms + 1,
+                None,
+                count,
+                tz,
+            )
+        }
+        ScheduleTimes::Phased {
+            anchor_date,
+            phases,
+        } => {
+            if from_ms == i64::MAX || count == 0 {
+                return Vec::new();
+            }
+            let Some(from_day) = try_local_date(from_ms, tz) else {
+                return Vec::new();
+            };
+            walk_phased_bounded(
+                reminder,
+                anchor_date,
+                phases,
+                from_day,
+                None,
+                from_ms + 1,
+                None,
+                count,
+                tz,
+            )
+        }
     }
 }
 
-/// Whether the Schedule still produces `moment` exactly. Pauses are not consulted.
-fn is_scheduled_moment(reminder: &Reminder, moment: i64, tz: &TimeZone) -> bool {
-    scheduled_occurrences(reminder, moment - 1, 1, tz)
-        .first()
-        .is_some_and(|o| o.fire_at == moment)
+/// Returns the base scheduled occurrence at `moment` (ignoring pauses and overrides), if any.
+fn scheduled_moment_at(
+    reminder: &Reminder,
+    moment: i64,
+    tz: &TimeZone,
+) -> Option<ScheduledOccurrence> {
+    scheduled_occurrences_in_window(reminder, moment, moment, tz)
+        .into_iter()
+        .find(|o| o.fire_at == moment)
+}
+
+struct LiveOverride<'a> {
+    override_: &'a OccurrenceOverride,
+    dose_units: Option<f64>,
+}
+
+/// The moves that still move something as of `from_ms`: a target ahead, a source the Schedule
+/// still produces, and neither end paused (a pause wins over a move across it).
+fn live_overrides<'a>(
+    reminder: &'a Reminder,
+    from_ms: i64,
+    tz: &TimeZone,
+) -> Vec<LiveOverride<'a>> {
+    reminder
+        .overrides
+        .iter()
+        .filter_map(|o| {
+            if o.to <= from_ms
+                || is_paused_at(&reminder.pauses, o.from)
+                || is_paused_at(&reminder.pauses, o.to)
+            {
+                return None;
+            }
+            let src = scheduled_moment_at(reminder, o.from, tz)?;
+            Some(LiveOverride {
+                override_: o,
+                dose_units: src.dose_units,
+            })
+        })
+        .collect()
+}
+
+fn merge_overrides(
+    mut base: Vec<ScheduledOccurrence>,
+    reminder: &Reminder,
+    moved: &[LiveOverride<'_>],
+    max_fire_at: Option<i64>,
+) -> Vec<ScheduledOccurrence> {
+    let sources: HashSet<i64> = moved.iter().map(|o| o.override_.from).collect();
+    base.retain(|o| !sources.contains(&o.fire_at));
+    for o in moved {
+        if max_fire_at.is_none_or(|max| o.override_.to <= max) {
+            base.push(occurrence_at_with_units(
+                reminder,
+                o.override_.to,
+                o.dose_units,
+            ));
+        }
+    }
+    // One row per moment, the first kept; then in order (a stable sort, as the reference's).
+    let mut seen = HashSet::new();
+    base.retain(|o| seen.insert(o.fire_at));
+    base.sort_by_key(|o| o.fire_at);
+    base
 }
 
 /// The Schedule's moments minus the paused ones, still `count` of them when it has that many:
@@ -305,48 +691,10 @@ fn upcoming_occurrences(
     }
 }
 
-/// The moves that still move something as of `from_ms`: a target ahead, a source the Schedule
-/// still produces, and neither end paused (a pause wins over a move across it).
-fn live_overrides<'a>(
-    reminder: &'a Reminder,
-    from_ms: i64,
-    tz: &TimeZone,
-) -> Vec<&'a OccurrenceOverride> {
-    reminder
-        .overrides
-        .iter()
-        .filter(|o| {
-            o.to > from_ms
-                && !is_paused_at(&reminder.pauses, o.from)
-                && !is_paused_at(&reminder.pauses, o.to)
-                && is_scheduled_moment(reminder, o.from, tz)
-        })
-        .collect()
-}
-
-fn merge_overrides(
-    mut base: Vec<ScheduledOccurrence>,
-    reminder: &Reminder,
-    moved: &[&OccurrenceOverride],
-    max_fire_at: Option<i64>,
-) -> Vec<ScheduledOccurrence> {
-    let sources: HashSet<i64> = moved.iter().map(|o| o.from).collect();
-    base.retain(|o| !sources.contains(&o.fire_at));
-    for o in moved {
-        if max_fire_at.is_none_or(|max| o.to <= max) {
-            base.push(occurrence_at(reminder, o.to));
-        }
-    }
-    // One row per moment, the first kept; then in order (a stable sort, as the reference's).
-    let mut seen = HashSet::new();
-    base.retain(|o| seen.insert(o.fire_at));
-    base.sort_by_key(|o| o.fire_at);
-    base
-}
-
 /// The next `count` Occurrences strictly after `from_ms`, earliest first, with every live
 /// move applied. Fewer when the schedule's horizon runs out (60 local days daily, 56 weekly,
-/// 400 monthly); `interval` always gives `count`, `once` at most one, `none` nothing.
+/// 400 monthly, up to 730 adaptive cycle); `interval` always gives `count`, `once` at most one,
+/// `none` nothing.
 pub fn next_occurrences(
     reminder: &Reminder,
     from_ms: i64,
@@ -373,9 +721,227 @@ pub fn next_occurrences(
     Ok(all)
 }
 
-/// The most recent moment the Schedule produced strictly before `now`, or `None`. The search
-/// reaches one full cycle (two days daily, eight weekly, 32 monthly, one interval), the most
-/// that can separate two moments; a longer pause leaves nothing, deliberately.
+fn full_day_pause(pauses: &[PauseWindow], day: Date, tz: &TimeZone) -> Option<PauseWindow> {
+    if pauses.is_empty() {
+        return None;
+    }
+    let day_start = day
+        .to_zoned(tz.clone())
+        .ok()?
+        .timestamp()
+        .as_millisecond();
+    let day_end = instant_at(day, 23, 59, 59, 999, tz);
+    pauses
+        .iter()
+        .copied()
+        .find(|p| p.from <= day_start && p.until.is_none_or(|u| u > day_end))
+}
+
+fn latest_unpaused_on_day(
+    reminder: &Reminder,
+    day: Date,
+    times: &[(i8, i8)],
+    dose_units: Option<f64>,
+    now: i64,
+    moved_sources: &HashSet<i64>,
+    tz: &TimeZone,
+) -> Option<ScheduledOccurrence> {
+    times
+        .iter()
+        .filter_map(|&(hour, minute)| {
+            let fire_at = instant_at(day, hour, minute, 0, 0, tz);
+            if fire_at < now
+                && !is_paused_at(&reminder.pauses, fire_at)
+                && !moved_sources.contains(&fire_at)
+            {
+                Some(fire_at)
+            } else {
+                None
+            }
+        })
+        .max()
+        .map(|fire_at| occurrence_at_with_units(reminder, fire_at, dose_units))
+}
+
+fn collect_override_history(
+    reminder: &Reminder,
+    now: i64,
+    tz: &TimeZone,
+) -> (HashSet<i64>, Option<ScheduledOccurrence>) {
+    let mut moved_sources = HashSet::new();
+    let mut best_override: Option<ScheduledOccurrence> = None;
+    for o in &reminder.overrides {
+        if is_paused_at(&reminder.pauses, o.from) || is_paused_at(&reminder.pauses, o.to) {
+            continue;
+        }
+        let Some(src) = scheduled_moment_at(reminder, o.from, tz) else {
+            continue;
+        };
+        moved_sources.insert(o.from);
+        if o.to < now && best_override.as_ref().is_none_or(|b| o.to > b.fire_at) {
+            best_override = Some(occurrence_at_with_units(reminder, o.to, src.dose_units));
+        }
+    }
+    (moved_sources, best_override)
+}
+
+fn pick_later_occurrence(
+    base: Option<ScheduledOccurrence>,
+    ov: Option<ScheduledOccurrence>,
+) -> Option<ScheduledOccurrence> {
+    match (base, ov) {
+        (Some(b), Some(o)) => Some(if b.fire_at >= o.fire_at { b } else { o }),
+        (Some(b), None) => Some(b),
+        (None, Some(o)) => Some(o),
+        (None, None) => None,
+    }
+}
+
+fn step_back_past_pause(
+    pauses: &[PauseWindow],
+    day: Date,
+    day_epoch: i64,
+    tz: &TimeZone,
+) -> Option<i64> {
+    let pause = full_day_pause(pauses, day, tz)?;
+    let next_epoch = try_local_date(pause.from, tz)
+        .map(epoch_days)
+        .filter(|&p_epoch| p_epoch < day_epoch)
+        .unwrap_or(day_epoch - 1);
+    Some(next_epoch)
+}
+
+fn latest_cycle_before(
+    reminder: &Reminder,
+    cycle: CycleParams<'_>,
+    now: i64,
+    tz: &TimeZone,
+) -> Option<ScheduledOccurrence> {
+    if now == i64::MIN {
+        return None;
+    }
+    let (moved_sources, best_override) = collect_override_history(reminder, now, tz);
+    let anchor = parse_civil_date(cycle.anchor_date)?;
+    if cycle.active_days < 1
+        || cycle.off_days < 1
+        || cycle.active_days.checked_add(cycle.off_days).is_none()
+    {
+        return best_override;
+    }
+    let times = sorted_times(cycle.times);
+    if times.is_empty() {
+        return best_override;
+    }
+    let today = try_local_date(now, tz)?;
+    let today_epoch = epoch_days(today);
+    let anchor_epoch = epoch_days(anchor);
+    let lookback_floor = today_epoch
+        .saturating_sub(LATEST_LOOKBACK_DAYS)
+        .max(epoch_days(Date::MIN));
+    let floor_epoch = anchor_epoch.max(lookback_floor);
+
+    let active_len = i64::from(cycle.active_days);
+    let off_len = i64::from(cycle.off_days);
+    let cycle_len = active_len + off_len;
+
+    let mut day_epoch = today_epoch;
+    let mut best_base = None;
+    while day_epoch >= floor_epoch {
+        let offset = day_epoch - anchor_epoch;
+        let pos = offset.rem_euclid(cycle_len);
+        if pos >= active_len {
+            day_epoch = day_epoch.saturating_sub(pos - (active_len - 1));
+            continue;
+        }
+        let Some(day) = day_from_epoch(day_epoch) else {
+            break;
+        };
+        if let Some(next_epoch) = step_back_past_pause(&reminder.pauses, day, day_epoch, tz) {
+            day_epoch = next_epoch;
+            continue;
+        }
+        if let Some(occ) =
+            latest_unpaused_on_day(reminder, day, &times, cycle.dose_units, now, &moved_sources, tz)
+        {
+            best_base = Some(occ);
+            break;
+        }
+        let step = if pos == 0 { 1 + off_len } else { 1 };
+        day_epoch = day_epoch.saturating_sub(step);
+    }
+
+    pick_later_occurrence(best_base, best_override)
+}
+
+fn latest_phased_before(
+    reminder: &Reminder,
+    anchor_date: &str,
+    phases: &[PhaseRule],
+    now: i64,
+    tz: &TimeZone,
+) -> Option<ScheduledOccurrence> {
+    if now == i64::MIN {
+        return None;
+    }
+    let (moved_sources, best_override) = collect_override_history(reminder, now, tz);
+    let Some((anchor, ranges)) = validate_phased(anchor_date, phases) else {
+        return best_override;
+    };
+    let today = try_local_date(now, tz)?;
+    let today_epoch = epoch_days(today);
+    let anchor_epoch = epoch_days(anchor);
+    let lookback_floor = today_epoch
+        .saturating_sub(LATEST_LOOKBACK_DAYS)
+        .max(epoch_days(Date::MIN));
+    let floor_epoch = anchor_epoch.max(lookback_floor);
+
+    let mut best_base = None;
+    'outer: for phase in ranges.into_iter().rev() {
+        if phase.start > today_epoch {
+            continue;
+        }
+        if phase.end <= floor_epoch {
+            break;
+        }
+        let times = sorted_times(&phase.rule.times);
+        if times.is_empty() {
+            continue;
+        }
+        let active_top = today_epoch.min(phase.end - 1).min(epoch_days(Date::MAX));
+        let active_bot = floor_epoch.max(phase.start);
+        let mut day_epoch = active_top;
+        while day_epoch >= active_bot {
+            let Some(day) = day_from_epoch(day_epoch) else {
+                break;
+            };
+            if let Some(next_epoch) = step_back_past_pause(&reminder.pauses, day, day_epoch, tz) {
+                day_epoch = next_epoch;
+                continue;
+            }
+            if let Some(occ) = latest_unpaused_on_day(
+                reminder,
+                day,
+                &times,
+                phase.rule.dose_units,
+                now,
+                &moved_sources,
+                tz,
+            ) {
+                best_base = Some(occ);
+                break 'outer;
+            }
+            day_epoch -= 1;
+        }
+    }
+
+    pick_later_occurrence(best_base, best_override)
+}
+
+/// The most recent moment the Schedule produced strictly before `now`, or `None`. For `Daily`,
+/// `Weekly`, `Monthly`, `Interval`, and `Once`, the search reaches one full cycle (two days
+/// daily, eight weekly, 32 monthly, one interval); for `Cycle` and `Phased`, it performs a
+/// bounded backward local-day walk down to `max(anchor, today - 730)` so long rest blocks or
+/// finite courses never truncate.
 pub fn latest_occurrence_before(
     reminder: &Reminder,
     now: i64,
@@ -407,6 +973,32 @@ pub fn latest_occurrence_before(
             32 * MS_PER_DAY,
             (days_of_month.len() * times.len()) as i64 * 2 + 2,
         ),
+        ScheduleTimes::Cycle {
+            anchor_date,
+            active_days,
+            off_days,
+            times,
+            dose_units,
+        } => {
+            return latest_cycle_before(
+                reminder,
+                CycleParams {
+                    anchor_date,
+                    active_days: *active_days,
+                    off_days: *off_days,
+                    times,
+                    dose_units: *dose_units,
+                },
+                now,
+                tz,
+            );
+        }
+        ScheduleTimes::Phased {
+            anchor_date,
+            phases,
+        } => {
+            return latest_phased_before(reminder, anchor_date, phases, now, tz);
+        }
         ScheduleTimes::None | ScheduleTimes::AsNeeded { .. } => return None,
     };
     // A millisecond before the span, so a moment exactly on the boundary is included.
@@ -452,6 +1044,9 @@ fn scheduled_occurrences_in_window(
 ) -> Vec<ScheduledOccurrence> {
     match &reminder.schedule {
         ScheduleTimes::Daily { times } => {
+            if try_local_date(from_ms, tz).is_none() || try_local_date(to_ms, tz).is_none() {
+                return Vec::new();
+            }
             let times = sorted_times(times);
             if times.is_empty() {
                 return Vec::new();
@@ -492,6 +1087,9 @@ fn scheduled_occurrences_in_window(
             days_of_week,
             times,
         } => {
+            if try_local_date(from_ms, tz).is_none() || try_local_date(to_ms, tz).is_none() {
+                return Vec::new();
+            }
             let times = sorted_times(times);
             let weekdays: Vec<i32> = days_of_week
                 .iter()
@@ -509,6 +1107,9 @@ fn scheduled_occurrences_in_window(
             days_of_month,
             times,
         } => {
+            if try_local_date(from_ms, tz).is_none() || try_local_date(to_ms, tz).is_none() {
+                return Vec::new();
+            }
             let times = sorted_times(times);
             let days: Vec<i32> = days_of_month
                 .iter()
@@ -530,6 +1131,62 @@ fn scheduled_occurrences_in_window(
             }
         }
         ScheduleTimes::None | ScheduleTimes::AsNeeded { .. } => Vec::new(),
+        ScheduleTimes::Cycle {
+            anchor_date,
+            active_days,
+            off_days,
+            times,
+            dose_units,
+        } => {
+            let (Some(from_day), Some(to_day)) =
+                (try_local_date(from_ms, tz), try_local_date(to_ms, tz))
+            else {
+                return Vec::new();
+            };
+            let max_end_day =
+                day_from_epoch_clamped(epoch_days(from_day).saturating_add(i64::from(MAX_WINDOW_CALENDAR_DAYS)));
+            let end_day = to_day.min(max_end_day);
+            walk_cycle_bounded(
+                reminder,
+                CycleParams {
+                    anchor_date,
+                    active_days: *active_days,
+                    off_days: *off_days,
+                    times,
+                    dose_units: *dose_units,
+                },
+                from_day,
+                end_day,
+                from_ms,
+                Some(to_ms),
+                MAX_WINDOW_OCCURRENCES,
+                tz,
+            )
+        }
+        ScheduleTimes::Phased {
+            anchor_date,
+            phases,
+        } => {
+            let (Some(from_day), Some(to_day)) =
+                (try_local_date(from_ms, tz), try_local_date(to_ms, tz))
+            else {
+                return Vec::new();
+            };
+            let max_end_day =
+                day_from_epoch_clamped(epoch_days(from_day).saturating_add(i64::from(MAX_WINDOW_CALENDAR_DAYS)));
+            let end_day = to_day.min(max_end_day);
+            walk_phased_bounded(
+                reminder,
+                anchor_date,
+                phases,
+                from_day,
+                Some(epoch_days(end_day)),
+                from_ms,
+                Some(to_ms),
+                MAX_WINDOW_OCCURRENCES,
+                tz,
+            )
+        }
     }
 }
 
@@ -554,6 +1211,87 @@ pub(crate) fn occurrences_in_window(
         return base;
     }
     merge_overrides(base, reminder, &moved, Some(to_ms))
+}
+
+/// Whether a finite `Phased` schedule still has any base scheduled occurrence strictly after `now`
+/// (ignoring pauses, evaluated directly against phase boundaries without horizon truncation).
+pub(crate) fn has_base_phased_occurrence_after(
+    reminder: &Reminder,
+    now: i64,
+    tz: &TimeZone,
+) -> bool {
+    let ScheduleTimes::Phased {
+        anchor_date,
+        phases,
+    } = &reminder.schedule
+    else {
+        return false;
+    };
+    let Some((_, ranges)) = validate_phased(anchor_date, phases) else {
+        return false;
+    };
+    let max_date_epoch = epoch_days(Date::MAX);
+    for phase in ranges.into_iter().rev() {
+        let times = sorted_times(&phase.rule.times);
+        if times.is_empty() {
+            continue;
+        }
+        let last_epoch = (phase.end - 1).min(max_date_epoch);
+        if last_epoch < phase.start {
+            continue;
+        }
+        for candidate_epoch in [last_epoch, last_epoch - 1] {
+            if candidate_epoch < phase.start {
+                continue;
+            }
+            let Some(day) = day_from_epoch(candidate_epoch) else {
+                continue;
+            };
+            if times
+                .iter()
+                .any(|&(h, m)| instant_at(day, h, m, 0, 0, tz) > now)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Whether `reminder` has any live `OccurrenceOverride` targeting an instant strictly after `now`.
+pub(crate) fn has_live_override_after(reminder: &Reminder, now: i64, tz: &TimeZone) -> bool {
+    !live_overrides(reminder, now, tz).is_empty()
+}
+
+/// Resolves the exact `dose_units` for a medication at `scheduled_time` (checking overrides and
+/// scheduled occurrences at `scheduled_time`, falling back to `reminder.pills_per_dose` for
+/// unscheduled or as-needed doses; `None` for tasks).
+pub fn scheduled_dose_units_at(
+    reminder: &Reminder,
+    scheduled_time: i64,
+    tz: &TimeZone,
+) -> Option<f64> {
+    if reminder.kind != ReminderKind::Medication {
+        return None;
+    }
+    let fallback = reminder
+        .pills_per_dose
+        .filter(|p| p.is_finite() && *p > 0.0);
+
+    if let Some(ov) = reminder.overrides.iter().find(|o| {
+        o.to == scheduled_time
+            && !is_paused_at(&reminder.pauses, o.from)
+            && !is_paused_at(&reminder.pauses, o.to)
+    }) && let Some(src) = scheduled_moment_at(reminder, ov.from, tz)
+    {
+        return src.dose_units.or(fallback);
+    }
+
+    if let Some(occ) = scheduled_moment_at(reminder, scheduled_time, tz) {
+        return occ.dose_units.or(fallback);
+    }
+
+    fallback
 }
 
 #[cfg(test)]

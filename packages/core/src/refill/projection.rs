@@ -83,6 +83,29 @@ fn whole_doses_remaining(remaining: f64, per_dose: f64) -> i64 {
     ((ratio + tol).floor() as i64).max(0)
 }
 
+fn step_fallback_dose_units(schedule: &ScheduleTimes) -> Option<f64> {
+    if !crate::parser::is_well_formed_schedule(schedule) {
+        return None;
+    }
+    match schedule {
+        ScheduleTimes::Cycle { dose_units, .. } => dose_units.filter(|u| u.is_finite() && *u > 0.0),
+        ScheduleTimes::Phased { phases, .. } => {
+            let mut first: Option<f64> = None;
+            for phase in phases {
+                if phase.times.is_empty() {
+                    continue;
+                }
+                let units = phase.dose_units.filter(|u| u.is_finite() && *u > 0.0)?;
+                if first.is_none() {
+                    first = Some(units);
+                }
+            }
+            first
+        }
+        _ => None,
+    }
+}
+
 fn validated_refill_inputs(medication: &Reminder) -> Result<(f64, f64), UnprojectableReason> {
     if medication.kind != ReminderKind::Medication {
         return Err(UnprojectableReason::NotAMedication);
@@ -93,10 +116,11 @@ fn validated_refill_inputs(medication: &Reminder) -> Result<(f64, f64), Unprojec
     let pills_remaining = medication
         .pills_remaining
         .ok_or(UnprojectableReason::NoSupply)?;
-    let pills_per_dose = medication
-        .pills_per_dose
-        .filter(|p| p.is_finite() && *p > 0.0)
-        .ok_or(UnprojectableReason::NoDoseSize)?;
+    let pills_per_dose = match medication.pills_per_dose {
+        Some(p) => Some(p).filter(|p| p.is_finite() && *p > 0.0),
+        None => step_fallback_dose_units(&medication.schedule),
+    }
+    .ok_or(UnprojectableReason::NoDoseSize)?;
     Ok((pills_remaining, pills_per_dose))
 }
 

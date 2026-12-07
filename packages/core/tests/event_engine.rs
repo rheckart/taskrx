@@ -1741,9 +1741,11 @@ fn forward_compat_unknown_events_and_schedules_over_e2ee_v1() {
         device_id: "future-dev".into(),
     };
 
-    // Strict ScheduleTimes parsing still rejects unknown variants
-    let cycle_json = r#"{"type":"cycle","onDays":21,"offDays":7,"anchorDate":"2026-08-01","times":["09:00"]}"#;
-    assert!(serde_json::from_str::<ScheduleTimes>(cycle_json).is_err());
+    // Strict ScheduleTimes parsing rejects unknown variants and malformed known variants
+    let future_sched_json = r#"{"type":"futureCadence","anchorDate":"2026-08-01","times":["09:00"]}"#;
+    assert!(serde_json::from_str::<ScheduleTimes>(future_sched_json).is_err());
+    let malformed_cycle_json = r#"{"type":"cycle","onDays":21,"offDays":7,"anchorDate":"2026-08-01","times":["09:00"]}"#;
+    assert!(serde_json::from_str::<ScheduleTimes>(malformed_cycle_json).is_err());
 
     let unknown_event_wire = encrypt_raw_e2ee(
         &key,
@@ -1758,15 +1760,15 @@ fn forward_compat_unknown_events_and_schedules_over_e2ee_v1() {
 
     let future_created_wire = encrypt_raw_e2ee(
         &key,
-        "evt-future-cycle-create",
+        "evt-future-sched-create",
         &hlc2,
-        r#"{"type":"reminderCreated","reminderId":"rem-cyc","userId":"u1","kind":"medication","name":"Pill","schedule":{"type":"cycle","onDays":21,"offDays":7},"priority":"normal","createdAt":11000,"updatedAt":11000}"#,
+        r#"{"type":"reminderCreated","reminderId":"rem-cyc","userId":"u1","kind":"medication","name":"Pill","schedule":{"type":"futureCadence","cadence":[21,7]},"priority":"normal","createdAt":11000,"updatedAt":11000}"#,
     );
     let mut future_patch_wire = encrypt_raw_e2ee(
         &key,
-        "evt-future-phased-patch",
+        "evt-future-sched-patch",
         &hlc3,
-        r#"{"type":"reminderFieldUpdated","reminderId":"rem-cyc","patch":{"schedule":{"type":"phased","phases":[]}},"updatedAt":12000}"#,
+        r#"{"type":"reminderFieldUpdated","reminderId":"rem-cyc","patch":{"schedule":{"type":"futureTaper","stages":[]}},"updatedAt":12000}"#,
     );
     future_patch_wire.server_seq = Some(43);
 
@@ -1825,6 +1827,222 @@ fn forward_compat_unknown_events_and_schedules_over_e2ee_v1() {
         assert_eq!(reopened.last_server_seq().unwrap(), Some(43));
         let rem = reopened.get_reminder("rem-cyc").unwrap().unwrap();
         assert_eq!(rem.schedule, ScheduleTimes::None);
+    }
+
+    let _ = std::fs::remove_file(&tmp);
+    let _ = std::fs::remove_file(format!("{}-wal", tmp.display()));
+    let _ = std::fs::remove_file(format!("{}-shm", tmp.display()));
+}
+
+#[test]
+fn cycle_and_phased_e2ee_roundtrip_legacy_import_and_wal_reopen() {
+    use taskrx_core::domain::PhaseRule;
+
+    let tmp = std::env::temp_dir().join(format!(
+        "taskrx_p2_regimens_{}.sqlite3",
+        uuid::Uuid::new_v4()
+    ));
+    let key = MasterKey::generate();
+
+    let cycle_sched = ScheduleTimes::Cycle {
+        anchor_date: "2026-08-01".into(),
+        active_days: 21,
+        off_days: 7,
+        times: vec!["09:00".into()],
+        dose_units: Some(1.5),
+    };
+    let phased_sched = ScheduleTimes::Phased {
+        anchor_date: "2026-08-01".into(),
+        phases: vec![
+            PhaseRule {
+                duration_days: 5,
+                times: vec!["09:00".into()],
+                dose_units: Some(3.0),
+            },
+            PhaseRule {
+                duration_days: 3,
+                times: vec![],
+                dose_units: None,
+            },
+            PhaseRule {
+                duration_days: 5,
+                times: vec!["09:00".into(), "21:00".into()],
+                dose_units: Some(1.0),
+            },
+        ],
+    };
+
+    {
+        let store = EventStore::open(&tmp, key.clone(), "dev-a").unwrap();
+        let cycle_created = DomainEvent::ReminderCreated {
+            reminder_id: "rem-cycle".into(),
+            user_id: "u1".into(),
+            kind: ReminderKind::Medication,
+            name: "CycleMed".into(),
+            rxcui: None,
+            dosage: Some("10mg".into()),
+            instructions: None,
+            schedule: cycle_sched.clone(),
+            priority: Priority::Normal,
+            tags: vec![],
+            pills_remaining: Some(30.0),
+            pills_per_dose: None,
+            refill_reminder_days: Some(7),
+            caregiver_ids: vec![],
+            active: true,
+            pauses: vec![],
+            overrides: vec![],
+            notice_rules: vec![],
+            created_at: 10_000,
+            updated_at: 10_000,
+        };
+        store.append_local(cycle_created, 10_000).unwrap();
+
+        let phased_created = DomainEvent::ReminderCreated {
+            reminder_id: "rem-phased".into(),
+            user_id: "u1".into(),
+            kind: ReminderKind::Medication,
+            name: "Prednisone".into(),
+            rxcui: None,
+            dosage: Some("5mg".into()),
+            instructions: None,
+            schedule: ScheduleTimes::Daily {
+                times: vec!["09:00".into()],
+            },
+            priority: Priority::Normal,
+            tags: vec![],
+            pills_remaining: Some(25.0),
+            pills_per_dose: None,
+            refill_reminder_days: Some(7),
+            caregiver_ids: vec![],
+            active: true,
+            pauses: vec![],
+            overrides: vec![],
+            notice_rules: vec![],
+            created_at: 11_000,
+            updated_at: 11_000,
+        };
+        store.append_local(phased_created, 11_000).unwrap();
+        store
+            .append_local(
+                DomainEvent::ReminderFieldUpdated {
+                    reminder_id: "rem-phased".into(),
+                    patch: ReminderEventPatch {
+                        schedule: Some(phased_sched.clone()),
+                        ..Default::default()
+                    },
+                    updated_at: 12_000,
+                },
+                12_000,
+            )
+            .unwrap();
+
+        // Legacy Convex-format snapshot import (float64 day counts + unpadded "9:00")
+        let legacy_json = serde_json::json!({
+            "reminders": [
+                {
+                    "id": "leg-cycle",
+                    "userId": "u1",
+                    "kind": "medication",
+                    "name": "LegacyCycle",
+                    "schedule": {
+                        "type": "cycle",
+                        "anchorDate": "2026-08-01",
+                        "activeDays": 21.0,
+                        "offDays": 7.0,
+                        "times": ["9:00"],
+                        "doseUnits": 2.0
+                    },
+                    "priority": "normal",
+                    "active": true,
+                    "createdAt": 13000.0,
+                    "updatedAt": 13000.0
+                },
+                {
+                    "id": "leg-phased",
+                    "userId": "u1",
+                    "kind": "medication",
+                    "name": "LegacyPhased",
+                    "schedule": {
+                        "type": "phased",
+                        "anchorDate": "2026-08-01",
+                        "phases": [
+                            { "durationDays": 5.0, "times": ["9:00"], "doseUnits": 3.0 },
+                            { "durationDays": 2.0 },
+                            { "durationDays": 5.0, "times": ["8:30"], "doseUnits": 1.0 }
+                        ]
+                    },
+                    "priority": "normal",
+                    "active": true,
+                    "createdAt": 14000.0,
+                    "updatedAt": 14000.0
+                }
+            ]
+        });
+        let snapshot: LegacySnapshot = serde_json::from_value(legacy_json).unwrap();
+        let report = store.import_legacy_snapshot(&snapshot, 15_000).unwrap();
+        assert_eq!(report.reminders_imported, 2);
+
+        // Replicate encrypted wire events to a fresh store
+        let wires = store.pending_events().unwrap();
+        let store_b = EventStore::open_in_memory(key.clone(), "dev-b").unwrap();
+        let ingest = store_b.ingest_remote(&wires).unwrap();
+        assert_eq!(ingest.accepted, 5);
+        assert_eq!(ingest.rejected, 0);
+        assert_eq!(
+            store_b.get_reminder("rem-cycle").unwrap().unwrap().schedule,
+            cycle_sched
+        );
+        assert_eq!(
+            store_b.get_reminder("rem-phased").unwrap().unwrap().schedule,
+            phased_sched
+        );
+    }
+
+    // Reopen persisted SQLite WAL DB cleanly
+    {
+        let reopened = EventStore::open(&tmp, key, "dev-a").unwrap();
+        assert_eq!(
+            reopened.get_reminder("rem-cycle").unwrap().unwrap().schedule,
+            cycle_sched
+        );
+        assert_eq!(
+            reopened.get_reminder("rem-phased").unwrap().unwrap().schedule,
+            phased_sched
+        );
+        assert_eq!(
+            reopened.get_reminder("leg-cycle").unwrap().unwrap().schedule,
+            ScheduleTimes::Cycle {
+                anchor_date: "2026-08-01".into(),
+                active_days: 21,
+                off_days: 7,
+                times: vec!["09:00".into()],
+                dose_units: Some(2.0),
+            }
+        );
+        assert_eq!(
+            reopened.get_reminder("leg-phased").unwrap().unwrap().schedule,
+            ScheduleTimes::Phased {
+                anchor_date: "2026-08-01".into(),
+                phases: vec![
+                    PhaseRule {
+                        duration_days: 5,
+                        times: vec!["09:00".into()],
+                        dose_units: Some(3.0),
+                    },
+                    PhaseRule {
+                        duration_days: 2,
+                        times: vec![],
+                        dose_units: None,
+                    },
+                    PhaseRule {
+                        duration_days: 5,
+                        times: vec!["08:30".into()],
+                        dose_units: Some(1.0),
+                    },
+                ],
+            }
+        );
     }
 
     let _ = std::fs::remove_file(&tmp);

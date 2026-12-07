@@ -51,6 +51,7 @@ pub fn row_from_json(v: &Value) -> Result<TimelineRow, String> {
             .and_then(Value::as_bool)
             .ok_or("a row with no isNext")?,
         completed_at: opt_int(v, "completedAt"),
+        dose_units: v.get("doseUnits").and_then(Value::as_f64),
     })
 }
 

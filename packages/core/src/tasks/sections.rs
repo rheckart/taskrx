@@ -14,13 +14,13 @@ use crate::timeline::{
 };
 
 /// One local day of Upcoming rows.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct UpcomingDay {
     pub day_start: i64,
     pub rows: Vec<TimelineRow>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct TaskSections {
     pub overdue: Vec<TimelineRow>,
     pub due_today: Vec<TimelineRow>,
@@ -206,6 +206,7 @@ pub fn assemble_tasks_tab(input: &TasksTabInput) -> TaskSections {
                 completed_at: instance
                     .completed_at
                     .filter(|_| status == InstanceStatus::Completed),
+                dose_units: None,
             })
         })
         .collect();
@@ -237,6 +238,7 @@ pub fn assemble_tasks_tab(input: &TasksTabInput) -> TaskSections {
                 snoozed_until: None,
                 is_next: false,
                 completed_at: None,
+                dose_units: None,
             })
         })
         .collect();

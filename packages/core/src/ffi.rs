@@ -108,7 +108,7 @@ pub struct FfiOccurrenceKey {
     pub scheduled_time: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct FfiTimelineSlot {
     pub scheduled_time: i64,
     pub rows: Vec<TimelineRow>,
@@ -153,6 +153,7 @@ pub struct FfiProposal {
 pub enum FfiReminderPhase {
     Active,
     Paused { window: PauseWindow },
+    CourseCompleted,
     Stopped,
 }
 
@@ -436,8 +437,36 @@ pub fn reminder_phase(reminder: Reminder, now: i64) -> FfiReminderPhase {
     match crate::domain::reminder_phase(&reminder, now) {
         ReminderPhase::Active => FfiReminderPhase::Active,
         ReminderPhase::Paused(window) => FfiReminderPhase::Paused { window },
+        ReminderPhase::CourseCompleted => FfiReminderPhase::CourseCompleted,
         ReminderPhase::Stopped => FfiReminderPhase::Stopped,
     }
+}
+
+#[uniffi::export]
+pub fn reminder_phase_in_zone(
+    reminder: Reminder,
+    now: i64,
+    zone_id: String,
+) -> Result<FfiReminderPhase, TaskRxCoreError> {
+    let tz = resolve_tz(&zone_id)?;
+    Ok(
+        match crate::domain::reminder_phase_in_zone(&reminder, now, &tz) {
+            ReminderPhase::Active => FfiReminderPhase::Active,
+            ReminderPhase::Paused(window) => FfiReminderPhase::Paused { window },
+            ReminderPhase::CourseCompleted => FfiReminderPhase::CourseCompleted,
+            ReminderPhase::Stopped => FfiReminderPhase::Stopped,
+        },
+    )
+}
+
+#[uniffi::export]
+pub fn is_course_completed(
+    reminder: Reminder,
+    now: i64,
+    zone_id: String,
+) -> Result<bool, TaskRxCoreError> {
+    let tz = resolve_tz(&zone_id)?;
+    Ok(crate::domain::is_course_completed(&reminder, now, &tz))
 }
 
 #[uniffi::export]
@@ -450,6 +479,7 @@ pub fn reminder_actions(reminder: Reminder, phase: FfiReminderPhase) -> Vec<Remi
     let phase = match phase {
         FfiReminderPhase::Active => ReminderPhase::Active,
         FfiReminderPhase::Paused { window } => ReminderPhase::Paused(window),
+        FfiReminderPhase::CourseCompleted => ReminderPhase::CourseCompleted,
         FfiReminderPhase::Stopped => ReminderPhase::Stopped,
     };
     crate::domain::reminder_actions(&reminder, phase)
@@ -1416,6 +1446,20 @@ pub fn latest_occurrence_before(
     let tz = resolve_tz(&zone_id)?;
     Ok(crate::schedule::latest_occurrence_before(
         &reminder, now, &tz,
+    ))
+}
+
+#[uniffi::export]
+pub fn scheduled_dose_units_at(
+    reminder: Reminder,
+    scheduled_time: i64,
+    zone_id: String,
+) -> Result<Option<f64>, TaskRxCoreError> {
+    let tz = resolve_tz(&zone_id)?;
+    Ok(crate::schedule::scheduled_dose_units_at(
+        &reminder,
+        scheduled_time,
+        &tz,
     ))
 }
 

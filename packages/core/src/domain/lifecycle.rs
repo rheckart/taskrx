@@ -2,6 +2,8 @@
 //! Kotlin: `core/domain/InstanceLifecycle.kt`, `ReminderLifecycle.kt`, `Pause.kt`,
 //! `OccurrenceOverride.kt`.
 
+use jiff::tz::TimeZone;
+
 use super::enums::{InstanceStatus, ReminderKind, is_answerable};
 use super::reminder::{OccurrenceOverride, PauseWindow, Reminder, ReminderInstance, is_paused_at};
 use super::schedule::ScheduleTimes;
@@ -119,6 +121,8 @@ pub enum ReminderPhase {
     Active,
     /// No Occurrences until the window ends.
     Paused(PauseWindow),
+    /// A finite `Phased` regimen whose final scheduled moment and overrides have passed.
+    CourseCompleted,
     /// `active = false`: gone for good, its history kept.
     Stopped,
 }
@@ -208,6 +212,28 @@ pub fn reminder_phase(reminder: &Reminder, now: i64) -> ReminderPhase {
     live_pause(&reminder.pauses, now).map_or(ReminderPhase::Active, ReminderPhase::Paused)
 }
 
+/// Whether `reminder` is an active, well-formed `Phased` regimen with no base occurrences or
+/// live overrides remaining after `now` in `tz`.
+pub fn is_course_completed(reminder: &Reminder, now: i64, tz: &TimeZone) -> bool {
+    reminder.active
+        && matches!(reminder.schedule, ScheduleTimes::Phased { .. })
+        && crate::parser::is_well_formed_schedule(&reminder.schedule)
+        && !crate::schedule::has_base_phased_occurrence_after(reminder, now, tz)
+        && !crate::schedule::has_live_override_after(reminder, now, tz)
+}
+
+/// The phase at `now` in `tz`: `Stopped` when inactive, `CourseCompleted` when a finite
+/// `Phased` course has finished, else `Paused` inside a live window, else `Active`.
+pub fn reminder_phase_in_zone(reminder: &Reminder, now: i64, tz: &TimeZone) -> ReminderPhase {
+    if !reminder.active {
+        return ReminderPhase::Stopped;
+    }
+    if is_course_completed(reminder, now, tz) {
+        return ReminderPhase::CourseCompleted;
+    }
+    live_pause(&reminder.pauses, now).map_or(ReminderPhase::Active, ReminderPhase::Paused)
+}
+
 /// Only a scheduled medication has moments a pause could hold back.
 pub fn can_pause(reminder: &Reminder) -> bool {
     reminder.active
@@ -221,7 +247,7 @@ pub fn reminder_actions(reminder: &Reminder, phase: ReminderPhase) -> Vec<Remind
     match phase {
         ReminderPhase::Active if can_pause(reminder) => actions.push(ReminderAction::Pause),
         ReminderPhase::Paused(_) => actions.push(ReminderAction::Resume),
-        _ => {}
+        ReminderPhase::CourseCompleted | ReminderPhase::Stopped | ReminderPhase::Active => {}
     }
     if phase != ReminderPhase::Stopped {
         actions.push(ReminderAction::Stop);

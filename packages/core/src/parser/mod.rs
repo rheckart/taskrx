@@ -6,9 +6,12 @@
 
 use std::sync::LazyLock;
 
+use jiff::tz::TimeZone;
 use regex::Regex;
 
-use crate::domain::{DAYS_OF_MONTH, Priority, Reminder, ReminderKind, ScheduleTimes};
+use crate::domain::{
+    DAYS_OF_MONTH, PhaseRule, Priority, Reminder, ReminderKind, ScheduleTimes, parse_civil_date,
+};
 
 pub mod schedule_grammar;
 pub use schedule_grammar::*;
@@ -283,6 +286,12 @@ fn try_parse_priority(token: &str, tokens: &[String], index: isize) -> Option<(P
     None
 }
 
+fn utc_date_string(ms: i64) -> String {
+    jiff::Timestamp::from_millisecond(ms)
+        .map(|ts| ts.to_zoned(TimeZone::UTC).date().to_string())
+        .unwrap_or_else(|_| "1970-01-01".to_string())
+}
+
 fn try_parse_every(
     token: &str,
     tokens: &[String],
@@ -292,6 +301,18 @@ fn try_parse_every(
     let next = token_at(tokens, index + 1)?;
     if !eq(Some(token), "every") {
         return None;
+    }
+    if eq(Some(next), "other") && unit_of(token_at(tokens, index + 2), DAYS) {
+        return Some((
+            ScheduleTimes::Cycle {
+                anchor_date: utc_date_string(now),
+                active_days: 1,
+                off_days: 1,
+                times: vec![],
+                dose_units: None,
+            },
+            3,
+        ));
     }
     let spelled = unit_of(Some(next), FORTNIGHTS).then_some(1);
     let count = spelled
@@ -344,6 +365,18 @@ fn try_parse_every(
         ));
     }
     None
+}
+
+fn try_parse_for_days(token: &str, tokens: &[String], index: isize) -> Option<(i32, isize)> {
+    if !eq(Some(token), "for") {
+        return None;
+    }
+    let count_tok = token_at(tokens, index + 1)?;
+    let days = parse_int_token(Some(count_tok)).or_else(|| lookup_number_word(count_tok))?;
+    if days < 1 {
+        return None;
+    }
+    unit_of(token_at(tokens, index + 2), DAYS).then_some((days, 3))
 }
 
 fn try_parse_at_time(token: &str, tokens: &[String], index: isize) -> Option<(String, isize)> {
@@ -454,6 +487,19 @@ fn merge_time(schedule: Option<&ScheduleTimes>, time: &str) -> ScheduleTimes {
             days_of_week: days_of_week.clone(),
             times: merged(times),
         },
+        Some(ScheduleTimes::Cycle {
+            anchor_date,
+            active_days,
+            off_days,
+            times,
+            dose_units,
+        }) => ScheduleTimes::Cycle {
+            anchor_date: anchor_date.clone(),
+            active_days: *active_days,
+            off_days: *off_days,
+            times: merged(times),
+            dose_units: *dose_units,
+        },
         _ => ScheduleTimes::Daily {
             times: vec![time.to_string()],
         },
@@ -527,6 +573,7 @@ struct State<'a> {
     name_closed: bool,
     as_needed: bool,
     monthly_named: bool,
+    duration_days: Option<i32>,
 }
 
 impl State<'_> {
@@ -732,6 +779,11 @@ fn consume_token(state: &mut State, token: &str, index: isize) -> isize {
         state.close_name_if_set();
         return consumed;
     }
+    if let Some((days, consumed)) = try_parse_for_days(token, tokens, index) {
+        state.duration_days = Some(days);
+        state.close_name_if_set();
+        return consumed;
+    }
     if eq(Some(token), "every") {
         state.close_name_if_set();
         return 1;
@@ -839,6 +891,7 @@ fn read_with_parser(phrase: &str, now: i64) -> PhraseReading {
         name_closed: false,
         as_needed: false,
         monthly_named: false,
+        duration_days: None,
     };
     let mut next = 0isize;
     for (i, token) in tokens.iter().enumerate() {
@@ -877,6 +930,49 @@ fn read_with_parser(phrase: &str, now: i64) -> PhraseReading {
                 max_per_24h: None,
             }
         });
+    } else {
+        if let Some(ScheduleTimes::Cycle {
+            anchor_date,
+            active_days,
+            off_days,
+            times,
+            dose_units,
+        }) = &state.schedule
+            && times.is_empty()
+        {
+            state.schedule = Some(ScheduleTimes::Cycle {
+                anchor_date: anchor_date.clone(),
+                active_days: *active_days,
+                off_days: *off_days,
+                times: vec!["09:00".into()],
+                dose_units: *dose_units,
+            });
+        }
+        if let Some(duration_days) = state.duration_days {
+            match &state.schedule {
+                None => {
+                    state.schedule = Some(ScheduleTimes::Phased {
+                        anchor_date: utc_date_string(state.now),
+                        phases: vec![PhaseRule {
+                            duration_days,
+                            times: vec!["09:00".into()],
+                            dose_units: None,
+                        }],
+                    });
+                }
+                Some(ScheduleTimes::Daily { times }) => {
+                    state.schedule = Some(ScheduleTimes::Phased {
+                        anchor_date: utc_date_string(state.now),
+                        phases: vec![PhaseRule {
+                            duration_days,
+                            times: times.clone(),
+                            dose_units: None,
+                        }],
+                    });
+                }
+                _ => {}
+            }
+        }
     }
 
     if state.name_is_blank() {
@@ -1054,5 +1150,49 @@ pub fn is_well_formed_schedule(schedule: &ScheduleTimes) -> bool {
             min_gap_minutes,
             max_per_24h,
         } => *min_gap_minutes > 0 && max_per_24h.is_none_or(|m| m > 0),
+        ScheduleTimes::Cycle {
+            anchor_date,
+            active_days,
+            off_days,
+            times,
+            dose_units,
+        } => {
+            parse_civil_date(anchor_date).is_some()
+                && *active_days >= 1
+                && *off_days >= 1
+                && active_days.checked_add(*off_days).is_some()
+                && !times.is_empty()
+                && times.iter().all(|t| is_usable_time(t))
+                && dose_units.is_none_or(|d| d.is_finite() && d > 0.0)
+        }
+        ScheduleTimes::Phased {
+            anchor_date,
+            phases,
+        } => {
+            if parse_civil_date(anchor_date).is_none() || phases.is_empty() {
+                return false;
+            }
+            let mut total_days: i32 = 0;
+            let mut has_active_phase = false;
+            for phase in phases {
+                if phase.duration_days < 1 {
+                    return false;
+                }
+                let Some(sum) = total_days.checked_add(phase.duration_days) else {
+                    return false;
+                };
+                total_days = sum;
+                if !phase.times.iter().all(|t| is_usable_time(t)) {
+                    return false;
+                }
+                if !phase.dose_units.is_none_or(|d| d.is_finite() && d > 0.0) {
+                    return false;
+                }
+                if !phase.times.is_empty() {
+                    has_active_phase = true;
+                }
+            }
+            has_active_phase
+        }
     }
 }
