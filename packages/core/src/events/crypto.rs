@@ -10,6 +10,7 @@ use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce};
 use data_encoding::BASE32_NOPAD;
 use hkdf::Hkdf;
 use rand_core::{OsRng, RngCore};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use x25519_dalek::{EphemeralSecret, PublicKey, StaticSecret};
 
@@ -153,6 +154,11 @@ impl MasterKey {
         hlc: &Hlc,
         event: &DomainEvent,
     ) -> Result<WireEvent, EventError> {
+        if matches!(event, DomainEvent::Unknown) {
+            return Err(EventError::InvalidState(
+                "Cannot emit Unknown domain event".to_string(),
+            ));
+        }
         let plaintext = serde_json::to_vec(event)?;
         let aad = event_aad(event_id, hlc.wall_ms, hlc.counter, &hlc.device_id);
         let mut nonce_bytes = [0u8; AEAD_NONCE_LEN];
@@ -227,6 +233,11 @@ pub fn seal_notice_envelope(
     hlc: &Hlc,
     event: &DomainEvent,
 ) -> Result<WireEvent, EventError> {
+    if matches!(event, DomainEvent::Unknown) {
+        return Err(EventError::InvalidState(
+            "Cannot emit Unknown domain event".to_string(),
+        ));
+    }
     let pk_bytes = BASE64
         .decode(recipient_pubkey_b64.trim())
         .map_err(|e| EventError::Crypto(format!("Invalid recipient mailbox pubkey base64: {e}")))?;
@@ -347,5 +358,137 @@ pub fn open_envelope(master_key: &MasterKey, wire: &WireEvent) -> Result<DomainE
         }
     };
 
-    serde_json::from_slice(&plaintext).map_err(|e| EventError::Json(e.to_string()))
+    match serde_json::from_slice::<DomainEvent>(&plaintext) {
+        Ok(event) => Ok(event),
+        Err(strict_err) if wire.kind == EVENT_KIND_E2EE_V1 => {
+            decode_e2ee_forward_compat(&plaintext, strict_err)
+        }
+        Err(strict_err) => Err(EventError::Json(strict_err.to_string())),
+    }
+}
+
+const KNOWN_DOMAIN_EVENT_TYPES: &[&str] = &[
+    "reminderCreated",
+    "reminderFieldUpdated",
+    "supplySet",
+    "occurrenceAnswered",
+    "occurrenceReopened",
+    "noticeRecorded",
+    "noticeResolved",
+    "noticeDeleted",
+    "watchedSourceUpserted",
+    "watchedSourceDeleted",
+    "localUserAdopted",
+];
+
+const KNOWN_SCHEDULE_TYPES: &[&str] = &[
+    "daily",
+    "interval",
+    "weekly",
+    "monthly",
+    "once",
+    "none",
+    "asNeeded",
+];
+
+fn replace_unknown_schedule_with_none(schedule_slot: &mut Value) -> bool {
+    let Some(sched_type) = schedule_slot
+        .as_object()
+        .and_then(|o| o.get("type"))
+        .and_then(Value::as_str)
+    else {
+        return false;
+    };
+    if KNOWN_SCHEDULE_TYPES.contains(&sched_type) {
+        return false;
+    }
+    *schedule_slot = json!({ "type": "none" });
+    true
+}
+
+fn decode_e2ee_forward_compat(
+    plaintext: &[u8],
+    strict_err: serde_json::Error,
+) -> Result<DomainEvent, EventError> {
+    let Ok(mut val) = serde_json::from_slice::<Value>(plaintext) else {
+        return Err(EventError::Json(strict_err.to_string()));
+    };
+    let Some(obj) = val.as_object_mut() else {
+        return Err(EventError::Json(strict_err.to_string()));
+    };
+    let Some(event_type) = obj.get("type").and_then(Value::as_str) else {
+        return Err(EventError::Json(strict_err.to_string()));
+    };
+    if !KNOWN_DOMAIN_EVENT_TYPES.contains(&event_type) {
+        return Ok(DomainEvent::Unknown);
+    }
+    let replaced = match event_type {
+        "reminderCreated" => obj
+            .get_mut("schedule")
+            .is_some_and(replace_unknown_schedule_with_none),
+        "reminderFieldUpdated" => obj
+            .get_mut("patch")
+            .and_then(Value::as_object_mut)
+            .and_then(|p| p.get_mut("schedule"))
+            .is_some_and(replace_unknown_schedule_with_none),
+        _ => false,
+    };
+    if replaced {
+        serde_json::from_value::<DomainEvent>(val).map_err(|e| EventError::Json(e.to_string()))
+    } else {
+        Err(EventError::Json(strict_err.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sealed_notice_v1_rejects_unknown_event_types_while_e2ee_v1_accepts_them() {
+        let key = MasterKey::generate();
+        let pub_b64 = key.mailbox_pubkey_base64();
+        let pk_bytes = BASE64.decode(pub_b64).unwrap();
+        let recipient_arr: [u8; 32] = pk_bytes.try_into().unwrap();
+        let recipient_pk = PublicKey::from(recipient_arr);
+
+        let eph_sk = EphemeralSecret::random_from_rng(OsRng);
+        let eph_pk = PublicKey::from(&eph_sk);
+        let shared = eph_sk.diffie_hellman(&recipient_pk);
+        let aead_key =
+            sealed_notice_aead_key(shared.as_bytes(), eph_pk.as_bytes(), recipient_pk.as_bytes());
+        let nonce_bytes = [9u8; AEAD_NONCE_LEN];
+        let hlc = Hlc {
+            wall_ms: 5_000,
+            counter: 0,
+            device_id: "relay".into(),
+        };
+        let aad = event_aad("evt-s-unk", hlc.wall_ms, hlc.counter, &hlc.device_id);
+        let ct = ChaCha20Poly1305::new((&aead_key).into())
+            .encrypt(
+                Nonce::from_slice(&nonce_bytes),
+                Payload {
+                    msg: br#"{"type":"profileCreated","profileId":"p1"}"#,
+                    aad: &aad,
+                },
+            )
+            .unwrap();
+        let mut combined = [0u8; SEALED_NONCE_LEN];
+        combined[..X25519_KEY_LEN].copy_from_slice(eph_pk.as_bytes());
+        combined[X25519_KEY_LEN..].copy_from_slice(&nonce_bytes);
+        let sealed_unknown = WireEvent {
+            event_id: "evt-s-unk".into(),
+            hlc_wall_ms: hlc.wall_ms,
+            hlc_counter: hlc.counter,
+            device_id: hlc.device_id,
+            server_seq: None,
+            kind: EVENT_KIND_SEALED_NOTICE_V1.into(),
+            nonce: BASE64.encode(combined),
+            ciphertext: BASE64.encode(ct),
+        };
+        assert!(matches!(
+            open_envelope(&key, &sealed_unknown),
+            Err(EventError::Json(_))
+        ));
+    }
 }

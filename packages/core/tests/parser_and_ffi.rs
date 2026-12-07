@@ -261,5 +261,19 @@ fn ffi_entrypoints_round_trip_cleanly() {
         None
     );
 
+    assert_eq!(
+        ffi::project_supply_needed(vec![med.clone()], 0, 86_400_000, "bad/zone".into()),
+        Err(TaskRxCoreError::InvalidTimezone {
+            zone_id: "bad/zone".into()
+        })
+    );
+    let day0 = 1_786_608_000_000_i64; // 2026-08-13T08:00:00Z
+    let supply_needs =
+        ffi::project_supply_needed(vec![med], day0, day0 + 3 * 86_400_000, "UTC".into()).unwrap();
+    assert_eq!(supply_needs.len(), 1);
+    assert_eq!(supply_needs[0].occurrence_count, 3);
+    assert_eq!(supply_needs[0].units_needed, 3.0);
+    assert_eq!(supply_needs[0].shortfall_units, Some(1.0));
+
     let _ = InstanceStatus::Completed;
 }

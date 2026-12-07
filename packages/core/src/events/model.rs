@@ -239,6 +239,8 @@ pub enum DomainEvent {
         snooze_count_delta: i32,
         #[serde(default)]
         notes: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        units_consumed: Option<f64>,
         created_at: i64,
         updated_at: i64,
     },
@@ -303,6 +305,9 @@ pub enum DomainEvent {
         from_user_id: String,
         to_user_id: String,
     },
+    /// Forward-compatibility fallback for `e2ee_v1` event types introduced by newer clients.
+    #[serde(skip_serializing)]
+    Unknown,
 }
 
 fn default_true() -> bool {
@@ -541,7 +546,7 @@ impl From<Reminder> for LegacyReminder {
 }
 
 /// Legacy Room / Convex reminder instance row.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LegacyInstance {
     pub id: String,
@@ -559,6 +564,8 @@ pub struct LegacyInstance {
     pub snooze_count: i32,
     #[serde(default)]
     pub notes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub units_consumed: Option<f64>,
     #[serde(deserialize_with = "flex_num::de_i64")]
     pub created_at: i64,
     #[serde(deserialize_with = "flex_num::de_i64")]
@@ -578,6 +585,7 @@ impl From<ReminderInstance> for LegacyInstance {
             snoozed_until: i.snoozed_until,
             snooze_count: i.snooze_count,
             notes: i.notes,
+            units_consumed: i.units_consumed,
             created_at: i.created_at,
             updated_at: i.updated_at,
         }

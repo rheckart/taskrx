@@ -289,6 +289,7 @@ fn lattice_causal_reopen_skew_immunity_and_pn_counter() {
                 snoozed_until: None,
                 snooze_count_delta: 0,
                 notes: None,
+                units_consumed: None,
                 created_at: 10_000,
                 updated_at: 10_000,
             },
@@ -308,6 +309,7 @@ fn lattice_causal_reopen_skew_immunity_and_pn_counter() {
                 snoozed_until: Some(15_000),
                 snooze_count_delta: 1,
                 notes: Some("take after food".to_string()),
+                units_consumed: None,
                 created_at: 10_000,
                 updated_at: 12_000,
             },
@@ -327,6 +329,7 @@ fn lattice_causal_reopen_skew_immunity_and_pn_counter() {
                 snoozed_until: None,
                 snooze_count_delta: 0,
                 notes: None,
+                units_consumed: None,
                 created_at: 10_000,
                 updated_at: 13_000,
             },
@@ -359,6 +362,7 @@ fn lattice_causal_reopen_skew_immunity_and_pn_counter() {
                 snoozed_until: None,
                 snooze_count_delta: 0,
                 notes: None,
+                units_consumed: None,
                 created_at: 10_000,
                 updated_at: 14_000,
             },
@@ -389,6 +393,7 @@ fn lattice_causal_reopen_skew_immunity_and_pn_counter() {
                 snoozed_until: None,
                 snooze_count_delta: 0,
                 notes: None,
+                units_consumed: None,
                 created_at: 10_000,
                 updated_at: 15_000,
             },
@@ -420,6 +425,7 @@ fn lattice_causal_reopen_skew_immunity_and_pn_counter() {
                 snoozed_until: None,
                 snooze_count_delta: 0,
                 notes: None,
+                units_consumed: None,
                 created_at: 20_000,
                 updated_at: 20_100,
             },
@@ -439,6 +445,7 @@ fn lattice_causal_reopen_skew_immunity_and_pn_counter() {
                 snoozed_until: None,
                 snooze_count_delta: 0,
                 notes: None,
+                units_consumed: None,
                 created_at: 20_000,
                 updated_at: 20_200,
             },
@@ -510,6 +517,7 @@ fn lattice_causal_reopen_skew_immunity_and_pn_counter() {
                     snoozed_until: None,
                     snooze_count_delta: 0,
                     notes: None,
+                    units_consumed: None,
                     created_at: 30_000,
                     updated_at: 30_000,
                 },
@@ -524,6 +532,7 @@ fn lattice_causal_reopen_skew_immunity_and_pn_counter() {
                     snoozed_until: None,
                     snooze_count_delta: 0,
                     notes: None,
+                    units_consumed: None,
                     created_at: 40_000,
                     updated_at: 40_000,
                 },
@@ -575,6 +584,7 @@ fn lattice_causal_reopen_skew_immunity_and_pn_counter() {
             snoozed_until: None,
             snooze_count_delta: 0,
             notes: None,
+            units_consumed: None,
             created_at: 20_000,
             updated_at: 3_005_000,
         },
@@ -661,6 +671,7 @@ fn legacy_import_zero_data_loss_idempotency_and_sqlite_wal_reopen() {
         snoozed_until: None,
         snooze_count: 1,
         notes: Some("taken late".to_string()),
+        units_consumed: None,
         created_at: 1_500,
         updated_at: 1_550,
     };
@@ -675,6 +686,7 @@ fn legacy_import_zero_data_loss_idempotency_and_sqlite_wal_reopen() {
         snoozed_until: None,
         snooze_count: 2,
         notes: Some("snoozed twice earlier".to_string()),
+        units_consumed: None,
         created_at: 2_000,
         updated_at: 2_500,
     };
@@ -1014,6 +1026,7 @@ fn convergence_1000_trials_three_replicas_skew_shuffle_duplicates() {
                                 } else {
                                     None
                                 },
+                                units_consumed: None,
                                 created_at: base_t + 10_000,
                                 updated_at: now,
                             },
@@ -1297,6 +1310,7 @@ fn ffi_event_store_deletions_and_legacy_room_shapes() {
                 snoozed_until: None,
                 snooze_count_delta: 0,
                 notes: Some("ok".into()),
+                units_consumed: None,
                 created_at: 70_000,
                 updated_at: 70_500,
             },
@@ -1399,4 +1413,421 @@ fn ffi_event_store_deletions_and_legacy_room_shapes() {
         store.append_events_json("{bad".into(), 0),
         Err(TaskRxCoreError::InvalidJson { .. })
     ));
+    assert!(matches!(
+        store.append_events_json(r#"[{"type":"unknown"}]"#.into(), 0),
+        Err(TaskRxCoreError::Rejected { .. })
+    ));
+
+    // FfiEventStore::answer_occurrence with explicit variable units_consumed + reopen refund
+    let inst_var = instance_id_for("r-room-1", 80_000);
+    store
+        .answer_occurrence(
+            FfiAnswerOccurrenceInput {
+                instance_id: inst_var.clone(),
+                reminder_id: "r-room-1".into(),
+                user_id: "u-local".into(),
+                reminder_kind: ReminderKind::Medication,
+                scheduled_time: 80_000,
+                status: InstanceStatus::Completed,
+                completed_at: Some(80_500),
+                snoozed_until: None,
+                snooze_count_delta: 0,
+                notes: None,
+                units_consumed: Some(2.5),
+                created_at: 80_000,
+                updated_at: 80_500,
+            },
+            80_500,
+        )
+        .unwrap();
+    assert_eq!(
+        store.get_reminder("r-room-1".into()).unwrap().unwrap().pills_remaining,
+        Some(17.5)
+    );
+    assert_eq!(
+        store.get_instance(inst_var.clone()).unwrap().unwrap().units_consumed,
+        Some(2.5)
+    );
+    store.reopen_occurrence(inst_var, 81_000, 81_000).unwrap();
+    assert_eq!(
+        store.get_reminder("r-room-1".into()).unwrap().unwrap().pills_remaining,
+        Some(20.0)
+    );
+}
+
+#[test]
+fn variable_units_consumed_pn_counter_backward_compat_and_reanchoring() {
+    let key = MasterKey::generate();
+    let store_a = EventStore::open_in_memory(key.clone(), "dev-a").unwrap();
+    let store_b = EventStore::open_in_memory(key, "dev-b").unwrap();
+
+    // Backward compat: JSON without `unitsConsumed` deserializes cleanly & omits `unitsConsumed` when None
+    let legacy_event_json = r#"{
+        "type": "occurrenceAnswered",
+        "instanceId": "inst-legacy",
+        "reminderId": "med-v",
+        "userId": "u1",
+        "reminderKind": "medication",
+        "scheduledTime": 5000,
+        "status": "completed",
+        "completedAt": 5100,
+        "snoozeCountDelta": 0,
+        "createdAt": 5000,
+        "updatedAt": 5100
+    }"#;
+    let parsed_event: DomainEvent = serde_json::from_str(legacy_event_json).unwrap();
+    let serialized = serde_json::to_string(&parsed_event).unwrap();
+    assert!(!serialized.contains("unitsConsumed"));
+
+    let legacy_inst_json = r#"{
+        "id": "li-1",
+        "reminderId": "med-v",
+        "userId": "u1",
+        "reminderKind": "medication",
+        "scheduledTime": 5000,
+        "status": "completed",
+        "createdAt": 5000,
+        "updatedAt": 5100
+    }"#;
+    let parsed_inst: LegacyInstance = serde_json::from_str(legacy_inst_json).unwrap();
+    assert_eq!(parsed_inst.units_consumed, None);
+
+    // Create medication with 20.0 pills, 1.0 per dose
+    let created = store_a
+        .append_local(
+            DomainEvent::ReminderCreated {
+                reminder_id: "med-v".into(),
+                user_id: "u1".into(),
+                kind: ReminderKind::Medication,
+                name: "Prednisone".into(),
+                rxcui: None,
+                dosage: Some("5mg".into()),
+                instructions: None,
+                schedule: ScheduleTimes::Daily {
+                    times: vec!["09:00".into()],
+                },
+                priority: Priority::Normal,
+                tags: vec![],
+                pills_remaining: Some(20.0),
+                pills_per_dose: Some(1.0),
+                refill_reminder_days: Some(7),
+                caregiver_ids: vec![],
+                active: true,
+                pauses: vec![],
+                overrides: vec![],
+                notice_rules: vec![],
+                created_at: 1_000,
+                updated_at: 1_000,
+            },
+            1_000,
+        )
+        .unwrap();
+
+    // Mixed legacy (None) + explicit variable (Some(2.5)) + ChangeCompletedTime preserving 2.5
+    let i_legacy = instance_id_for("med-v", 10_000);
+    let i_var = instance_id_for("med-v", 20_000);
+    let w1 = store_a
+        .answer_occurrence(
+            AnswerOccurrenceInput {
+                instance_id: i_legacy.clone(),
+                reminder_id: "med-v".into(),
+                user_id: "u1".into(),
+                reminder_kind: ReminderKind::Medication,
+                scheduled_time: 10_000,
+                status: InstanceStatus::Completed,
+                completed_at: Some(10_100),
+                snoozed_until: None,
+                snooze_count_delta: 0,
+                notes: None,
+                units_consumed: None,
+                created_at: 10_000,
+                updated_at: 10_100,
+            },
+            10_100,
+        )
+        .unwrap();
+    let w2 = store_a
+        .answer_occurrence(
+            AnswerOccurrenceInput {
+                instance_id: i_var.clone(),
+                reminder_id: "med-v".into(),
+                user_id: "u1".into(),
+                reminder_kind: ReminderKind::Medication,
+                scheduled_time: 20_000,
+                status: InstanceStatus::Completed,
+                completed_at: Some(20_100),
+                snoozed_until: None,
+                snooze_count_delta: 0,
+                notes: None,
+                units_consumed: Some(2.5),
+                created_at: 20_000,
+                updated_at: 20_100,
+            },
+            20_100,
+        )
+        .unwrap();
+    // ChangeCompletedTime with units_consumed: None preserves 2.5
+    let w2_edit = store_a
+        .answer_occurrence(
+            AnswerOccurrenceInput {
+                instance_id: i_var.clone(),
+                reminder_id: "med-v".into(),
+                user_id: "u1".into(),
+                reminder_kind: ReminderKind::Medication,
+                scheduled_time: 20_000,
+                status: InstanceStatus::Completed,
+                completed_at: Some(20_200),
+                snoozed_until: None,
+                snooze_count_delta: 0,
+                notes: None,
+                units_consumed: None,
+                created_at: 20_000,
+                updated_at: 20_200,
+            },
+            20_200,
+        )
+        .unwrap();
+
+    // Update pills_per_dose to 2.0: legacy (None) uses 2.0, frozen (2.5) stays 2.5 -> 20 - 4.5 = 15.5
+    let w_patch = store_a
+        .append_local(
+            DomainEvent::ReminderFieldUpdated {
+                reminder_id: "med-v".into(),
+                patch: ReminderEventPatch {
+                    pills_per_dose: PatchField::Set(2.0),
+                    ..Default::default()
+                },
+                updated_at: 21_000,
+            },
+            21_000,
+        )
+        .unwrap();
+
+    assert_eq!(
+        store_a.get_reminder("med-v").unwrap().unwrap().pills_remaining,
+        Some(15.5)
+    );
+    assert_eq!(
+        store_a.get_instance(&i_var).unwrap().unwrap().units_consumed,
+        Some(2.5)
+    );
+
+    // SupplySet re-anchoring to 0.3, followed by three 0.1 completions -> exact 0.0 (float dust cleaned)
+    let w_supply = store_a
+        .append_local(
+            DomainEvent::SupplySet {
+                reminder_id: "med-v".into(),
+                pills_remaining: Some(0.3),
+                updated_at: 30_000,
+            },
+            30_000,
+        )
+        .unwrap();
+    let mut post_wires = Vec::new();
+    let mut post_inst_ids = Vec::new();
+    for k in 0..3_i64 {
+        let sched = 40_000 + k * 1_000;
+        let iid = instance_id_for("med-v", sched);
+        post_inst_ids.push(iid.clone());
+        post_wires.push(
+            store_a
+                .answer_occurrence(
+                    AnswerOccurrenceInput {
+                        instance_id: iid,
+                        reminder_id: "med-v".into(),
+                        user_id: "u1".into(),
+                        reminder_kind: ReminderKind::Medication,
+                        scheduled_time: sched,
+                        status: InstanceStatus::Completed,
+                        completed_at: Some(sched + 50),
+                        snoozed_until: None,
+                        snooze_count_delta: 0,
+                        notes: None,
+                        units_consumed: Some(0.1),
+                        created_at: sched,
+                        updated_at: sched + 50,
+                    },
+                    sched + 50,
+                )
+                .unwrap(),
+        );
+    }
+    assert_eq!(
+        store_a.get_reminder("med-v").unwrap().unwrap().pills_remaining,
+        Some(0.0)
+    );
+
+    // Reopening pre-anchor i_var must NOT alter post-anchor supply (stays 0.0)
+    let w_reopen_pre = store_a.reopen_occurrence(&i_var, 50_000, 50_000).unwrap();
+    assert_eq!(
+        store_a.get_reminder("med-v").unwrap().unwrap().pills_remaining,
+        Some(0.0)
+    );
+
+    // Reopening post-anchor inst_ids[0] refunds exact 0.1
+    let w_reopen_post = store_a
+        .reopen_occurrence(&post_inst_ids[0], 51_000, 51_000)
+        .unwrap();
+    assert_eq!(
+        store_a.get_reminder("med-v").unwrap().unwrap().pills_remaining,
+        Some(0.1)
+    );
+
+    // Replicate in shuffled order to store_b and confirm identical convergence
+    let mut all = vec![created, w1, w2, w2_edit, w_patch, w_supply, w_reopen_pre, w_reopen_post];
+    all.extend(post_wires);
+    all.reverse();
+    store_b.ingest_remote(&all).unwrap();
+    assert_eq!(
+        store_a.get_reminder("med-v").unwrap(),
+        store_b.get_reminder("med-v").unwrap()
+    );
+    assert_eq!(
+        store_a.list_instances("u1", Some("med-v"), None, None, None, None).unwrap(),
+        store_b.list_instances("u1", Some("med-v"), None, None, None, None).unwrap()
+    );
+}
+
+#[test]
+fn forward_compat_unknown_events_and_schedules_over_e2ee_v1() {
+    use chacha20poly1305::aead::{Aead, Payload};
+    use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce};
+    use taskrx_core::events::crypto::event_aad;
+
+    let encrypt_raw_e2ee = |key: &MasterKey, event_id: &str, hlc: &Hlc, json_str: &str| -> WireEvent {
+        let aead_key = key.event_aead_key();
+        let cipher = ChaCha20Poly1305::new((&aead_key).into());
+        let nonce_bytes = [7u8; 12];
+        let aad = event_aad(event_id, hlc.wall_ms, hlc.counter, &hlc.device_id);
+        let ct = cipher
+            .encrypt(
+                Nonce::from_slice(&nonce_bytes),
+                Payload {
+                    msg: json_str.as_bytes(),
+                    aad: &aad,
+                },
+            )
+            .unwrap();
+        WireEvent {
+            event_id: event_id.to_string(),
+            hlc_wall_ms: hlc.wall_ms,
+            hlc_counter: hlc.counter,
+            device_id: hlc.device_id.clone(),
+            server_seq: Some(42),
+            kind: taskrx_core::events::crypto::EVENT_KIND_E2EE_V1.to_string(),
+            nonce: BASE64.encode(nonce_bytes),
+            ciphertext: BASE64.encode(ct),
+        }
+    };
+
+    let tmp = std::env::temp_dir().join(format!(
+        "taskrx_forward_compat_{}.sqlite3",
+        uuid::Uuid::new_v4()
+    ));
+    let key = MasterKey::generate();
+    let hlc1 = Hlc {
+        wall_ms: 10_000,
+        counter: 0,
+        device_id: "future-dev".into(),
+    };
+    let hlc2 = Hlc {
+        wall_ms: 11_000,
+        counter: 0,
+        device_id: "future-dev".into(),
+    };
+    let hlc3 = Hlc {
+        wall_ms: 12_000,
+        counter: 0,
+        device_id: "future-dev".into(),
+    };
+
+    // Strict ScheduleTimes parsing still rejects unknown variants
+    let cycle_json = r#"{"type":"cycle","onDays":21,"offDays":7,"anchorDate":"2026-08-01","times":["09:00"]}"#;
+    assert!(serde_json::from_str::<ScheduleTimes>(cycle_json).is_err());
+
+    let unknown_event_wire = encrypt_raw_e2ee(
+        &key,
+        "evt-future-profile",
+        &hlc1,
+        r#"{"type":"profileCreated","profileId":"prof-2","name":"Child"}"#,
+    );
+    assert_eq!(
+        open_envelope(&key, &unknown_event_wire).unwrap(),
+        DomainEvent::Unknown
+    );
+
+    let future_created_wire = encrypt_raw_e2ee(
+        &key,
+        "evt-future-cycle-create",
+        &hlc2,
+        r#"{"type":"reminderCreated","reminderId":"rem-cyc","userId":"u1","kind":"medication","name":"Pill","schedule":{"type":"cycle","onDays":21,"offDays":7},"priority":"normal","createdAt":11000,"updatedAt":11000}"#,
+    );
+    let mut future_patch_wire = encrypt_raw_e2ee(
+        &key,
+        "evt-future-phased-patch",
+        &hlc3,
+        r#"{"type":"reminderFieldUpdated","reminderId":"rem-cyc","patch":{"schedule":{"type":"phased","phases":[]}},"updatedAt":12000}"#,
+    );
+    future_patch_wire.server_seq = Some(43);
+
+    // sealed_notice_v1 carrying non-NoticeRecorded payloads must still be rejected
+    let sealed_bad_rem = seal_notice_envelope(
+        &key.mailbox_pubkey_base64(),
+        "evt-sealed-rem",
+        &hlc1,
+        &sample_med_event("rem-x", "u1", Some(10.0)),
+    )
+    .unwrap();
+
+    // Local writes reject DomainEvent::Unknown
+    assert!(key.encrypt_event("e-unk", &hlc1, &DomainEvent::Unknown).is_err());
+    assert!(
+        seal_notice_envelope(
+            &key.mailbox_pubkey_base64(),
+            "e-unk-s",
+            &hlc1,
+            &DomainEvent::Unknown
+        )
+        .is_err()
+    );
+
+    {
+        let store = EventStore::open(&tmp, key.clone(), "dev-p1").unwrap();
+        assert!(store.append_local(DomainEvent::Unknown, 1_000).is_err());
+        assert!(
+            store
+                .append_local_batch(vec![DomainEvent::Unknown], 1_000)
+                .is_err()
+        );
+
+        let report = store
+            .ingest_remote(&[
+                unknown_event_wire,
+                future_created_wire,
+                future_patch_wire,
+                sealed_bad_rem,
+            ])
+            .unwrap();
+        assert_eq!(report.accepted, 3);
+        assert_eq!(report.rejected, 1);
+        assert_eq!(report.highest_server_seq, Some(43));
+        store
+            .set_last_server_seq(report.highest_server_seq.unwrap())
+            .unwrap();
+
+        let rem = store.get_reminder("rem-cyc").unwrap().unwrap();
+        assert_eq!(rem.schedule, ScheduleTimes::None);
+    }
+
+    // Reopening persisted SQLite WAL DB cleanly opens unknown stored events without error
+    {
+        let reopened = EventStore::open(&tmp, key, "dev-p1").unwrap();
+        assert_eq!(reopened.last_server_seq().unwrap(), Some(43));
+        let rem = reopened.get_reminder("rem-cyc").unwrap().unwrap();
+        assert_eq!(rem.schedule, ScheduleTimes::None);
+    }
+
+    let _ = std::fs::remove_file(&tmp);
+    let _ = std::fs::remove_file(format!("{}-wal", tmp.display()));
+    let _ = std::fs::remove_file(format!("{}-shm", tmp.display()));
 }

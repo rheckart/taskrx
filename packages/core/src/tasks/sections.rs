@@ -304,6 +304,7 @@ mod tests {
             snoozed_until,
             snooze_count: i32::from(status == InstanceStatus::Snoozed),
             notes: None,
+            units_consumed: None,
             created_at: scheduled_time,
             updated_at: scheduled_time + 1_000,
         }

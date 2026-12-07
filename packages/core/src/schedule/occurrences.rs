@@ -13,7 +13,9 @@ use jiff::ToSpan;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 
-use crate::domain::{DAYS_OF_MONTH, OccurrenceOverride, Reminder, ScheduleTimes, is_paused_at};
+use crate::domain::{
+    DAYS_OF_MONTH, OccurrenceOverride, Reminder, ReminderKind, ScheduleTimes, is_paused_at,
+};
 use crate::time::{instant_at, local_date};
 
 const MS_PER_HOUR: i64 = 3_600_000;
@@ -23,14 +25,15 @@ const WEEKLY_HORIZON_DAYS: i32 = 56;
 /// A year of local days, and a margin: the timeline asks a monthly reminder furthest ahead.
 const MONTHLY_HORIZON_DAYS: i32 = 400;
 
-/// One computed Occurrence, with what a notification shows. `dosage` is `None` for a task.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+/// One computed Occurrence, with what a notification shows. `dosage` and `dose_units` are `None` for a task (or unset).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct ScheduledOccurrence {
     pub occurrence_id: String,
     pub reminder_id: String,
     pub name: String,
     pub dosage: Option<String>,
     pub fire_at: i64,
+    pub dose_units: Option<f64>,
 }
 
 /// A count below zero: the call cannot be answered.
@@ -61,13 +64,60 @@ fn weekday_of(day: Date) -> i32 {
 }
 
 fn occurrence_at(source: &Reminder, fire_at: i64) -> ScheduledOccurrence {
+    let dose_units = if source.kind == ReminderKind::Medication {
+        source.pills_per_dose.filter(|p| p.is_finite() && *p > 0.0)
+    } else {
+        None
+    };
     ScheduledOccurrence {
         occurrence_id: format!("{}:{fire_at}", source.id),
         reminder_id: source.id.clone(),
         name: source.name.clone(),
         dosage: source.dosage.clone(),
         fire_at,
+        dose_units,
     }
+}
+
+struct DayWalkBounds {
+    start_day: Date,
+    end_day: Date,
+    min_fire_at: i64,
+    max_fire_at: Option<i64>,
+    max_count: usize,
+}
+
+fn walk_local_days_bounded(
+    source: &Reminder,
+    times: &[(i8, i8)],
+    bounds: DayWalkBounds,
+    tz: &TimeZone,
+    on_day: impl Fn(Date) -> bool,
+) -> Vec<ScheduledOccurrence> {
+    let mut results = Vec::new();
+    let mut day = bounds.start_day;
+    while day <= bounds.end_day && results.len() < bounds.max_count {
+        if on_day(day) {
+            for &(hour, minute) in times {
+                let fire_at = instant_at(day, hour, minute, 0, 0, tz);
+                if fire_at < bounds.min_fire_at {
+                    continue;
+                }
+                if bounds.max_fire_at.is_some_and(|max| fire_at > max) {
+                    break;
+                }
+                results.push(occurrence_at(source, fire_at));
+                if results.len() >= bounds.max_count {
+                    break;
+                }
+            }
+        }
+        let Ok(next_day) = day.checked_add(1.days()) else {
+            break;
+        };
+        day = next_day;
+    }
+    results
 }
 
 /// The shared walk for the day-based variants: local days from the one holding `from_ms`,
@@ -81,28 +131,26 @@ fn walk_local_days(
     horizon_days: i32,
     on_day: impl Fn(Date) -> bool,
 ) -> Vec<ScheduledOccurrence> {
-    let reference = local_date(from_ms, tz);
-    let mut results = Vec::new();
-    let mut offset = 0;
-    while results.len() < count && offset < horizon_days {
-        let day = reference
-            .checked_add(offset.days())
-            .expect("a day in range");
-        if on_day(day) {
-            for &(hour, minute) in times {
-                let fire_at = instant_at(day, hour, minute, 0, 0, tz);
-                if fire_at <= from_ms {
-                    continue;
-                }
-                results.push(occurrence_at(source, fire_at));
-                if results.len() >= count {
-                    break;
-                }
-            }
-        }
-        offset += 1;
+    if from_ms == i64::MAX || horizon_days <= 0 {
+        return Vec::new();
     }
-    results
+    let start_day = local_date(from_ms, tz);
+    let end_day = start_day
+        .checked_add((horizon_days - 1).days())
+        .expect("a day in range");
+    walk_local_days_bounded(
+        source,
+        times,
+        DayWalkBounds {
+            start_day,
+            end_day,
+            min_fire_at: from_ms + 1,
+            max_fire_at: None,
+            max_count: count,
+        },
+        tz,
+        on_day,
+    )
 }
 
 /// The date a `daysOfMonth` entry falls on in the month of `day`: the date itself, or the
@@ -277,6 +325,26 @@ fn live_overrides<'a>(
         .collect()
 }
 
+fn merge_overrides(
+    mut base: Vec<ScheduledOccurrence>,
+    reminder: &Reminder,
+    moved: &[&OccurrenceOverride],
+    max_fire_at: Option<i64>,
+) -> Vec<ScheduledOccurrence> {
+    let sources: HashSet<i64> = moved.iter().map(|o| o.from).collect();
+    base.retain(|o| !sources.contains(&o.fire_at));
+    for o in moved {
+        if max_fire_at.is_none_or(|max| o.to <= max) {
+            base.push(occurrence_at(reminder, o.to));
+        }
+    }
+    // One row per moment, the first kept; then in order (a stable sort, as the reference's).
+    let mut seen = HashSet::new();
+    base.retain(|o| seen.insert(o.fire_at));
+    base.sort_by_key(|o| o.fire_at);
+    base
+}
+
 /// The next `count` Occurrences strictly after `from_ms`, earliest first, with every live
 /// move applied. Fewer when the schedule's horizon runs out (60 local days daily, 56 weekly,
 /// 400 monthly); `interval` always gives `count`, `once` at most one, `none` nothing.
@@ -300,17 +368,8 @@ pub fn next_occurrences(
         return Ok(upcoming_occurrences(reminder, from_ms, count, tz));
     }
     // Asked for with room to spare: each applied move drops its own source from the batch.
-    let sources: HashSet<i64> = moved.iter().map(|o| o.from).collect();
-    let mut all: Vec<ScheduledOccurrence> =
-        upcoming_occurrences(reminder, from_ms, count + moved.len(), tz)
-            .into_iter()
-            .filter(|o| !sources.contains(&o.fire_at))
-            .chain(moved.iter().map(|o| occurrence_at(reminder, o.to)))
-            .collect();
-    // One row per moment, the first kept; then in order (a stable sort, as the reference's).
-    let mut seen = HashSet::new();
-    all.retain(|o| seen.insert(o.fire_at));
-    all.sort_by_key(|o| o.fire_at);
+    let base = upcoming_occurrences(reminder, from_ms, count + moved.len(), tz);
+    let mut all = merge_overrides(base, reminder, &moved, None);
     all.truncate(count);
     Ok(all)
 }
@@ -353,4 +412,282 @@ pub fn latest_occurrence_before(
     };
     // A millisecond before the span, so a moment exactly on the boundary is included.
     before(next_occurrences(reminder, now - span_ms - 1, count, tz).ok()?)
+}
+
+const MAX_WINDOW_OCCURRENCES: usize = 10_000;
+const MAX_WINDOW_CALENDAR_DAYS: i32 = 3_660;
+
+fn walk_local_days_between(
+    source: &Reminder,
+    times: &[(i8, i8)],
+    from_ms: i64,
+    to_ms: i64,
+    tz: &TimeZone,
+    on_day: impl Fn(Date) -> bool,
+) -> Vec<ScheduledOccurrence> {
+    let start_day = local_date(from_ms, tz);
+    let max_end_day = start_day
+        .checked_add(MAX_WINDOW_CALENDAR_DAYS.days())
+        .unwrap_or(start_day);
+    let end_day = local_date(to_ms, tz).min(max_end_day);
+    walk_local_days_bounded(
+        source,
+        times,
+        DayWalkBounds {
+            start_day,
+            end_day,
+            min_fire_at: from_ms,
+            max_fire_at: Some(to_ms),
+            max_count: MAX_WINDOW_OCCURRENCES,
+        },
+        tz,
+        on_day,
+    )
+}
+
+fn scheduled_occurrences_in_window(
+    reminder: &Reminder,
+    from_ms: i64,
+    to_ms: i64,
+    tz: &TimeZone,
+) -> Vec<ScheduledOccurrence> {
+    match &reminder.schedule {
+        ScheduleTimes::Daily { times } => {
+            let times = sorted_times(times);
+            if times.is_empty() {
+                return Vec::new();
+            }
+            walk_local_days_between(reminder, &times, from_ms, to_ms, tz, |_| true)
+        }
+        ScheduleTimes::Interval { hours, start_at } => {
+            if *hours <= 0 {
+                return Vec::new();
+            }
+            let Some(interval) = i64::from(*hours).checked_mul(MS_PER_HOUR) else {
+                return Vec::new();
+            };
+            let mut next = *start_at;
+            if next < from_ms {
+                let diff = i128::from(from_ms) - i128::from(*start_at);
+                let iv = i128::from(interval);
+                let steps = (diff + iv - 1) / iv;
+                let Some(first) = i128::from(*start_at)
+                    .checked_add(steps * iv)
+                    .and_then(|v| i64::try_from(v).ok())
+                else {
+                    return Vec::new();
+                };
+                next = first;
+            }
+            let mut out = Vec::new();
+            while next <= to_ms && out.len() < MAX_WINDOW_OCCURRENCES {
+                out.push(occurrence_at(reminder, next));
+                let Some(n) = next.checked_add(interval) else {
+                    break;
+                };
+                next = n;
+            }
+            out
+        }
+        ScheduleTimes::Weekly {
+            days_of_week,
+            times,
+        } => {
+            let times = sorted_times(times);
+            let weekdays: Vec<i32> = days_of_week
+                .iter()
+                .copied()
+                .filter(|d| (0..=6).contains(d))
+                .collect();
+            if weekdays.is_empty() || times.is_empty() {
+                return Vec::new();
+            }
+            walk_local_days_between(reminder, &times, from_ms, to_ms, tz, |day| {
+                weekdays.contains(&weekday_of(day))
+            })
+        }
+        ScheduleTimes::Monthly {
+            days_of_month,
+            times,
+        } => {
+            let times = sorted_times(times);
+            let days: Vec<i32> = days_of_month
+                .iter()
+                .copied()
+                .filter(|d| DAYS_OF_MONTH.contains(&i64::from(*d)))
+                .collect();
+            if days.is_empty() || times.is_empty() {
+                return Vec::new();
+            }
+            walk_local_days_between(reminder, &times, from_ms, to_ms, tz, |day| {
+                days.iter().any(|d| day_of_month_in(day, *d) == day)
+            })
+        }
+        ScheduleTimes::Once { at } => {
+            if *at >= from_ms && *at <= to_ms {
+                vec![occurrence_at(reminder, *at)]
+            } else {
+                Vec::new()
+            }
+        }
+        ScheduleTimes::None | ScheduleTimes::AsNeeded { .. } => Vec::new(),
+    }
+}
+
+/// All unpaused occurrences (with live overrides applied) in `[from_ms, to_ms]` inclusive,
+/// without `next_occurrences`'s 56/60-day Daily/Weekly horizon truncation.
+pub(crate) fn occurrences_in_window(
+    reminder: &Reminder,
+    from_ms: i64,
+    to_ms: i64,
+    tz: &TimeZone,
+) -> Vec<ScheduledOccurrence> {
+    if to_ms < from_ms {
+        return Vec::new();
+    }
+    let base: Vec<ScheduledOccurrence> = scheduled_occurrences_in_window(reminder, from_ms, to_ms, tz)
+        .into_iter()
+        .filter(|o| !is_paused_at(&reminder.pauses, o.fire_at))
+        .collect();
+    let moved = live_overrides(reminder, from_ms.saturating_sub(1), tz);
+    if moved.is_empty() {
+        return base;
+    }
+    merge_overrides(base, reminder, &moved, Some(to_ms))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{PauseWindow, Priority};
+
+    fn utc() -> TimeZone {
+        TimeZone::UTC
+    }
+
+    fn ms_utc(year: i16, month: i8, day: i8, hour: i8, minute: i8) -> i64 {
+        jiff::civil::date(year, month, day)
+            .at(hour, minute, 0, 0)
+            .to_zoned(utc())
+            .unwrap()
+            .timestamp()
+            .as_millisecond()
+    }
+
+    fn sample_reminder(
+        kind: ReminderKind,
+        schedule: ScheduleTimes,
+        pills_per_dose: Option<f64>,
+    ) -> Reminder {
+        Reminder {
+            id: "rem-1".into(),
+            user_id: "u1".into(),
+            kind,
+            name: "Sample".into(),
+            dosage: Some("10mg".into()),
+            instructions: None,
+            schedule,
+            priority: Priority::Normal,
+            tags: Vec::new(),
+            pills_remaining: Some(30.0),
+            pills_per_dose,
+            refill_reminder_days: None,
+            caregiver_ids: Vec::new(),
+            active: true,
+            created_at: 0,
+            updated_at: 0,
+            pauses: Vec::new(),
+            overrides: Vec::new(),
+            notice_rules: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn dose_units_populated_only_for_valid_medication_doses() {
+        let daily = ScheduleTimes::Daily {
+            times: vec!["09:00".into()],
+        };
+        let tz = utc();
+        let from = ms_utc(2026, 8, 1, 0, 0);
+
+        let med = sample_reminder(ReminderKind::Medication, daily.clone(), Some(2.5));
+        assert_eq!(
+            next_occurrences(&med, from, 1, &tz).unwrap()[0].dose_units,
+            Some(2.5)
+        );
+
+        let task = sample_reminder(ReminderKind::Task, daily.clone(), Some(2.5));
+        assert_eq!(
+            next_occurrences(&task, from, 1, &tz).unwrap()[0].dose_units,
+            None
+        );
+
+        for invalid in [None, Some(0.0), Some(-1.0), Some(f64::NAN), Some(f64::INFINITY)] {
+            let r = sample_reminder(ReminderKind::Medication, daily.clone(), invalid);
+            assert_eq!(
+                next_occurrences(&r, from, 1, &tz).unwrap()[0].dose_units,
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn occurrences_in_window_spans_past_daily_weekly_horizon_and_respects_inclusive_bounds() {
+        let tz = utc();
+        let start = ms_utc(2026, 1, 1, 9, 0);
+        let end_90d = ms_utc(2026, 3, 31, 9, 0); // 90 inclusive days: Jan 31 + Feb 28 + Mar 31 = 90
+
+        let daily = sample_reminder(
+            ReminderKind::Medication,
+            ScheduleTimes::Daily {
+                times: vec!["09:00".into()],
+            },
+            Some(1.0),
+        );
+        let occs = occurrences_in_window(&daily, start, end_90d, &tz);
+        assert_eq!(occs.len(), 90);
+        assert_eq!(occs.first().unwrap().fire_at, start);
+        assert_eq!(occs.last().unwrap().fire_at, end_90d);
+
+        // Weekly over 12 weeks (84 days) exceeds WEEKLY_HORIZON_DAYS (56)
+        let weekly = sample_reminder(
+            ReminderKind::Medication,
+            ScheduleTimes::Weekly {
+                days_of_week: vec![4], // Thursday (2026-01-01 is Thursday)
+                times: vec!["09:00".into()],
+            },
+            Some(1.0),
+        );
+        let weekly_occs = occurrences_in_window(&weekly, start, ms_utc(2026, 3, 26, 9, 0), &tz);
+        assert_eq!(weekly_occs.len(), 13);
+
+        // Pauses & overrides inside window
+        let mut paused_and_moved = sample_reminder(
+            ReminderKind::Medication,
+            ScheduleTimes::Daily {
+                times: vec!["09:00".into()],
+            },
+            Some(1.5),
+        );
+        paused_and_moved.pauses = vec![PauseWindow {
+            from: ms_utc(2026, 1, 2, 0, 0),
+            until: Some(ms_utc(2026, 1, 4, 0, 0)),
+        }];
+        paused_and_moved.overrides = vec![OccurrenceOverride {
+            from: ms_utc(2026, 1, 4, 9, 0),
+            to: ms_utc(2026, 1, 10, 12, 0),
+            notice_id: None,
+        }];
+        let win_occs = occurrences_in_window(
+            &paused_and_moved,
+            ms_utc(2026, 1, 1, 9, 0),
+            ms_utc(2026, 1, 5, 9, 0),
+            &tz,
+        );
+        // Days 1 and 5 only (2 & 3 paused, 4 moved out to Jan 10)
+        assert_eq!(
+            win_occs.iter().map(|o| o.fire_at).collect::<Vec<_>>(),
+            vec![ms_utc(2026, 1, 1, 9, 0), ms_utc(2026, 1, 5, 9, 0)]
+        );
+    }
 }

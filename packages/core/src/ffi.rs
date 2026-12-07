@@ -45,7 +45,7 @@ use crate::parser::{
 };
 use crate::refill::{
     DEFAULT_PILLS_PER_DOSE, DEFAULT_REFILL_REMINDER_DAYS, RefillDecision, RefillProjection,
-    RefillReconciliation, UnprojectableReason,
+    RefillReconciliation, SupplyNeed, UnprojectableReason,
 };
 use crate::schedule::ScheduledOccurrence;
 use crate::snooze::{DEFAULT_SNOOZE_MINUTES, SNOOZE_CHOICES_MINUTES};
@@ -1315,6 +1315,19 @@ pub fn project_refill(
 }
 
 #[uniffi::export]
+pub fn project_supply_needed(
+    reminders: Vec<Reminder>,
+    from_ms: i64,
+    to_ms: i64,
+    zone_id: String,
+) -> Result<Vec<SupplyNeed>, TaskRxCoreError> {
+    let tz = resolve_tz(&zone_id)?;
+    Ok(crate::refill::project_supply_needed(
+        &reminders, from_ms, to_ms, &tz,
+    ))
+}
+
+#[uniffi::export]
 pub fn refill_reminder_name(medication: Reminder) -> String {
     crate::refill::refill_reminder_name(&medication)
 }
@@ -1875,7 +1888,7 @@ fn event_err_to_ffi(err: EventError) -> TaskRxCoreError {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct FfiAnswerOccurrenceInput {
     pub instance_id: String,
     pub reminder_id: String,
@@ -1887,6 +1900,7 @@ pub struct FfiAnswerOccurrenceInput {
     pub snoozed_until: Option<i64>,
     pub snooze_count_delta: i32,
     pub notes: Option<String>,
+    pub units_consumed: Option<f64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -2096,6 +2110,7 @@ impl FfiEventStore {
                     snoozed_until: input.snoozed_until,
                     snooze_count_delta: input.snooze_count_delta,
                     notes: input.notes,
+                    units_consumed: input.units_consumed,
                     created_at: input.created_at,
                     updated_at: input.updated_at,
                 },

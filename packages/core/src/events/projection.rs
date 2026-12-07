@@ -7,6 +7,7 @@ use crate::domain::{
     Priority, Reminder, ReminderInstance, ReminderKind, ScheduleTimes, SourceKind, WatchedSource,
 };
 use crate::refill::DEFAULT_PILLS_PER_DOSE;
+use crate::refill::supply::clean_non_negative_supply;
 
 use super::hlc::Hlc;
 use super::model::{DomainEvent, PatchField, ReminderEventPatch};
@@ -103,6 +104,7 @@ struct AnswerRecord {
     snoozed_until: Option<i64>,
     snooze_count_delta: i32,
     notes: Option<String>,
+    units_consumed: Option<f64>,
     created_at: i64,
     updated_at: i64,
 }
@@ -188,22 +190,45 @@ impl InstanceAcc {
             }
         }
 
-        let (status, completed_at, snoozed_until, winning_key, meta_source) = match winner {
-            Some((wk, wr)) => (
-                wr.status,
-                wr.completed_at,
-                wr.snoozed_until,
-                Some(wk.clone()),
-                wr,
-            ),
-            None => (
-                InstanceStatus::Pending,
-                None,
-                None,
-                None,
-                latest_any,
-            ),
-        };
+        let (status, completed_at, snoozed_until, units_consumed, winning_key, meta_source) =
+            match winner {
+                Some((wk, wr)) => {
+                    let units = if wr.status == InstanceStatus::Completed {
+                        wr.units_consumed
+                            .filter(|u| u.is_finite() && *u > 0.0)
+                            .or_else(|| {
+                                self.answers
+                                    .iter()
+                                    .rev()
+                                    .filter(|(k, a)| {
+                                        !self.superseded.contains(&k.event_id)
+                                            && a.status == InstanceStatus::Completed
+                                    })
+                                    .find_map(|(_, a)| {
+                                        a.units_consumed.filter(|u| u.is_finite() && *u > 0.0)
+                                    })
+                            })
+                    } else {
+                        None
+                    };
+                    (
+                        wr.status,
+                        wr.completed_at,
+                        wr.snoozed_until,
+                        units,
+                        Some(wk.clone()),
+                        wr,
+                    )
+                }
+                None => (
+                    InstanceStatus::Pending,
+                    None,
+                    None,
+                    None,
+                    None,
+                    latest_any,
+                ),
+            };
 
         Some(ProjectedInstance {
             instance: ReminderInstance {
@@ -217,6 +242,7 @@ impl InstanceAcc {
                 snoozed_until,
                 snooze_count,
                 notes,
+                units_consumed,
                 created_at,
                 updated_at,
             },
@@ -461,6 +487,7 @@ impl ProjectionState {
                 snoozed_until,
                 snooze_count_delta,
                 notes,
+                units_consumed,
                 created_at,
                 updated_at,
             } => {
@@ -481,6 +508,7 @@ impl ProjectionState {
                         snoozed_until,
                         snooze_count_delta,
                         notes,
+                        units_consumed,
                         created_at,
                         updated_at,
                     },
@@ -628,6 +656,7 @@ impl ProjectionState {
                     }
                 }
             }
+            DomainEvent::Unknown => {}
         }
     }
 
@@ -709,26 +738,47 @@ impl ProjectionState {
                         Some(base)
                     } else {
                         let per_dose = pills_per_dose
-                            .filter(|p| *p > 0.0)
+                            .filter(|p| p.is_finite() && *p > 0.0)
                             .unwrap_or(DEFAULT_PILLS_PER_DOSE);
-                        let completed_after = self
+                        let mut deductions: Vec<(&EventKey, f64)> = self
                             .instances_by_reminder
                             .get(id)
                             .map(|inst_ids| {
                                 inst_ids
                                     .iter()
-                                    .filter(|inst_id| {
-                                        self.projected_instances.get(*inst_id).is_some_and(|p| {
-                                            p.instance.status == InstanceStatus::Completed
-                                                && p.winning_key
-                                                    .as_ref()
-                                                    .is_some_and(|wk| wk > &anchor.key)
-                                        })
+                                    .filter_map(|inst_id| {
+                                        let p = self.projected_instances.get(inst_id)?;
+                                        if p.instance.status != InstanceStatus::Completed {
+                                            return None;
+                                        }
+                                        let wk = p
+                                            .winning_key
+                                            .as_ref()
+                                            .filter(|wk| *wk > &anchor.key)?;
+                                        let units = p
+                                            .instance
+                                            .units_consumed
+                                            .filter(|u| u.is_finite() && *u > 0.0)
+                                            .unwrap_or(per_dose);
+                                        Some((wk, units))
                                     })
-                                    .count()
+                                    .collect()
                             })
-                            .unwrap_or(0);
-                        Some((base - (completed_after as f64) * per_dose).max(0.0))
+                            .unwrap_or_default();
+                        deductions.sort_by_key(|(a, _)| *a);
+                        let mut remaining = if base.is_finite() { base } else { 0.0 };
+                        let mut min_scale = if remaining > 0.0 {
+                            remaining
+                        } else {
+                            f64::INFINITY
+                        };
+                        for (_, units) in deductions {
+                            remaining -= units;
+                            if units < min_scale {
+                                min_scale = units;
+                            }
+                        }
+                        Some(clean_non_negative_supply(remaining, min_scale))
                     }
                 }
             },
@@ -1000,5 +1050,157 @@ impl ProjectionState {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hlc(wall_ms: i64, dev: &str) -> Hlc {
+        Hlc {
+            wall_ms,
+            counter: 0,
+            device_id: dev.to_string(),
+        }
+    }
+
+    fn med_created(id: &str, supply: Option<f64>, per_dose: Option<f64>) -> DomainEvent {
+        DomainEvent::ReminderCreated {
+            reminder_id: id.to_string(),
+            user_id: "u1".to_string(),
+            kind: ReminderKind::Medication,
+            name: "Med".to_string(),
+            rxcui: None,
+            dosage: Some("10mg".to_string()),
+            instructions: None,
+            schedule: ScheduleTimes::Daily {
+                times: vec!["09:00".to_string()],
+            },
+            priority: Priority::Normal,
+            tags: Vec::new(),
+            pills_remaining: supply,
+            pills_per_dose: per_dose,
+            refill_reminder_days: Some(7),
+            caregiver_ids: Vec::new(),
+            active: true,
+            pauses: Vec::new(),
+            overrides: Vec::new(),
+            notice_rules: Vec::new(),
+            created_at: 100,
+            updated_at: 100,
+        }
+    }
+
+    fn answered(
+        inst_id: &str,
+        scheduled_time: i64,
+        status: InstanceStatus,
+        units_consumed: Option<f64>,
+        ts: i64,
+    ) -> DomainEvent {
+        DomainEvent::OccurrenceAnswered {
+            instance_id: inst_id.to_string(),
+            reminder_id: "med-1".to_string(),
+            user_id: "u1".to_string(),
+            reminder_kind: ReminderKind::Medication,
+            scheduled_time,
+            status,
+            completed_at: (status == InstanceStatus::Completed).then_some(ts),
+            snoozed_until: (status == InstanceStatus::Snoozed).then_some(ts + 60_000),
+            snooze_count_delta: i32::from(status == InstanceStatus::Snoozed),
+            notes: None,
+            units_consumed,
+            created_at: scheduled_time,
+            updated_at: ts,
+        }
+    }
+
+    #[test]
+    fn variable_units_pn_counter_change_completed_time_and_float_dust() {
+        let state = ProjectionState::from_events(vec![
+            (hlc(100, "a"), "e0".into(), med_created("med-1", Some(0.3), Some(1.0))),
+            (
+                hlc(200, "a"),
+                "e1".into(),
+                answered("i1", 1000, InstanceStatus::Completed, Some(0.1), 200),
+            ),
+            // ChangeCompletedTime omits units_consumed (`None`): frozen 0.1 must survive!
+            (
+                hlc(250, "a"),
+                "e1b".into(),
+                answered("i1", 1000, InstanceStatus::Completed, None, 250),
+            ),
+            (
+                hlc(300, "a"),
+                "e2".into(),
+                answered("i2", 2000, InstanceStatus::Completed, Some(0.1), 300),
+            ),
+            // Skipped event carries bogus units_consumed; must be stripped to None on projected instance
+            (
+                hlc(350, "a"),
+                "e3".into(),
+                answered("i3", 3000, InstanceStatus::Skipped, Some(5.0), 350),
+            ),
+            (
+                hlc(400, "a"),
+                "e4".into(),
+                answered("i4", 4000, InstanceStatus::Completed, Some(0.1), 400),
+            ),
+        ]);
+
+        let rem = state.get_reminder("med-1").unwrap();
+        assert_eq!(rem.pills_remaining, Some(0.0));
+        assert_eq!(state.get_instance("i1").unwrap().units_consumed, Some(0.1));
+        assert_eq!(state.get_instance("i3").unwrap().units_consumed, None);
+    }
+
+    #[test]
+    fn mixed_none_and_explicit_units_and_reopen_refund() {
+        let mut state = ProjectionState::from_events(vec![
+            (hlc(100, "a"), "e0".into(), med_created("med-1", Some(10.0), Some(1.0))),
+            (
+                hlc(200, "a"),
+                "e1".into(),
+                answered("i1", 1000, InstanceStatus::Completed, Some(2.5), 200),
+            ),
+            // Legacy instance with None falls back to current pills_per_dose
+            (
+                hlc(300, "a"),
+                "e2".into(),
+                answered("i2", 2000, InstanceStatus::Completed, None, 300),
+            ),
+            // Changing pills_per_dose to 2.0 affects legacy i2 (2.0), NOT frozen i1 (2.5)
+            (
+                hlc(400, "a"),
+                "e3".into(),
+                DomainEvent::ReminderFieldUpdated {
+                    reminder_id: "med-1".into(),
+                    patch: ReminderEventPatch {
+                        pills_per_dose: PatchField::Set(2.0),
+                        ..Default::default()
+                    },
+                    updated_at: 400,
+                },
+            ),
+        ]);
+        assert_eq!(state.get_reminder("med-1").unwrap().pills_remaining, Some(5.5));
+
+        // Reopen i1 refunds exact 2.5 (leaving 10.0 - 2.0 = 8.0)
+        state.apply(
+            hlc(500, "a"),
+            "e4".into(),
+            DomainEvent::OccurrenceReopened {
+                instance_id: "i1".into(),
+                reminder_id: "med-1".into(),
+                scheduled_time: 1000,
+                supersedes: vec!["e1".into()],
+                updated_at: 500,
+            },
+        );
+        let reopened = state.get_instance("i1").unwrap();
+        assert_eq!(reopened.status, InstanceStatus::Pending);
+        assert_eq!(reopened.units_consumed, None);
+        assert_eq!(state.get_reminder("med-1").unwrap().pills_remaining, Some(8.0));
     }
 }

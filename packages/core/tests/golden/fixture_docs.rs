@@ -48,6 +48,8 @@ struct FixtureInstance {
     #[serde(default)]
     snooze_count: f64,
     notes: Option<String>,
+    #[serde(default)]
+    units_consumed: Option<f64>,
     created_at: f64,
     updated_at: f64,
 }
@@ -189,6 +191,7 @@ pub fn instances_from_fixture(list: &Value) -> Result<Vec<ReminderInstance>, Str
                 snoozed_until: d.snoozed_until.map(|v| v as i64),
                 snooze_count: d.snooze_count as i32,
                 notes: d.notes,
+                units_consumed: d.units_consumed,
                 created_at: d.created_at as i64,
                 updated_at: d.updated_at as i64,
             })

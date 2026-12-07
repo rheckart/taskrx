@@ -72,6 +72,7 @@ fn inst(scheduled_time: i64, status: InstanceStatus, snoozed_until: Option<i64>)
         snoozed_until,
         snooze_count: 0,
         notes: None,
+        units_consumed: None,
         created_at: scheduled_time,
         updated_at: scheduled_time,
     }
