@@ -100,11 +100,10 @@ fn walk_local_days_bounded(
         if on_day(day) {
             for &(hour, minute) in times {
                 let fire_at = instant_at(day, hour, minute, 0, 0, tz);
-                if fire_at < bounds.min_fire_at {
+                if fire_at < bounds.min_fire_at
+                    || bounds.max_fire_at.is_some_and(|max| fire_at > max)
+                {
                     continue;
-                }
-                if bounds.max_fire_at.is_some_and(|max| fire_at > max) {
-                    break;
                 }
                 results.push(occurrence_at(source, fire_at));
                 if results.len() >= bounds.max_count {
@@ -545,12 +544,13 @@ pub(crate) fn occurrences_in_window(
     if to_ms < from_ms {
         return Vec::new();
     }
-    let base: Vec<ScheduledOccurrence> = scheduled_occurrences_in_window(reminder, from_ms, to_ms, tz)
+    let mut base: Vec<ScheduledOccurrence> = scheduled_occurrences_in_window(reminder, from_ms, to_ms, tz)
         .into_iter()
         .filter(|o| !is_paused_at(&reminder.pauses, o.fire_at))
         .collect();
     let moved = live_overrides(reminder, from_ms.saturating_sub(1), tz);
     if moved.is_empty() {
+        base.sort_by_key(|o| o.fire_at);
         return base;
     }
     merge_overrides(base, reminder, &moved, Some(to_ms))
@@ -688,6 +688,38 @@ mod tests {
         assert_eq!(
             win_occs.iter().map(|o| o.fire_at).collect::<Vec<_>>(),
             vec![ms_utc(2026, 1, 1, 9, 0), ms_utc(2026, 1, 5, 9, 0)]
+        );
+    }
+
+    #[test]
+    fn occurrences_in_window_handles_spring_forward_dst_gap_non_monotonic_times() {
+        let ny = TimeZone::get("America/New_York").unwrap();
+        let ms_ny = |hour: i8, minute: i8| {
+            jiff::civil::date(2027, 3, 14)
+                .at(hour, minute, 0, 0)
+                .to_zoned(ny.clone())
+                .unwrap()
+                .timestamp()
+                .as_millisecond()
+        };
+        let med = sample_reminder(
+            ReminderKind::Medication,
+            ScheduleTimes::Daily {
+                times: vec!["02:30".into(), "03:00".into()],
+            },
+            Some(1.0),
+        );
+        // 02:30 disambiguates to 03:30 EDT (> 03:15), while 03:00 is 03:00 EDT (<= 03:15)
+        let through_0315 = occurrences_in_window(&med, ms_ny(1, 0), ms_ny(3, 15), &ny);
+        assert_eq!(
+            through_0315.iter().map(|o| o.fire_at).collect::<Vec<_>>(),
+            vec![ms_ny(3, 0)]
+        );
+        // Window through 04:00 includes both, sorted chronologically (03:00 then 03:30)
+        let through_0400 = occurrences_in_window(&med, ms_ny(1, 0), ms_ny(4, 0), &ny);
+        assert_eq!(
+            through_0400.iter().map(|o| o.fire_at).collect::<Vec<_>>(),
+            vec![ms_ny(3, 0), ms_ny(3, 30)]
         );
     }
 }
