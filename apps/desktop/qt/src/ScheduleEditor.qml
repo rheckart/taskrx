@@ -8,9 +8,16 @@ ColumnLayout {
     property string kindAction: ""
     property string dayAction: ""
     property string fieldAction: ""
+    property string targetScope: ""
     property string previewObjectName: ""
 
     spacing: 10
+
+    function dispatchPhaseAction(payload) {
+        if (root.targetScope.length > 0)
+            payload.target = root.targetScope
+        bridge.dispatch(payload)
+    }
 
     function syncFields() {
         const s = root.schedule || ({})
@@ -28,6 +35,14 @@ ColumnLayout {
             gapField.text = s.gap || ""
         if (limitField.text !== (s.limit || ""))
             limitField.text = s.limit || ""
+        if (startDateField.text !== (s.start_date || ""))
+            startDateField.text = s.start_date || ""
+        if (activeDaysField.text !== (s.active_days || ""))
+            activeDaysField.text = s.active_days || ""
+        if (offDaysField.text !== (s.off_days || ""))
+            offDaysField.text = s.off_days || ""
+        if (cycleDoseUnitsField.text !== (s.cycle_dose_units || ""))
+            cycleDoseUnitsField.text = s.cycle_dose_units || ""
     }
 
     Component.onCompleted: syncFields()
@@ -124,12 +139,13 @@ ColumnLayout {
         }
     }
 
-    // Daily / Weekly / Monthly times
+    // Daily / Weekly / Monthly / Cycle times
     ColumnLayout {
         visible: !!(root.schedule && (
                      root.schedule.kind === "daily"
                      || root.schedule.kind === "weekly"
                      || root.schedule.kind === "monthly"
+                     || root.schedule.kind === "cycle"
                  ))
         Layout.fillWidth: true
         spacing: 4
@@ -281,6 +297,262 @@ ColumnLayout {
             font.pixelSize: 12
             color: theme.textSecondary
             wrapMode: Text.Wrap
+        }
+    }
+
+    // Cycle & Phased shared civil start date
+    ColumnLayout {
+        visible: !!(root.schedule && (
+                     root.schedule.kind === "cycle"
+                     || root.schedule.kind === "phased"
+                 ))
+        Layout.fillWidth: true
+        spacing: 4
+
+        Label {
+            text: "Start date (YYYY-MM-DD)"
+            font.pixelSize: 12
+            color: theme.textSecondary
+        }
+
+        StyledTextField {
+            id: startDateField
+            objectName: root.objectName ? (root.objectName + "_startDate") : ""
+            Layout.fillWidth: true
+            hint: "YYYY-MM-DD (e.g. 2026-12-07)"
+            onTextEdited: bridge.dispatch({
+                type: root.fieldAction,
+                field: "start_date",
+                value: text
+            })
+        }
+    }
+
+    // Cycle active/off days & optional dose units
+    ColumnLayout {
+        visible: !!(root.schedule && root.schedule.kind === "cycle")
+        Layout.fillWidth: true
+        spacing: 6
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 4
+
+                Label {
+                    text: "Active days"
+                    font.pixelSize: 12
+                    color: theme.textSecondary
+                }
+
+                StyledTextField {
+                    id: activeDaysField
+                    objectName: root.objectName ? (root.objectName + "_activeDays") : ""
+                    Layout.fillWidth: true
+                    hint: "e.g. 21"
+                    onTextEdited: bridge.dispatch({
+                        type: root.fieldAction,
+                        field: "active_days",
+                        value: text
+                    })
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 4
+
+                Label {
+                    text: "Off days"
+                    font.pixelSize: 12
+                    color: theme.textSecondary
+                }
+
+                StyledTextField {
+                    id: offDaysField
+                    objectName: root.objectName ? (root.objectName + "_offDays") : ""
+                    Layout.fillWidth: true
+                    hint: "e.g. 7"
+                    onTextEdited: bridge.dispatch({
+                        type: root.fieldAction,
+                        field: "off_days",
+                        value: text
+                    })
+                }
+            }
+        }
+
+        ColumnLayout {
+            visible: !!(root.schedule && root.schedule.is_medication)
+            Layout.fillWidth: true
+            spacing: 4
+
+            Label {
+                text: "Dose units (optional)"
+                font.pixelSize: 12
+                color: theme.textSecondary
+            }
+
+            StyledTextField {
+                id: cycleDoseUnitsField
+                objectName: root.objectName ? (root.objectName + "_cycleDoseUnits") : ""
+                Layout.fillWidth: true
+                hint: "Leave blank to use default per dose"
+                onTextEdited: bridge.dispatch({
+                    type: root.fieldAction,
+                    field: "cycle_dose_units",
+                    value: text
+                })
+            }
+        }
+    }
+
+    // Phased finite stage list
+    ColumnLayout {
+        visible: !!(root.schedule && root.schedule.kind === "phased")
+        Layout.fillWidth: true
+        spacing: 8
+
+        Repeater {
+            model: (root.schedule && root.schedule.phases) ? root.schedule.phases.length : 0
+            delegate: CardRow {
+                id: stageCard
+                required property int index
+                readonly property var stage: (root.schedule && root.schedule.phases && index < root.schedule.phases.length)
+                                             ? root.schedule.phases[index]
+                                             : ({})
+                objectName: root.objectName ? (root.objectName + "_phase_" + index) : ""
+                Layout.fillWidth: true
+
+                function syncStageFields() {
+                    if (stageDaysField.text !== (stage.duration_days || ""))
+                        stageDaysField.text = stage.duration_days || ""
+                    if (stageTimesField.text !== (stage.times || ""))
+                        stageTimesField.text = stage.times || ""
+                    if (stageDoseField.text !== (stage.dose_units || ""))
+                        stageDoseField.text = stage.dose_units || ""
+                }
+
+                Component.onCompleted: syncStageFields()
+                onStageChanged: syncStageFields()
+                onVisibleChanged: if (visible) syncStageFields()
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Label {
+                        text: "Stage " + (stageCard.index + 1) + (stageCard.stage.is_rest ? " · Rest" : "")
+                        font.pixelSize: 13
+                        font.bold: true
+                        color: theme.foreground
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    StyledButton {
+                        objectName: root.objectName ? (root.objectName + "_removePhase_" + stageCard.index) : ""
+                        visible: ((root.schedule && root.schedule.phases) ? root.schedule.phases.length : 0) > 1
+                        compact: true
+                        text: "Remove"
+                        onClicked: root.dispatchPhaseAction({
+                            type: "remove_phase",
+                            index: stageCard.index
+                        })
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 4
+
+                        Label {
+                            text: "Days"
+                            font.pixelSize: 12
+                            color: theme.textSecondary
+                        }
+
+                        StyledTextField {
+                            id: stageDaysField
+                            objectName: root.objectName ? (root.objectName + "_phaseDays_" + stageCard.index) : ""
+                            Layout.fillWidth: true
+                            hint: "e.g. 5"
+                            onTextEdited: root.dispatchPhaseAction({
+                                type: "set_phase_field",
+                                index: stageCard.index,
+                                field: "duration_days",
+                                value: text
+                            })
+                        }
+                    }
+
+                    ColumnLayout {
+                        visible: !!(root.schedule && root.schedule.is_medication)
+                        Layout.fillWidth: true
+                        spacing: 4
+
+                        Label {
+                            text: "Dose units (optional)"
+                            font.pixelSize: 12
+                            color: theme.textSecondary
+                        }
+
+                        StyledTextField {
+                            id: stageDoseField
+                            objectName: root.objectName ? (root.objectName + "_phaseDose_" + stageCard.index) : ""
+                            Layout.fillWidth: true
+                            hint: "Optional (e.g. 2)"
+                            onTextEdited: root.dispatchPhaseAction({
+                                type: "set_phase_field",
+                                index: stageCard.index,
+                                field: "dose_units",
+                                value: text
+                            })
+                        }
+                    }
+                }
+
+                Label {
+                    text: "Times (blank = rest stage)"
+                    font.pixelSize: 12
+                    color: theme.textSecondary
+                }
+
+                StyledTextField {
+                    id: stageTimesField
+                    objectName: root.objectName ? (root.objectName + "_phaseTimes_" + stageCard.index) : ""
+                    Layout.fillWidth: true
+                    hint: "Blank for rest, or e.g. 9:00 AM, 9:00 PM"
+                    onTextEdited: root.dispatchPhaseAction({
+                        type: "set_phase_field",
+                        index: stageCard.index,
+                        field: "times",
+                        value: text
+                    })
+                }
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+
+            StyledButton {
+                objectName: root.objectName ? (root.objectName + "_addPhase") : ""
+                compact: true
+                text: "+ Add stage"
+                onClicked: root.dispatchPhaseAction({
+                    type: "add_phase"
+                })
+            }
+
+            Item { Layout.fillWidth: true }
         }
     }
 

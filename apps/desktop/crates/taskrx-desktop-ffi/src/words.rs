@@ -2,9 +2,30 @@
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use taskrx_core::domain::{InstanceStatus, MoveRefusal, ScheduleTimes};
+use taskrx_core::domain::{InstanceStatus, MoveRefusal, ScheduleTimes, parse_civil_date};
 use taskrx_core::notices::{ProposalRefusal, ReadDate, UnreadReason};
 use taskrx_desktop_service::screens::proposals::NoticeView;
+
+pub fn units(v: f64) -> String {
+    let clean = if v == 0.0 { 0.0 } else { v };
+    format!("{clean}")
+}
+
+pub fn units_with_word(v: f64) -> String {
+    let label = if (v - 1.0).abs() < 1e-9 {
+        "unit"
+    } else {
+        "units"
+    };
+    format!("{} {label}", units(v))
+}
+
+fn civil_date_short(raw: &str) -> String {
+    match parse_civil_date(raw) {
+        Some(d) => d.strftime("%b %-d, %Y").to_string(),
+        None => raw.to_string(),
+    }
+}
 
 /// "9:00 AM".
 pub fn clock(ms: i64, zone: &TimeZone) -> String {
@@ -112,6 +133,52 @@ pub fn schedule(s: &ScheduleTimes, zone: &TimeZone) -> String {
         } => {
             let dates: Vec<String> = days_of_month.iter().map(|d| ordinal(*d)).collect();
             format!("Monthly on the {} at {}", dates.join(", "), times(t))
+        }
+        ScheduleTimes::Cycle {
+            anchor_date,
+            active_days,
+            off_days,
+            times: t,
+            dose_units,
+        } => {
+            let dose_part = dose_units
+                .filter(|u| u.is_finite() && *u > 0.0)
+                .map(|u| format!(" · {}", units_with_word(u)))
+                .unwrap_or_default();
+            format!(
+                "{active_days}d on / {off_days}d off at {}{dose_part} · from {}",
+                times(t),
+                civil_date_short(anchor_date)
+            )
+        }
+        ScheduleTimes::Phased {
+            anchor_date,
+            phases,
+        } => {
+            let total_days: i32 = phases.iter().map(|p| p.duration_days).sum();
+            let summary: Vec<String> = phases
+                .iter()
+                .take(3)
+                .map(|p| {
+                    if p.times.is_empty() {
+                        format!("{}d rest", p.duration_days)
+                    } else if let Some(u) = p.dose_units.filter(|u| u.is_finite() && *u > 0.0) {
+                        format!("{}d {} ({})", p.duration_days, units_with_word(u), times(&p.times))
+                    } else {
+                        format!("{}d ({})", p.duration_days, times(&p.times))
+                    }
+                })
+                .collect();
+            let suffix = if phases.len() > 3 {
+                format!(" +{} more", phases.len() - 3)
+            } else {
+                String::new()
+            };
+            format!(
+                "Phased ({total_days}d from {}): {}{suffix}",
+                civil_date_short(anchor_date),
+                summary.join(" \u{2192} ")
+            )
         }
         ScheduleTimes::Once { at } => format!("Once, {} at {}", day(*at, zone), clock(*at, zone)),
         ScheduleTimes::None => "No set time (Backlog)".to_string(),
@@ -223,6 +290,45 @@ mod tests {
                 &zone
             ),
             "As needed, 4 h apart, up to 4 a day"
+        );
+        assert_eq!(
+            schedule(
+                &ScheduleTimes::Cycle {
+                    anchor_date: "2026-12-07".into(),
+                    active_days: 21,
+                    off_days: 7,
+                    times: vec!["09:00".into()],
+                    dose_units: Some(2.0),
+                },
+                &zone
+            ),
+            "21d on / 7d off at 9:00 AM · 2 units · from Dec 7, 2026"
+        );
+        assert_eq!(
+            schedule(
+                &ScheduleTimes::Phased {
+                    anchor_date: "2026-12-07".into(),
+                    phases: vec![
+                        taskrx_core::domain::PhaseRule {
+                            duration_days: 5,
+                            times: vec!["09:00".into()],
+                            dose_units: Some(3.0),
+                        },
+                        taskrx_core::domain::PhaseRule {
+                            duration_days: 2,
+                            times: Vec::new(),
+                            dose_units: None,
+                        },
+                        taskrx_core::domain::PhaseRule {
+                            duration_days: 5,
+                            times: vec!["09:00".into()],
+                            dose_units: Some(1.0),
+                        },
+                    ],
+                },
+                &zone
+            ),
+            "Phased (12d from Dec 7, 2026): 5d 3 units (9:00 AM) → 2d rest → 5d 1 unit (9:00 AM)"
         );
     }
 }

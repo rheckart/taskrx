@@ -8,22 +8,25 @@
 //!
 //! The desktop never records Missed (ADR 0005, 0016): [`Answer`] has no such case.
 
+use jiff::tz::TimeZone;
 use taskrx_core::domain::{
     InstanceStatus, NoticeResolution, NoticeRule, OccurrenceOverride, PauseWindow, Priority,
     Reminder, ReminderAction, ReminderKind, ScheduleTimes, add_pause, allows_instance_transition,
-    instance_id_for, reminder_actions, reminder_phase, resume_pause,
+    instance_id_for, reminder_actions, reminder_phase_in_zone, resume_pause,
 };
 use taskrx_core::events::store::AnswerOccurrenceInput;
 use taskrx_core::events::{DomainEvent, EventStore, PatchField, ReminderEventPatch};
 use taskrx_core::parser::ReminderDraft;
+use taskrx_core::schedule::scheduled_dose_units_at;
 
 use crate::data::Data;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Answer {
     /// Taken (a medication) or done (a task), at this instant.
     Take {
         at: i64,
+        units_consumed: Option<f64>,
     },
     Skip,
     Snooze {
@@ -153,13 +156,6 @@ pub fn execute_writes(
     Ok(())
 }
 
-fn dose_units_for(reminder: &Reminder) -> Option<f64> {
-    (reminder.kind == ReminderKind::Medication)
-        .then_some(reminder.pills_per_dose)
-        .flatten()
-        .filter(|p| p.is_finite() && *p > 0.0)
-}
-
 /// Builds the write action for answering or reopening a `Moment`.
 pub fn answer_events(
     data: &Data,
@@ -167,12 +163,17 @@ pub fn answer_events(
     moment: &Moment,
     answer: Answer,
     now: i64,
+    tz: &TimeZone,
 ) -> Result<WriteAction, Refusal> {
     let to = answer.status();
-    let (completed_at, snoozed_until) = match answer {
-        Answer::Take { at } => (Some(at), None),
-        Answer::Snooze { until } => (None, Some(until)),
-        Answer::Skip | Answer::Reopen => (None, None),
+    let (completed_at, snoozed_until, override_units) = match answer {
+        Answer::Take { at, units_consumed } => (
+            Some(at),
+            None,
+            units_consumed.filter(|u| u.is_finite() && *u > 0.0),
+        ),
+        Answer::Snooze { until } => (None, Some(until), None),
+        Answer::Skip | Answer::Reopen => (None, None, None),
     };
     let snooze_count_delta = i32::from(matches!(answer, Answer::Snooze { .. }));
 
@@ -187,15 +188,20 @@ pub fn answer_events(
                 updated_at: now,
             });
         }
-        let units_consumed = if to != InstanceStatus::Completed {
+        let units_consumed = if to != InstanceStatus::Completed
+            || instance.reminder_kind != ReminderKind::Medication
+        {
             None
         } else if instance.status == InstanceStatus::Completed {
             // Updating an already-completed instance's timestamp preserves its frozen deduction.
-            instance.units_consumed.filter(|u| u.is_finite() && *u > 0.0)
-        } else if instance.reminder_kind == ReminderKind::Medication {
-            data.reminder(&instance.reminder_id).and_then(dose_units_for)
+            instance
+                .units_consumed
+                .filter(|u| u.is_finite() && *u > 0.0)
         } else {
-            None
+            override_units.or_else(|| {
+                data.reminder(&instance.reminder_id)
+                    .and_then(|r| scheduled_dose_units_at(r, instance.scheduled_time, tz))
+            })
         };
         return Ok(WriteAction::Answer {
             instance_id: instance.id.clone(),
@@ -218,8 +224,9 @@ pub fn answer_events(
         return Err(Refusal::NothingToReopen);
     }
     let parent = data.reminder(moment.reminder_id).ok_or(Refusal::NotFound)?;
-    let units_consumed = if to == InstanceStatus::Completed {
-        dose_units_for(parent)
+    let units_consumed = if to == InstanceStatus::Completed && parent.kind == ReminderKind::Medication
+    {
+        override_units.or_else(|| scheduled_dose_units_at(parent, moment.scheduled_time, tz))
     } else {
         None
     };
@@ -440,8 +447,9 @@ pub fn reminder_action_patch(
     reminder: &Reminder,
     action: ReminderAction,
     now: i64,
+    tz: &TimeZone,
 ) -> Result<ReminderPatch, Refusal> {
-    if !reminder_actions(reminder, reminder_phase(reminder, now)).contains(&action) {
+    if !reminder_actions(reminder, reminder_phase_in_zone(reminder, now, tz)).contains(&action) {
         return Err(Refusal::NotAllowed);
     }
     Ok(match action {
@@ -596,8 +604,12 @@ mod tests {
             &data,
             "user_1",
             &moment,
-            Answer::Take { at: sched + 60_000 },
+            Answer::Take {
+                at: sched + 60_000,
+                units_consumed: None,
+            },
             sched + 60_000,
+            &TimeZone::UTC,
         )
         .unwrap();
         let expected_id = instance_id_for("r1", sched);
@@ -625,6 +637,7 @@ mod tests {
             },
             Answer::Reopen,
             sched + 70_000,
+            &TimeZone::UTC,
         )
         .unwrap();
         execute_writes(&store, &[reopen], sched + 70_000).unwrap();
@@ -655,6 +668,7 @@ mod tests {
                 until: AT + 86_700_000,
             },
             AT + 86_400_000,
+            &TimeZone::UTC,
         )
         .unwrap();
         assert!(matches!(
@@ -667,7 +681,7 @@ mod tests {
             } if u == AT + 86_700_000
         ));
         assert_eq!(
-            answer_events(&data, "user_1", &moment, Answer::Reopen, AT),
+            answer_events(&data, "user_1", &moment, Answer::Reopen, AT, &TimeZone::UTC),
             Err(Refusal::NothingToReopen)
         );
     }
@@ -681,7 +695,7 @@ mod tests {
             instance_id: Some("i1"),
         };
         assert_eq!(
-            answer_events(&data, "user_1", &moment, Answer::Skip, AT),
+            answer_events(&data, "user_1", &moment, Answer::Skip, AT, &TimeZone::UTC),
             Err(Refusal::NotAllowed)
         );
         let unknown = Moment {
@@ -690,7 +704,7 @@ mod tests {
             instance_id: None,
         };
         assert_eq!(
-            answer_events(&data, "user_1", &unknown, Answer::Skip, AT),
+            answer_events(&data, "user_1", &unknown, Answer::Skip, AT, &TimeZone::UTC),
             Err(Refusal::NotFound)
         );
     }
@@ -789,7 +803,7 @@ mod tests {
     fn pause_resume_stop_and_notice_resolve_emit_expected_events() {
         let (_, data) = store_and_data();
         let r = data.reminder("r1").unwrap();
-        let paused = reminder_action_patch(r, ReminderAction::Pause, AT).unwrap();
+        let paused = reminder_action_patch(r, ReminderAction::Pause, AT, &TimeZone::UTC).unwrap();
         assert_eq!(
             paused.pauses,
             Some(vec![PauseWindow {
@@ -798,10 +812,10 @@ mod tests {
             }])
         );
         assert_eq!(
-            reminder_action_patch(r, ReminderAction::Resume, AT),
+            reminder_action_patch(r, ReminderAction::Resume, AT, &TimeZone::UTC),
             Err(Refusal::NotAllowed)
         );
-        let stop = reminder_action_patch(r, ReminderAction::Stop, AT).unwrap();
+        let stop = reminder_action_patch(r, ReminderAction::Stop, AT, &TimeZone::UTC).unwrap();
         assert_eq!(stop.active, Some(false));
 
         let res = notice_resolve_events(&data, "n1", NoticeResolution::Dismissed, AT).unwrap();
@@ -898,8 +912,12 @@ mod tests {
                 scheduled_time: sched_1,
                 instance_id: None,
             },
-            Answer::Take { at: sched_1 + 60_000 },
+            Answer::Take {
+                at: sched_1 + 60_000,
+                units_consumed: None,
+            },
             sched_1 + 60_000,
+            &TimeZone::UTC,
         )
         .unwrap();
         assert!(matches!(
@@ -943,8 +961,12 @@ mod tests {
                 scheduled_time: sched_2,
                 instance_id: None,
             },
-            Answer::Take { at: sched_2 + 30_000 },
+            Answer::Take {
+                at: sched_2 + 30_000,
+                units_consumed: None,
+            },
             sched_2 + 30_000,
+            &TimeZone::UTC,
         )
         .unwrap();
         assert!(matches!(
@@ -967,8 +989,12 @@ mod tests {
                 scheduled_time: sched_1,
                 instance_id: Some(&inst_1),
             },
-            Answer::Take { at: sched_1 + 90_000 },
+            Answer::Take {
+                at: sched_1 + 90_000,
+                units_consumed: None,
+            },
             sched_2 + 40_000,
+            &TimeZone::UTC,
         )
         .unwrap();
         assert!(matches!(
@@ -1004,6 +1030,7 @@ mod tests {
             },
             Answer::Reopen,
             sched_2 + 50_000,
+            &TimeZone::UTC,
         )
         .unwrap();
         execute_writes(&store, &[reopen_1], sched_2 + 50_000).unwrap();
@@ -1055,8 +1082,12 @@ mod tests {
                     scheduled_time: sched,
                     instance_id: None,
                 },
-                Answer::Take { at: sched },
+                Answer::Take {
+                    at: sched,
+                    units_consumed: None,
+                },
                 sched,
+                &TimeZone::UTC,
             )
             .unwrap();
             execute_writes(&store, &[take], sched).unwrap();
@@ -1141,8 +1172,12 @@ mod tests {
                 scheduled_time: AT,
                 instance_id: None,
             },
-            Answer::Take { at: AT },
+            Answer::Take {
+                at: AT,
+                units_consumed: None,
+            },
             AT,
+            &TimeZone::UTC,
         )
         .unwrap();
         assert!(matches!(
@@ -1161,8 +1196,12 @@ mod tests {
                 scheduled_time: AT + 60_000,
                 instance_id: None,
             },
-            Answer::Take { at: AT + 60_000 },
+            Answer::Take {
+                at: AT + 60_000,
+                units_consumed: None,
+            },
             AT + 60_000,
+            &TimeZone::UTC,
         )
         .unwrap();
         assert!(matches!(
@@ -1183,6 +1222,7 @@ mod tests {
             },
             Answer::Skip,
             AT + 60_000,
+            &TimeZone::UTC,
         )
         .unwrap();
         assert!(matches!(
@@ -1195,5 +1235,165 @@ mod tests {
 
         // Unknown forward-compat variant can never be emitted locally.
         assert!(execute_writes(&store, &[WriteAction::Events(vec![DomainEvent::Unknown])], AT).is_err());
+    }
+
+    #[test]
+    fn custom_units_override_phased_step_dose_and_course_completed_actions() {
+        let tz = TimeZone::get("America/New_York").unwrap();
+        let store = EventStore::open_in_memory(MasterKey::generate(), "dev_test").unwrap();
+
+        let anchor_ms = |y: i16, m: i8, d: i8, h: i8| {
+            jiff::civil::date(y, m, d)
+                .at(h, 0, 0, 0)
+                .to_zoned(tz.clone())
+                .unwrap()
+                .timestamp()
+                .as_millisecond()
+        };
+        let created = anchor_ms(2026, 12, 1, 0);
+
+        let (phased_id, create_phased) = reminder_create_events(
+            "user_1",
+            &NewReminder {
+                kind: ReminderKind::Medication,
+                name: "Prednisone Taper".into(),
+                dosage: Some("10mg".into()),
+                instructions: None,
+                schedule: ScheduleTimes::Phased {
+                    anchor_date: "2026-12-01".into(),
+                    phases: vec![
+                        taskrx_core::domain::PhaseRule {
+                            duration_days: 2,
+                            times: vec!["09:00".into()],
+                            dose_units: Some(3.0),
+                        },
+                        taskrx_core::domain::PhaseRule {
+                            duration_days: 2,
+                            times: vec!["09:00".into()],
+                            dose_units: Some(1.0),
+                        },
+                    ],
+                },
+                priority: Some(Priority::Normal),
+                rxcui: None,
+                pills_remaining: Some(10.0),
+                pills_per_dose: Some(1.0),
+                refill_reminder_days: None,
+            },
+            created,
+        )
+        .unwrap();
+        execute_writes(&store, &[WriteAction::Events(create_phased)], created).unwrap();
+        let data = Data::from_store(&store, "user_1").unwrap();
+
+        // Day 1 (phase 1): scheduled_dose_units_at = 3.0 -> taking without override freezes 3.0.
+        let day1 = anchor_ms(2026, 12, 1, 9);
+        let take_day1 = answer_events(
+            &data,
+            "user_1",
+            &Moment {
+                reminder_id: &phased_id,
+                scheduled_time: day1,
+                instance_id: None,
+            },
+            Answer::Take {
+                at: day1 + 60_000,
+                units_consumed: None,
+            },
+            day1 + 60_000,
+            &tz,
+        )
+        .unwrap();
+        assert!(matches!(
+            take_day1,
+            WriteAction::Answer {
+                units_consumed: Some(u),
+                ..
+            } if (u - 3.0).abs() < f64::EPSILON
+        ));
+        execute_writes(&store, &[take_day1], day1 + 60_000).unwrap();
+
+        let after_day1 = Data::from_store(&store, "user_1").unwrap();
+        assert_eq!(
+            after_day1.reminder(&phased_id).unwrap().pills_remaining,
+            Some(7.0)
+        );
+
+        // Day 2 (phase 1, scheduled 3.0): custom override of 1.5 freezes 1.5 instead -> remaining = 5.5.
+        let day2 = anchor_ms(2026, 12, 2, 9);
+        let inst2 = instance_id_for(&phased_id, day2);
+        let take_custom = answer_events(
+            &after_day1,
+            "user_1",
+            &Moment {
+                reminder_id: &phased_id,
+                scheduled_time: day2,
+                instance_id: None,
+            },
+            Answer::Take {
+                at: day2 + 60_000,
+                units_consumed: Some(1.5),
+            },
+            day2 + 60_000,
+            &tz,
+        )
+        .unwrap();
+        assert!(matches!(
+            take_custom,
+            WriteAction::Answer {
+                units_consumed: Some(u),
+                ..
+            } if (u - 1.5).abs() < f64::EPSILON
+        ));
+        execute_writes(&store, &[take_custom], day2 + 60_000).unwrap();
+
+        let after_custom = Data::from_store(&store, "user_1").unwrap();
+        assert_eq!(
+            after_custom.instance(&inst2).unwrap().units_consumed,
+            Some(1.5)
+        );
+        assert_eq!(
+            after_custom.reminder(&phased_id).unwrap().pills_remaining,
+            Some(5.5)
+        );
+
+        // Re-timing inst2 preserves the frozen 1.5 custom units_consumed even if another value is supplied.
+        let retime_custom = answer_events(
+            &after_custom,
+            "user_1",
+            &Moment {
+                reminder_id: &phased_id,
+                scheduled_time: day2,
+                instance_id: Some(&inst2),
+            },
+            Answer::Take {
+                at: day2 + 120_000,
+                units_consumed: Some(9.0),
+            },
+            day2 + 120_000,
+            &tz,
+        )
+        .unwrap();
+        assert!(matches!(
+            retime_custom,
+            WriteAction::Answer {
+                units_consumed: Some(u),
+                ..
+            } if (u - 1.5).abs() < f64::EPSILON
+        ));
+
+        // CourseCompleted (after 2026-12-04 09:00): Pause is refused, Stop is allowed.
+        let rem = after_custom.reminder(&phased_id).unwrap();
+        let after_course = anchor_ms(2026, 12, 5, 12);
+        assert_eq!(
+            reminder_action_patch(rem, ReminderAction::Pause, after_course, &tz),
+            Err(Refusal::NotAllowed)
+        );
+        assert_eq!(
+            reminder_action_patch(rem, ReminderAction::Stop, after_course, &tz)
+                .unwrap()
+                .active,
+            Some(false)
+        );
     }
 }

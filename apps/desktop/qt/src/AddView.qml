@@ -186,6 +186,7 @@ ColumnLayout {
                 kindAction: "set_add_schedule_kind"
                 dayAction: "toggle_add_schedule_day"
                 fieldAction: "set_add_schedule_field"
+                targetScope: "add"
                 previewObjectName: "addScheduleText"
             }
 

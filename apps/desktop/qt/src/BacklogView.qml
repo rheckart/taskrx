@@ -147,6 +147,7 @@ ColumnLayout {
                     kindAction: "set_timing_kind"
                     dayAction: "toggle_timing_day"
                     fieldAction: "set_timing_field"
+                    targetScope: "timing"
                 }
 
                 RowLayout {
