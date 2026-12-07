@@ -118,6 +118,7 @@ data class ReminderInstance(
     val notes: String?,
     val createdAt: Long,
     override val updatedAt: Long,
+    val unitsConsumed: Double? = null,
 ) : StatusTracked
 
 /**
@@ -138,6 +139,7 @@ fun createReminderInstance(
     snoozedUntil: Long? = null,
     snoozeCount: Int = 0,
     notes: String? = null,
+    unitsConsumed: Double? = null,
 ): ReminderInstance =
     ReminderInstance(
         id = id,
@@ -152,6 +154,7 @@ fun createReminderInstance(
         notes = notes,
         createdAt = createdAt,
         updatedAt = updatedAt,
+        unitsConsumed = unitsConsumed,
     )
 
 data class Caregiver(

@@ -1221,6 +1221,8 @@ internal open class UniffiVTableCallbackInterfaceFfiIdGenerator(
 
 
 
+
+
 // For large crates we prevent `MethodTooLargeException` (see #2340)
 // N.B. the name of the extension is very misleading, since it is 
 // rather `InterfaceTooLargeException`, caused by too many methods 
@@ -1499,6 +1501,8 @@ fun uniffi_taskrx_core_checksum_func_priority_from_wire(
 fun uniffi_taskrx_core_checksum_func_priority_wire(
 ): Short
 fun uniffi_taskrx_core_checksum_func_project_refill(
+): Short
+fun uniffi_taskrx_core_checksum_func_project_supply_needed(
 ): Short
 fun uniffi_taskrx_core_checksum_func_project_timeline(
 ): Short
@@ -2121,6 +2125,8 @@ fun uniffi_taskrx_core_fn_func_priority_from_wire(`wire`: RustBuffer.ByValue,uni
 fun uniffi_taskrx_core_fn_func_priority_wire(`priority`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_project_refill(`reminder`: RustBuffer.ByValue,`now`: Long,`zoneId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_taskrx_core_fn_func_project_supply_needed(`reminders`: RustBuffer.ByValue,`fromMs`: Long,`toMs`: Long,`zoneId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_project_timeline(`reminders`: RustBuffer.ByValue,`instances`: RustBuffer.ByValue,`window`: RustBuffer.ByValue,`now`: Long,`zoneId`: RustBuffer.ByValue,`maxOccurrencesPerReminder`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -2786,6 +2792,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_func_project_refill() != 58401.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_taskrx_core_checksum_func_project_supply_needed() != 5128.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_func_project_timeline() != 6855.toShort()) {
@@ -4702,6 +4711,7 @@ data class FfiAnswerOccurrenceInput (
     val `snoozedUntil`: kotlin.Long?, 
     val `snoozeCountDelta`: kotlin.Int, 
     val `notes`: kotlin.String?, 
+    val `unitsConsumed`: kotlin.Double?, 
     val `createdAt`: kotlin.Long, 
     val `updatedAt`: kotlin.Long
 ) {
@@ -4725,6 +4735,7 @@ public object FfiConverterTypeFfiAnswerOccurrenceInput: FfiConverterRustBuffer<F
             FfiConverterOptionalLong.read(buf),
             FfiConverterInt.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalDouble.read(buf),
             FfiConverterLong.read(buf),
             FfiConverterLong.read(buf),
         )
@@ -4741,6 +4752,7 @@ public object FfiConverterTypeFfiAnswerOccurrenceInput: FfiConverterRustBuffer<F
             FfiConverterOptionalLong.allocationSize(value.`snoozedUntil`) +
             FfiConverterInt.allocationSize(value.`snoozeCountDelta`) +
             FfiConverterOptionalString.allocationSize(value.`notes`) +
+            FfiConverterOptionalDouble.allocationSize(value.`unitsConsumed`) +
             FfiConverterLong.allocationSize(value.`createdAt`) +
             FfiConverterLong.allocationSize(value.`updatedAt`)
     )
@@ -4756,6 +4768,7 @@ public object FfiConverterTypeFfiAnswerOccurrenceInput: FfiConverterRustBuffer<F
             FfiConverterOptionalLong.write(value.`snoozedUntil`, buf)
             FfiConverterInt.write(value.`snoozeCountDelta`, buf)
             FfiConverterOptionalString.write(value.`notes`, buf)
+            FfiConverterOptionalDouble.write(value.`unitsConsumed`, buf)
             FfiConverterLong.write(value.`createdAt`, buf)
             FfiConverterLong.write(value.`updatedAt`, buf)
     }
@@ -5832,6 +5845,7 @@ data class ReminderInstance (
     val `snoozedUntil`: kotlin.Long?, 
     val `snoozeCount`: kotlin.Int, 
     val `notes`: kotlin.String?, 
+    val `unitsConsumed`: kotlin.Double?, 
     val `createdAt`: kotlin.Long, 
     val `updatedAt`: kotlin.Long
 ) {
@@ -5855,6 +5869,7 @@ public object FfiConverterTypeReminderInstance: FfiConverterRustBuffer<ReminderI
             FfiConverterOptionalLong.read(buf),
             FfiConverterInt.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalDouble.read(buf),
             FfiConverterLong.read(buf),
             FfiConverterLong.read(buf),
         )
@@ -5871,6 +5886,7 @@ public object FfiConverterTypeReminderInstance: FfiConverterRustBuffer<ReminderI
             FfiConverterOptionalLong.allocationSize(value.`snoozedUntil`) +
             FfiConverterInt.allocationSize(value.`snoozeCount`) +
             FfiConverterOptionalString.allocationSize(value.`notes`) +
+            FfiConverterOptionalDouble.allocationSize(value.`unitsConsumed`) +
             FfiConverterLong.allocationSize(value.`createdAt`) +
             FfiConverterLong.allocationSize(value.`updatedAt`)
     )
@@ -5886,6 +5902,7 @@ public object FfiConverterTypeReminderInstance: FfiConverterRustBuffer<ReminderI
             FfiConverterOptionalLong.write(value.`snoozedUntil`, buf)
             FfiConverterInt.write(value.`snoozeCount`, buf)
             FfiConverterOptionalString.write(value.`notes`, buf)
+            FfiConverterOptionalDouble.write(value.`unitsConsumed`, buf)
             FfiConverterLong.write(value.`createdAt`, buf)
             FfiConverterLong.write(value.`updatedAt`, buf)
     }
@@ -5962,14 +5979,15 @@ public object FfiConverterTypeReschedulePlan: FfiConverterRustBuffer<RescheduleP
 
 
 /**
- * One computed Occurrence, with what a notification shows. `dosage` is `None` for a task.
+ * One computed Occurrence, with what a notification shows. `dosage` and `dose_units` are `None` for a task (or unset).
  */
 data class ScheduledOccurrence (
     val `occurrenceId`: kotlin.String, 
     val `reminderId`: kotlin.String, 
     val `name`: kotlin.String, 
     val `dosage`: kotlin.String?, 
-    val `fireAt`: kotlin.Long
+    val `fireAt`: kotlin.Long, 
+    val `doseUnits`: kotlin.Double?
 ) {
     
     companion object
@@ -5986,6 +6004,7 @@ public object FfiConverterTypeScheduledOccurrence: FfiConverterRustBuffer<Schedu
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterLong.read(buf),
+            FfiConverterOptionalDouble.read(buf),
         )
     }
 
@@ -5994,7 +6013,8 @@ public object FfiConverterTypeScheduledOccurrence: FfiConverterRustBuffer<Schedu
             FfiConverterString.allocationSize(value.`reminderId`) +
             FfiConverterString.allocationSize(value.`name`) +
             FfiConverterOptionalString.allocationSize(value.`dosage`) +
-            FfiConverterLong.allocationSize(value.`fireAt`)
+            FfiConverterLong.allocationSize(value.`fireAt`) +
+            FfiConverterOptionalDouble.allocationSize(value.`doseUnits`)
     )
 
     override fun write(value: ScheduledOccurrence, buf: ByteBuffer) {
@@ -6003,6 +6023,7 @@ public object FfiConverterTypeScheduledOccurrence: FfiConverterRustBuffer<Schedu
             FfiConverterString.write(value.`name`, buf)
             FfiConverterOptionalString.write(value.`dosage`, buf)
             FfiConverterLong.write(value.`fireAt`, buf)
+            FfiConverterOptionalDouble.write(value.`doseUnits`, buf)
     }
 }
 
@@ -6038,6 +6059,61 @@ public object FfiConverterTypeSharedMoment: FfiConverterRustBuffer<SharedMoment>
     override fun write(value: SharedMoment, buf: ByteBuffer) {
             FfiConverterLong.write(value.`at`, buf)
             FfiConverterString.write(value.`matchedText`, buf)
+    }
+}
+
+
+
+/**
+ * How much supply is needed for one scheduled medication over a given time window.
+ */
+data class SupplyNeed (
+    val `reminderId`: kotlin.String, 
+    val `name`: kotlin.String, 
+    val `dosage`: kotlin.String?, 
+    val `occurrenceCount`: kotlin.Long, 
+    val `unitsNeeded`: kotlin.Double, 
+    val `pillsRemaining`: kotlin.Double?, 
+    val `shortfallUnits`: kotlin.Double?
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSupplyNeed: FfiConverterRustBuffer<SupplyNeed> {
+    override fun read(buf: ByteBuffer): SupplyNeed {
+        return SupplyNeed(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SupplyNeed) = (
+            FfiConverterString.allocationSize(value.`reminderId`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterOptionalString.allocationSize(value.`dosage`) +
+            FfiConverterLong.allocationSize(value.`occurrenceCount`) +
+            FfiConverterDouble.allocationSize(value.`unitsNeeded`) +
+            FfiConverterOptionalDouble.allocationSize(value.`pillsRemaining`) +
+            FfiConverterOptionalDouble.allocationSize(value.`shortfallUnits`)
+    )
+
+    override fun write(value: SupplyNeed, buf: ByteBuffer) {
+            FfiConverterString.write(value.`reminderId`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterOptionalString.write(value.`dosage`, buf)
+            FfiConverterLong.write(value.`occurrenceCount`, buf)
+            FfiConverterDouble.write(value.`unitsNeeded`, buf)
+            FfiConverterOptionalDouble.write(value.`pillsRemaining`, buf)
+            FfiConverterOptionalDouble.write(value.`shortfallUnits`, buf)
     }
 }
 
@@ -9869,6 +9945,34 @@ public object FfiConverterSequenceTypeScheduledOccurrence: FfiConverterRustBuffe
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeSupplyNeed: FfiConverterRustBuffer<List<SupplyNeed>> {
+    override fun read(buf: ByteBuffer): List<SupplyNeed> {
+        val len = buf.getInt()
+        return List<SupplyNeed>(len) {
+            FfiConverterTypeSupplyNeed.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<SupplyNeed>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeSupplyNeed.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<SupplyNeed>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeSupplyNeed.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeTimelineRow: FfiConverterRustBuffer<List<TimelineRow>> {
     override fun read(buf: ByteBuffer): List<TimelineRow> {
         val len = buf.getInt()
@@ -11307,6 +11411,16 @@ public object FfiConverterMapStringSequenceLong: FfiConverterRustBuffer<Map<kotl
     uniffiRustCallWithError(TaskRxCoreException) { _status ->
     UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_project_refill(
         FfiConverterTypeReminder.lower(`reminder`),FfiConverterLong.lower(`now`),FfiConverterString.lower(`zoneId`),_status)
+}
+    )
+    }
+    
+
+    @Throws(TaskRxCoreException::class) fun `projectSupplyNeeded`(`reminders`: List<Reminder>, `fromMs`: kotlin.Long, `toMs`: kotlin.Long, `zoneId`: kotlin.String): List<SupplyNeed> {
+            return FfiConverterSequenceTypeSupplyNeed.lift(
+    uniffiRustCallWithError(TaskRxCoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_project_supply_needed(
+        FfiConverterSequenceTypeReminder.lower(`reminders`),FfiConverterLong.lower(`fromMs`),FfiConverterLong.lower(`toMs`),FfiConverterString.lower(`zoneId`),_status)
 }
     )
     }

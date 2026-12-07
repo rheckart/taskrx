@@ -2,11 +2,14 @@ package com.taskrx.core.refill
 
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.internal.ffiCall
+import com.taskrx.core.internal.toDomain
 import com.taskrx.core.internal.toFfi
 import java.time.ZoneId
 import uniffi.taskrx_core.FfiRefillProjection
+import uniffi.taskrx_core.SupplyNeed as FfiSupplyNeed
 import uniffi.taskrx_core.UnprojectableReason as FfiUnprojectableReason
 import uniffi.taskrx_core.projectRefill as ffiProjectRefill
+import uniffi.taskrx_core.projectSupplyNeeded as ffiProjectSupplyNeeded
 
 /** The warning window used when the Reminder names none. */
 const val DEFAULT_REFILL_REMINDER_DAYS: Int = 7
@@ -59,3 +62,27 @@ fun projectRefill(
                 needsRefill = result.needsRefill,
             )
     }
+
+/** How much supply is needed for one scheduled medication over a given time window. */
+data class SupplyNeed(
+    val reminderId: String,
+    val name: String,
+    val dosage: String?,
+    val occurrenceCount: Long,
+    val unitsNeeded: Double,
+    val pillsRemaining: Double?,
+    val shortfallUnits: Double?,
+)
+
+/**
+ * Computes how much supply is needed over inclusive `[fromMs, toMs]` for every active
+ * scheduled medication with at least one occurrence in the window, via `taskrx_core`.
+ */
+fun projectSupplyNeeded(
+    reminders: List<Reminder>,
+    fromMs: Long,
+    toMs: Long,
+    zoneId: String,
+): List<SupplyNeed> =
+    ffiCall { ffiProjectSupplyNeeded(reminders.map(Reminder::toFfi), fromMs, toMs, zoneId) }
+        .map(FfiSupplyNeed::toDomain)

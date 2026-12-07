@@ -617,3 +617,30 @@ class NextOccurrencesDaylightSavingTest {
         )
     }
 }
+
+class ScheduledOccurrenceDoseUnitsTest {
+    @Test
+    fun `doseUnits is populated only for valid positive finite medication doses`() {
+        val from = utc(2026, 7, 3)
+        val medWithDose =
+            createReminder(
+                id = "m1",
+                userId = "u1",
+                kind = ReminderKind.Medication,
+                name = "Prednisone",
+                schedule = dailyTimes(listOf("09:00")),
+                pillsPerDose = 2.5,
+                createdAt = 0,
+                updatedAt = 0,
+            )
+        assertEquals(2.5, nextOccurrences(medWithDose, from, 1).single().doseUnits)
+
+        val taskWithDose = medWithDose.copy(id = "t1", kind = ReminderKind.Task)
+        assertEquals(null, nextOccurrences(taskWithDose, from, 1).single().doseUnits)
+
+        for (invalid in listOf(null, 0.0, -1.5, Double.NaN)) {
+            val invalidMed = medWithDose.copy(pillsPerDose = invalid)
+            assertEquals(null, nextOccurrences(invalidMed, from, 1).single().doseUnits)
+        }
+    }
+}

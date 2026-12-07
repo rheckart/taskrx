@@ -508,4 +508,48 @@ class ReminderInstancesRepositoryTest {
                 peer.close()
             }
         }
+
+    @Test
+    fun `changeCompletedAt preserves explicit unitsConsumed, avoids double-deduction, and reopen refunds it`() =
+        withFixture(T0) {
+            bottle(30.0, perDose = 1.0)
+            val dose = container.instances.create(open())
+            val completed = container.instances.markCompleted(dose.id, T0, unitsConsumed = 2.5)
+            assertEquals(2.5, completed.unitsConsumed)
+            assertEquals(27.5, pills())
+
+            val changed = container.instances.changeCompletedAt(dose.id, T0 - 60_000)
+
+            assertEquals(InstanceStatus.Completed, changed.status)
+            assertEquals(T0 - 60_000, changed.completedAt)
+            assertEquals(2.5, changed.unitsConsumed)
+            assertEquals(27.5, pills())
+
+            // Changing reminder's pillsPerDose later does not alter the frozen 2.5 deduction.
+            container.reminders.update("m1", UpdateReminderPatch(pillsPerDose = Change.To(4.0)))
+            assertEquals(27.5, pills())
+
+            // Reopening refunds the exact 2.5 consumed units and clears unitsConsumed.
+            val reopened = container.instances.reopen(dose.id)
+            assertNull(reopened.unitsConsumed)
+            assertEquals(30.0, pills())
+        }
+
+    @Test
+    fun `consumedUnitsFor extracts positive finite medication dose size only`() =
+        withFixture(T0) {
+            val med = reminder("m1") { it.copy(pillsPerDose = 1.5) }
+            val medZero = reminder("m0") { it.copy(pillsPerDose = 0.0) }
+            val medNeg = reminder("mneg") { it.copy(pillsPerDose = -2.0) }
+            val medNaN = reminder("mnan") { it.copy(pillsPerDose = Double.NaN) }
+            val medNull = reminder("mnull")
+            val task = reminder("t1", ReminderKind.Task) { it.copy(pillsPerDose = 2.0) }
+
+            assertEquals(1.5, consumedUnitsFor(med))
+            assertNull(consumedUnitsFor(medZero))
+            assertNull(consumedUnitsFor(medNeg))
+            assertNull(consumedUnitsFor(medNaN))
+            assertNull(consumedUnitsFor(medNull))
+            assertNull(consumedUnitsFor(task))
+        }
 }

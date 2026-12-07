@@ -15,4 +15,5 @@ data class ScheduledOccurrence(
     val dosage: String?,
     /** Unix ms. */
     val fireAt: Long,
+    val doseUnits: Double? = null,
 )

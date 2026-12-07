@@ -924,4 +924,28 @@ class TodayViewModelTest {
             assertEquals(emptyList(), container.reminders.get("task")!!.overrides)
             assertEquals(listOf(earlier), vm.state.value.sections.dueToday.map { it.scheduledTime })
         }
+
+    @Test
+    fun `taking an as-needed dose records pillsPerDose and changeTakenTime preserves unitsConsumed and supply`() =
+        withUi(MIDNIGHT + 12 * HOUR) {
+            val r =
+                reminder("tylenol", schedule = asNeededTimes(240), createdAt = MIDNIGHT - 10 * DAY, name = "Tylenol") {
+                    it.copy(pillsRemaining = 10.0, pillsPerDose = 1.5)
+                }
+            val vm = vm()
+            vm.refresh().join()
+
+            vm.takeAsNeeded(r).join()
+
+            val taken = container.instances.list(com.taskrx.mobile.data.InstanceFilter(USER)).single()
+            assertEquals(1.5, taken.unitsConsumed)
+            assertEquals(8.5, container.reminders.get("tylenol")!!.pillsRemaining)
+
+            vm.changeTakenTime(vm.state.value.rows.single(), 11, 30).join()
+
+            val updated = container.instances.get(taken.id)!!
+            assertEquals(MIDNIGHT + 11 * HOUR + 30 * 60_000, updated.completedAt)
+            assertEquals(1.5, updated.unitsConsumed)
+            assertEquals(8.5, container.reminders.get("tylenol")!!.pillsRemaining)
+        }
 }

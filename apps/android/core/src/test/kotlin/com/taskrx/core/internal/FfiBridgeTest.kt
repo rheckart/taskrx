@@ -1,15 +1,18 @@
 package com.taskrx.core.internal
 
 import com.taskrx.core.asneeded.asNeededOf
+import com.taskrx.core.domain.InstanceStatus
 import com.taskrx.core.domain.Notice
 import com.taskrx.core.domain.NoticeResolution
 import com.taskrx.core.domain.NoticeRule
 import com.taskrx.core.domain.Priority
+import com.taskrx.core.domain.ReminderInstance
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.SourceKind
 import com.taskrx.core.domain.asNeededTimes
 import com.taskrx.core.domain.createReminder
 import com.taskrx.core.domain.dailyTimes
+import com.taskrx.core.events.AnswerOccurrenceInput
 import com.taskrx.core.notices.DEFAULT_NOTICE_TIME
 import com.taskrx.core.notices.ReadDate
 import com.taskrx.core.notices.occurrenceOptionsAround
@@ -20,7 +23,10 @@ import com.taskrx.core.notifications.TapOutcome
 import com.taskrx.core.notifications.asNeededReadySpec
 import com.taskrx.core.notifications.taskIdPrefixFor
 import com.taskrx.core.parser.jsTrim
+import com.taskrx.core.refill.SupplyNeed
+import com.taskrx.core.schedule.ScheduledOccurrence
 import com.taskrx.core.timeline.timelineRowKey
+import uniffi.taskrx_core.SupplyNeed as FfiSupplyNeed
 import uniffi.taskrx_core.TapOutcome as FfiTapOutcome
 import uniffi.taskrx_core.TaskRxCoreException
 import java.time.Instant
@@ -121,5 +127,53 @@ class FfiBridgeTest {
 
         val options = occurrenceOptionsAround(regular, now)
         assertTrue(options.isNotEmpty())
+    }
+
+    @Test
+    fun `maps doseUnits, unitsConsumed, FfiAnswerOccurrenceInput, and SupplyNeed`() {
+        val occ = ScheduledOccurrence("occ-1", "r1", "Prednisone", "5mg", 1_000L, doseUnits = 2.5)
+        assertEquals(occ, occ.toFfi().toDomain())
+
+        val inst =
+            ReminderInstance(
+                id = "i1",
+                reminderId = "r1",
+                userId = "u1",
+                reminderKind = ReminderKind.Medication,
+                scheduledTime = 1_000L,
+                status = InstanceStatus.Completed,
+                completedAt = 1_100L,
+                snoozedUntil = null,
+                snoozeCount = 0,
+                notes = null,
+                createdAt = 1_000L,
+                updatedAt = 1_100L,
+                unitsConsumed = 2.5,
+            )
+        assertEquals(inst, inst.toFfi().toDomain())
+
+        val answer =
+            AnswerOccurrenceInput(
+                instanceId = "i1",
+                reminderId = "r1",
+                userId = "u1",
+                reminderKind = ReminderKind.Medication,
+                scheduledTime = 1_000L,
+                status = InstanceStatus.Completed,
+                completedAt = 1_100L,
+                snoozedUntil = null,
+                snoozeCountDelta = 0,
+                notes = null,
+                createdAt = 1_000L,
+                updatedAt = 1_100L,
+                unitsConsumed = 2.5,
+            )
+        assertEquals(2.5, answer.toFfi().unitsConsumed)
+
+        val need = FfiSupplyNeed("r1", "Prednisone", "5mg", 4L, 10.0, 6.0, 4.0).toDomain()
+        assertEquals(
+            SupplyNeed("r1", "Prednisone", "5mg", 4L, 10.0, 6.0, 4.0),
+            need,
+        )
     }
 }

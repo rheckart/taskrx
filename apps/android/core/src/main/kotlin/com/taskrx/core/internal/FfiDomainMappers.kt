@@ -25,11 +25,13 @@ import com.taskrx.core.domain.ScheduleTimes
 import com.taskrx.core.domain.SourceKind
 import com.taskrx.core.domain.WatchedSource
 import com.taskrx.core.domain.WeeklyTimes
+import com.taskrx.core.events.AnswerOccurrenceInput
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import uniffi.taskrx_core.FfiAnswerOccurrenceInput
 import uniffi.taskrx_core.FfiReminderPhase
 import uniffi.taskrx_core.InstanceAction as FfiInstanceAction
 import uniffi.taskrx_core.InstanceStatus as FfiInstanceStatus
@@ -303,6 +305,7 @@ internal fun ReminderInstance.toFfi(): FfiReminderInstance =
         snoozedUntil = snoozedUntil,
         snoozeCount = snoozeCount,
         notes = notes,
+        unitsConsumed = unitsConsumed,
         createdAt = createdAt,
         updatedAt = updatedAt,
     )
@@ -319,6 +322,24 @@ internal fun FfiReminderInstance.toDomain(): ReminderInstance =
         snoozedUntil = snoozedUntil,
         snoozeCount = snoozeCount,
         notes = notes,
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+        unitsConsumed = unitsConsumed,
+    )
+
+internal fun AnswerOccurrenceInput.toFfi(): FfiAnswerOccurrenceInput =
+    FfiAnswerOccurrenceInput(
+        instanceId = instanceId,
+        reminderId = reminderId,
+        userId = userId,
+        reminderKind = reminderKind.toFfi(),
+        scheduledTime = scheduledTime,
+        status = status.toFfi(),
+        completedAt = completedAt,
+        snoozedUntil = snoozedUntil,
+        snoozeCountDelta = snoozeCountDelta,
+        notes = notes,
+        unitsConsumed = unitsConsumed,
         createdAt = createdAt,
         updatedAt = updatedAt,
     )

@@ -1,8 +1,11 @@
 package com.taskrx.core.refill
 
+import com.taskrx.core.domain.OccurrenceOverride
+import com.taskrx.core.domain.PauseWindow
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.ScheduleTimes
+import com.taskrx.core.domain.asNeededTimes
 import com.taskrx.core.domain.createReminder
 import com.taskrx.core.domain.dailyTimes
 import com.taskrx.core.domain.intervalTimes
@@ -350,5 +353,92 @@ class ProjectionDaylightSavingTest {
         val med = buildMedication(pillsRemaining = 3.0, pillsPerDose = 1.0)
 
         assertEquals(3, outlook(med, local(2027, 11, 6, 8, zone = NEW_YORK), NEW_YORK).daysRemaining)
+    }
+}
+
+class ProjectSupplyNeededAndWalkRefillTest {
+    @Test
+    fun `projectRefill handles float dust in walk-based calculation`() {
+        val dusty = buildMedication(pillsRemaining = 0.3, pillsPerDose = 0.1, refillReminderDays = 7)
+        val proj = outlook(dusty, local(2026, 8, 13, 8))
+
+        assertEquals(3L, proj.occurrencesRemaining)
+        assertEquals(local(2026, 8, 16, 9), proj.runsOutAt)
+        assertEquals(3, proj.daysRemaining)
+        assertTrue(proj.needsRefill)
+
+        val emptyTiny = buildMedication(pillsRemaining = 0.0, pillsPerDose = 1e-10, refillReminderDays = 7)
+        val emptyProj = outlook(emptyTiny, local(2026, 8, 13, 8))
+        assertEquals(0L, emptyProj.occurrencesRemaining)
+        assertEquals(local(2026, 8, 13, 9), emptyProj.runsOutAt)
+    }
+
+    @Test
+    fun `projectSupplyNeeded handles DST, pauses, overrides, untracked meds, sorting, and errors`() {
+        val fromDst = local(2027, 3, 13, 9, zone = NEW_YORK)
+        val toDst = local(2027, 3, 15, 9, zone = NEW_YORK)
+
+        val medA =
+            createReminder(
+                id = "a",
+                userId = "u1",
+                kind = ReminderKind.Medication,
+                name = "alpha",
+                dosage = "10mg",
+                schedule = ONCE_A_DAY,
+                pillsRemaining = 10.0,
+                pillsPerDose = 1.5,
+                pauses = listOf(PauseWindow(local(2027, 3, 14, 0, zone = NEW_YORK), local(2027, 3, 15, 0, zone = NEW_YORK))),
+                createdAt = 0,
+                updatedAt = 0,
+            )
+        val medB =
+            createReminder(
+                id = "b",
+                userId = "u1",
+                kind = ReminderKind.Medication,
+                name = "Beta",
+                dosage = "5mg",
+                schedule = ONCE_A_DAY,
+                pillsRemaining = 0.1,
+                pillsPerDose = 0.1,
+                createdAt = 0,
+                updatedAt = 0,
+            )
+        val medC =
+            createReminder(
+                id = "c",
+                userId = "u1",
+                kind = ReminderKind.Medication,
+                name = "Gamma",
+                schedule = ONCE_A_DAY,
+                overrides = listOf(OccurrenceOverride(local(2027, 3, 14, 9, zone = NEW_YORK), local(2027, 3, 20, 9, zone = NEW_YORK))),
+                createdAt = 0,
+                updatedAt = 0,
+            )
+        val inactive = medA.copy(id = "inactive", active = false)
+        val task = medA.copy(id = "task", kind = ReminderKind.Task)
+        val asNeeded = medB.copy(id = "prn", schedule = asNeededTimes(240))
+        val unscheduled = medB.copy(id = "none", schedule = noneTimes())
+
+        val needs =
+            projectSupplyNeeded(
+                listOf(medC, medB, inactive, task, asNeeded, unscheduled, medA),
+                fromDst,
+                toDst,
+                NEW_YORK.id,
+            )
+        assertEquals(
+            listOf(
+                SupplyNeed("a", "alpha", "10mg", 2L, 3.0, 10.0, 0.0),
+                SupplyNeed("b", "Beta", "5mg", 3L, 0.3, 0.1, 0.2),
+                SupplyNeed("c", "Gamma", null, 2L, 2.0, null, null),
+            ),
+            needs,
+        )
+        assertEquals(emptyList(), projectSupplyNeeded(listOf(medA), toDst, fromDst, NEW_YORK.id))
+        assertFailsWith<IllegalArgumentException> {
+            projectSupplyNeeded(listOf(medA), fromDst, toDst, "Not/A_Zone")
+        }
     }
 }

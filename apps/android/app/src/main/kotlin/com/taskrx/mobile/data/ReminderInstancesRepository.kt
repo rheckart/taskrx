@@ -2,6 +2,7 @@ package com.taskrx.mobile.data
 
 import com.taskrx.core.domain.ANSWERABLE_STATUSES
 import com.taskrx.core.domain.InstanceStatus
+import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderInstance
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.allowsInstanceTransition
@@ -20,7 +21,16 @@ data class CreateReminderInstanceInput(
     val scheduledTime: Long,
     val status: InstanceStatus = InstanceStatus.Pending,
     val completedAt: Long? = null,
+    val unitsConsumed: Double? = null,
 )
+
+/** Units consumed when completing [reminder] at its configured dose size, or null when unrecorded/task. */
+fun consumedUnitsFor(reminder: Reminder): Double? =
+    if (reminder.kind == ReminderKind.Medication) {
+        reminder.pillsPerDose?.takeIf { it.isFinite() && it > 0.0 }
+    } else {
+        null
+    }
 
 data class InstanceFilter(
     val userId: String,
@@ -65,6 +75,7 @@ class ReminderInstancesRepository(
                 notes = null,
                 createdAt = now,
                 updatedAt = now,
+                unitsConsumed = input.unitsConsumed,
             ),
             now,
         )
@@ -93,6 +104,7 @@ class ReminderInstancesRepository(
         completedAt: Long? = null,
         snoozedUntil: Long? = null,
         notes: String? = null,
+        unitsConsumed: Double? = null,
         incrementSnooze: Boolean = false,
     ): ReminderInstance {
         val existing = checkNotNull(store.getInstance(id)) { "Reminder instance $id not found" }
@@ -115,6 +127,7 @@ class ReminderInstancesRepository(
                 notes = notes,
                 createdAt = existing.createdAt,
                 updatedAt = now,
+                unitsConsumed = unitsConsumed,
             ),
             now,
         )
@@ -122,13 +135,29 @@ class ReminderInstancesRepository(
         return requireNotNull(store.getInstance(id)) { "Reminder instance $id disappeared after update" }
     }
 
-    suspend fun markCompleted(id: String, completedAt: Long, notes: String? = null): ReminderInstance =
-        updateStatus(id, InstanceStatus.Completed, completedAt = completedAt, notes = notes)
+    suspend fun markCompleted(
+        id: String,
+        completedAt: Long,
+        notes: String? = null,
+        unitsConsumed: Double? = null,
+    ): ReminderInstance =
+        updateStatus(
+            id = id,
+            status = InstanceStatus.Completed,
+            completedAt = completedAt,
+            notes = notes,
+            unitsConsumed = unitsConsumed,
+        )
 
     suspend fun changeCompletedAt(id: String, completedAt: Long): ReminderInstance {
         val existing = checkNotNull(get(id)) { "Reminder instance $id not found" }
         check(existing.status == InstanceStatus.Completed) { "Only a completed instance has a time taken to change" }
-        return updateStatus(id, InstanceStatus.Completed, completedAt = completedAt)
+        return updateStatus(
+            id = id,
+            status = InstanceStatus.Completed,
+            completedAt = completedAt,
+            unitsConsumed = existing.unitsConsumed,
+        )
     }
 
     suspend fun reopen(id: String): ReminderInstance {
