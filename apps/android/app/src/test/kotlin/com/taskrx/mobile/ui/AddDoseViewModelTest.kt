@@ -10,12 +10,14 @@ import com.taskrx.mobile.HOUR
 import com.taskrx.mobile.USER
 import com.taskrx.mobile.data.CreateReminderInstanceInput
 import com.taskrx.mobile.data.InstanceFilter
+import com.taskrx.mobile.ui.components.ToastKind
 import com.taskrx.mobile.ui.dose.AddDoseViewModel
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -167,5 +169,41 @@ class AddDoseViewModelTest {
 
             assertTrue(vm.state.value.error != null)
             assertFalse(vm.state.value.loading)
+        }
+
+    @Test
+    fun `custom unitsConsumed overrides pillsPerDose, null falls back to pillsPerDose, and non-positive doses are rejected`() =
+        withUi(MIDNIGHT + 12 * HOUR) {
+            val med =
+                reminder("a", name = "Prednisone", schedule = dailyTimes(listOf("08:00"))) {
+                    it.copy(pillsRemaining = 10.0, pillsPerDose = 1.0)
+                }
+            val toasts = ToastLog()
+            val vm = vm(toasts)
+
+            // Invalid values write nothing and toast.
+            for (bad in listOf(0.0, -1.5, Double.NaN)) {
+                vm.record(med, 9, 0, bad).join()
+                assertEquals("Enter a dose greater than 0", toasts.shown.last().message)
+                assertFalse(vm.state.value.saved)
+                assertTrue(container.instances.list(InstanceFilter(USER)).isEmpty())
+            }
+
+            // Custom override subtracts exact unitsConsumed and freezes it on the instance.
+            vm.record(med, 9, 0, 2.5).join()
+            assertTrue(vm.state.value.saved)
+            assertEquals(2.5, container.instances.list(InstanceFilter(USER)).single().unitsConsumed)
+            assertEquals(7.5, container.reminders.get("a")!!.pillsRemaining)
+
+            // Null uses medication.pillsPerDose (1.0).
+            vm.record(med, 10, 0, null).join()
+            val rows = container.instances.list(InstanceFilter(USER)).sortedBy { it.scheduledTime }
+            assertEquals(listOf(2.5, 1.0), rows.map { it.unitsConsumed })
+            assertEquals(6.5, container.reminders.get("a")!!.pillsRemaining)
+
+            // Without custom or pillsPerDose, unitsConsumed stays null.
+            val unmeasured = reminder("b", name = "Vitamin D")
+            vm.record(unmeasured, 11, 0, null).join()
+            assertNull(container.instances.list(InstanceFilter(USER)).single { it.reminderId == "b" }.unitsConsumed)
         }
 }

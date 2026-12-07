@@ -2,8 +2,11 @@ package com.taskrx.mobile.batch
 
 import com.taskrx.core.batch.BatchAction
 import com.taskrx.core.domain.InstanceStatus
+import com.taskrx.core.domain.PhaseRule
 import com.taskrx.core.domain.ReminderKind
+import com.taskrx.core.domain.cycleTimes
 import com.taskrx.core.domain.dailyTimes
+import com.taskrx.core.domain.phasedTimes
 import com.taskrx.mobile.DAY
 import com.taskrx.mobile.Fixture
 import com.taskrx.mobile.HOUR
@@ -225,6 +228,46 @@ class BatchAnswersTest {
             // Updating m1's pillsPerDose afterwards does not alter the already-frozen 2.5 deduction.
             container.reminders.update("m1", UpdateReminderPatch(pillsPerDose = Change.To(1.0)))
             assertEquals(7.5, container.reminders.get("m1")!!.pillsRemaining)
+        }
+
+    @Test
+    fun `take all resolves step-specific doseUnits for phased and cycle regimens and falls back to pillsPerDose`() =
+        withUi(NINE + 5 * 60_000) {
+            reminder(
+                "taper",
+                ReminderKind.Medication,
+                phasedTimes(
+                    "2026-08-05",
+                    listOf(
+                        PhaseRule(3, listOf("09:00"), 2.5),
+                        PhaseRule(3, listOf("09:00"), null),
+                    ),
+                ),
+                createdAt = MIDNIGHT - 10 * DAY,
+            ) { it.copy(pillsRemaining = 20.0, pillsPerDose = 1.0) }
+            reminder(
+                "cyc",
+                ReminderKind.Medication,
+                cycleTimes("2026-08-05", activeDays = 4, offDays = 2, times = listOf("09:00"), doseUnits = 1.5),
+                createdAt = MIDNIGHT - 10 * DAY,
+            ) { it.copy(pillsRemaining = 10.0, pillsPerDose = 3.0) }
+            reminder(
+                "fallback",
+                ReminderKind.Medication,
+                phasedTimes("2026-08-05", listOf(PhaseRule(5, listOf("09:00"), null))),
+                createdAt = MIDNIGHT - 10 * DAY,
+            ) { it.copy(pillsRemaining = 10.0, pillsPerDose = 2.0) }
+
+            val result = container.batch.answer(BatchAction.Take, NINE, listOf("taper", "cyc", "fallback"))
+
+            assertEquals(3 to 0, result.changed to result.failed)
+            val rows = instances().associateBy { it.reminderId }
+            assertEquals(2.5, rows.getValue("taper").unitsConsumed)
+            assertEquals(1.5, rows.getValue("cyc").unitsConsumed)
+            assertEquals(2.0, rows.getValue("fallback").unitsConsumed)
+            assertEquals(17.5, container.reminders.get("taper")!!.pillsRemaining)
+            assertEquals(8.5, container.reminders.get("cyc")!!.pillsRemaining)
+            assertEquals(8.0, container.reminders.get("fallback")!!.pillsRemaining)
         }
 
     private fun Fixture.batch(

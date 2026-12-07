@@ -1,10 +1,14 @@
 package com.taskrx.core.domain
 
+import com.taskrx.core.internal.ffiCall
 import com.taskrx.core.internal.toDomain
 import com.taskrx.core.internal.toFfi
+import java.time.ZoneId
 import uniffi.taskrx_core.canPause as ffiCanPause
+import uniffi.taskrx_core.isCourseCompleted as ffiIsCourseCompleted
 import uniffi.taskrx_core.reminderActions as ffiReminderActions
 import uniffi.taskrx_core.reminderPhase as ffiReminderPhase
+import uniffi.taskrx_core.reminderPhaseInZone as ffiReminderPhaseInZone
 
 /** Where a Reminder is in its life, as of some instant. */
 sealed interface ReminderPhase {
@@ -13,6 +17,9 @@ sealed interface ReminderPhase {
 
     /** It has no Occurrences until [window] ends. */
     data class Paused(val window: PauseWindow) : ReminderPhase
+
+    /** A finite [PhasedTimes] regimen whose final scheduled moment and overrides have passed. */
+    data object CourseCompleted : ReminderPhase
 
     /** `active = false`: gone for good, its history kept (Stop). */
     data object Stopped : ReminderPhase
@@ -33,6 +40,20 @@ enum class ReminderAction {
 /** The phase of [reminder] at [now]. */
 fun reminderPhase(reminder: Reminder, now: Long): ReminderPhase =
     ffiReminderPhase(reminder.toFfi(), now).toDomain()
+
+/** Whether [reminder] is an active, well-formed [PhasedTimes] course with no remaining moments after [now] in [zone]. */
+fun isCourseCompleted(
+    reminder: Reminder,
+    now: Long,
+    zone: ZoneId = ZoneId.systemDefault(),
+): Boolean = ffiCall { ffiIsCourseCompleted(reminder.toFfi(), now, zone.id) }
+
+/** The phase of [reminder] at [now] in [zone], including [ReminderPhase.CourseCompleted] when a finite phased course has finished. */
+fun reminderPhaseInZone(
+    reminder: Reminder,
+    now: Long,
+    zone: ZoneId = ZoneId.systemDefault(),
+): ReminderPhase = ffiCall { ffiReminderPhaseInZone(reminder.toFfi(), now, zone.id) }.toDomain()
 
 /** Whether [reminder] has moments a pause could hold back. */
 fun canPause(reminder: Reminder): Boolean = ffiCanPause(reminder.toFfi())

@@ -90,7 +90,7 @@ class AddDoseViewModel(
         }
 
     /** Records [medication] as taken at [hour]:[minute] today. A time that has not happened yet is refused. */
-    fun record(medication: Reminder, hour: Int, minute: Int): Job =
+    fun record(medication: Reminder, hour: Int, minute: Int, unitsConsumed: Double? = null): Job =
         viewModelScope.launch {
             val now = app.clock()
             val at = atClockTimeOnDayOf(now, hour, minute, zone())
@@ -98,8 +98,12 @@ class AddDoseViewModel(
                 toast(ToastRequest("That time hasn't happened yet", ToastKind.Error))
                 return@launch
             }
+            if (unitsConsumed != null && (!unitsConsumed.isFinite() || unitsConsumed <= 0.0)) {
+                toast(ToastRequest("Enter a dose greater than 0", ToastKind.Error))
+                return@launch
+            }
             try {
-                if (app.doses.record(medication, at) == RecordResult.AlreadyRecorded) {
+                if (app.doses.record(medication, at, unitsConsumed) == RecordResult.AlreadyRecorded) {
                     toast(ToastRequest("Already recorded at that time", ToastKind.Error))
                     return@launch
                 }

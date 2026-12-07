@@ -1223,6 +1223,12 @@ internal open class UniffiVTableCallbackInterfaceFfiIdGenerator(
 
 
 
+
+
+
+
+
+
 // For large crates we prevent `MethodTooLargeException` (see #2340)
 // N.B. the name of the extension is very misleading, since it is 
 // rather `InterfaceTooLargeException`, caused by too many methods 
@@ -1363,6 +1369,8 @@ fun uniffi_taskrx_core_checksum_func_instant_at_parts(
 fun uniffi_taskrx_core_checksum_func_is_answerable(
 ): Short
 fun uniffi_taskrx_core_checksum_func_is_backlog(
+): Short
+fun uniffi_taskrx_core_checksum_func_is_course_completed(
 ): Short
 fun uniffi_taskrx_core_checksum_func_is_dead_letter_due(
 ): Short
@@ -1540,6 +1548,8 @@ fun uniffi_taskrx_core_checksum_func_reminder_kind_wire(
 ): Short
 fun uniffi_taskrx_core_checksum_func_reminder_phase(
 ): Short
+fun uniffi_taskrx_core_checksum_func_reminder_phase_in_zone(
+): Short
 fun uniffi_taskrx_core_checksum_func_reschedule_instant(
 ): Short
 fun uniffi_taskrx_core_checksum_func_resolve_tap(
@@ -1549,6 +1559,8 @@ fun uniffi_taskrx_core_checksum_func_resume_pause(
 fun uniffi_taskrx_core_checksum_func_rule_matches(
 ): Short
 fun uniffi_taskrx_core_checksum_func_schedule_to_event_json(
+): Short
+fun uniffi_taskrx_core_checksum_func_scheduled_dose_units_at(
 ): Short
 fun uniffi_taskrx_core_checksum_func_seal_notice_envelope_json(
 ): Short
@@ -1988,6 +2000,8 @@ fun uniffi_taskrx_core_fn_func_is_answerable(`status`: RustBuffer.ByValue,uniffi
 ): Byte
 fun uniffi_taskrx_core_fn_func_is_backlog(`reminder`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
+fun uniffi_taskrx_core_fn_func_is_course_completed(`reminder`: RustBuffer.ByValue,`now`: Long,`zoneId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Byte
 fun uniffi_taskrx_core_fn_func_is_dead_letter_due(`attemptsBefore`: Int,uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
 fun uniffi_taskrx_core_fn_func_is_exact_alarm_granted(`alarm`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -2164,6 +2178,8 @@ fun uniffi_taskrx_core_fn_func_reminder_kind_wire(`kind`: RustBuffer.ByValue,uni
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_reminder_phase(`reminder`: RustBuffer.ByValue,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_taskrx_core_fn_func_reminder_phase_in_zone(`reminder`: RustBuffer.ByValue,`now`: Long,`zoneId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_reschedule_instant(`now`: Long,`hour`: Long,`minute`: Long,`zoneId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_resolve_tap(`isPress`: Byte,`action`: RustBuffer.ByValue,`reminderId`: RustBuffer.ByValue,`medicationId`: RustBuffer.ByValue,`scheduledTime`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -2173,6 +2189,8 @@ fun uniffi_taskrx_core_fn_func_resume_pause(`windows`: RustBuffer.ByValue,`now`:
 fun uniffi_taskrx_core_fn_func_rule_matches(`rule`: RustBuffer.ByValue,`notice`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
 fun uniffi_taskrx_core_fn_func_schedule_to_event_json(`schedule`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_taskrx_core_fn_func_scheduled_dose_units_at(`reminder`: RustBuffer.ByValue,`scheduledTime`: Long,`zoneId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_seal_notice_envelope_json(`recipientPubkeyB64`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`hlcWallMs`: Long,`hlcCounter`: Long,`deviceId`: RustBuffer.ByValue,`domainEventJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -2587,6 +2605,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_taskrx_core_checksum_func_is_backlog() != 54517.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_taskrx_core_checksum_func_is_course_completed() != 30367.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_taskrx_core_checksum_func_is_dead_letter_due() != 33988.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2851,6 +2872,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_taskrx_core_checksum_func_reminder_phase() != 10077.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_taskrx_core_checksum_func_reminder_phase_in_zone() != 59534.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_taskrx_core_checksum_func_reschedule_instant() != 57780.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2864,6 +2888,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_func_schedule_to_event_json() != 36455.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_taskrx_core_checksum_func_scheduled_dose_units_at() != 47349.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_func_seal_notice_envelope_json() != 30432.toShort()) {
@@ -5589,6 +5616,45 @@ public object FfiConverterTypePermissionSnapshotInput: FfiConverterRustBuffer<Pe
 
 
 
+/**
+ * One finite stage in a [`ScheduleTimes::Phased`] regimen.
+ */
+data class PhaseRule (
+    val `durationDays`: kotlin.Int, 
+    val `times`: List<kotlin.String>, 
+    val `doseUnits`: kotlin.Double?
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePhaseRule: FfiConverterRustBuffer<PhaseRule> {
+    override fun read(buf: ByteBuffer): PhaseRule {
+        return PhaseRule(
+            FfiConverterInt.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PhaseRule) = (
+            FfiConverterInt.allocationSize(value.`durationDays`) +
+            FfiConverterSequenceString.allocationSize(value.`times`) +
+            FfiConverterOptionalDouble.allocationSize(value.`doseUnits`)
+    )
+
+    override fun write(value: PhaseRule, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`durationDays`, buf)
+            FfiConverterSequenceString.write(value.`times`, buf)
+            FfiConverterOptionalDouble.write(value.`doseUnits`, buf)
+    }
+}
+
+
+
 data class PhraseReading (
     val `understood`: kotlin.Boolean, 
     val `draft`: ReminderDraft, 
@@ -6252,7 +6318,11 @@ data class TimelineRow (
     /**
      * When a completed Instance was recorded as done.
      */
-    val `completedAt`: kotlin.Long?
+    val `completedAt`: kotlin.Long?, 
+    /**
+     * Unit dose for medication rows (frozen `units_consumed`, scheduled step dose, or `pills_per_dose`); `None` for tasks.
+     */
+    val `doseUnits`: kotlin.Double?
 ) {
     
     companion object
@@ -6274,6 +6344,7 @@ public object FfiConverterTypeTimelineRow: FfiConverterRustBuffer<TimelineRow> {
             FfiConverterOptionalLong.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalLong.read(buf),
+            FfiConverterOptionalDouble.read(buf),
         )
     }
 
@@ -6287,7 +6358,8 @@ public object FfiConverterTypeTimelineRow: FfiConverterRustBuffer<TimelineRow> {
             FfiConverterTypeInstanceStatus.allocationSize(value.`status`) +
             FfiConverterOptionalLong.allocationSize(value.`snoozedUntil`) +
             FfiConverterBoolean.allocationSize(value.`isNext`) +
-            FfiConverterOptionalLong.allocationSize(value.`completedAt`)
+            FfiConverterOptionalLong.allocationSize(value.`completedAt`) +
+            FfiConverterOptionalDouble.allocationSize(value.`doseUnits`)
     )
 
     override fun write(value: TimelineRow, buf: ByteBuffer) {
@@ -6301,6 +6373,7 @@ public object FfiConverterTypeTimelineRow: FfiConverterRustBuffer<TimelineRow> {
             FfiConverterOptionalLong.write(value.`snoozedUntil`, buf)
             FfiConverterBoolean.write(value.`isNext`, buf)
             FfiConverterOptionalLong.write(value.`completedAt`, buf)
+            FfiConverterOptionalDouble.write(value.`doseUnits`, buf)
     }
 }
 
@@ -6760,6 +6833,9 @@ sealed class FfiReminderPhase {
         companion object
     }
     
+    object CourseCompleted : FfiReminderPhase()
+    
+    
     object Stopped : FfiReminderPhase()
     
     
@@ -6778,7 +6854,8 @@ public object FfiConverterTypeFfiReminderPhase : FfiConverterRustBuffer<FfiRemin
             2 -> FfiReminderPhase.Paused(
                 FfiConverterTypePauseWindow.read(buf),
                 )
-            3 -> FfiReminderPhase.Stopped
+            3 -> FfiReminderPhase.CourseCompleted
+            4 -> FfiReminderPhase.Stopped
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -6795,6 +6872,12 @@ public object FfiConverterTypeFfiReminderPhase : FfiConverterRustBuffer<FfiRemin
             (
                 4UL
                 + FfiConverterTypePauseWindow.allocationSize(value.`window`)
+            )
+        }
+        is FfiReminderPhase.CourseCompleted -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
             )
         }
         is FfiReminderPhase.Stopped -> {
@@ -6816,8 +6899,12 @@ public object FfiConverterTypeFfiReminderPhase : FfiConverterRustBuffer<FfiRemin
                 FfiConverterTypePauseWindow.write(value.`window`, buf)
                 Unit
             }
-            is FfiReminderPhase.Stopped -> {
+            is FfiReminderPhase.CourseCompleted -> {
                 buf.putInt(3)
+                Unit
+            }
+            is FfiReminderPhase.Stopped -> {
+                buf.putInt(4)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -7586,6 +7673,27 @@ sealed class ScheduleTimes {
         companion object
     }
     
+    /**
+     * Repeating active/off calendar cycle anchored on a civil `"YYYY-MM-DD"` date.
+     */
+    data class Cycle(
+        val `anchorDate`: kotlin.String, 
+        val `activeDays`: kotlin.Int, 
+        val `offDays`: kotlin.Int, 
+        val `times`: List<kotlin.String>, 
+        val `doseUnits`: kotlin.Double?) : ScheduleTimes() {
+        companion object
+    }
+    
+    /**
+     * Ordered finite stages anchored on a civil `"YYYY-MM-DD"` date.
+     */
+    data class Phased(
+        val `anchorDate`: kotlin.String, 
+        val `phases`: List<PhaseRule>) : ScheduleTimes() {
+        companion object
+    }
+    
 
     
     companion object
@@ -7619,6 +7727,17 @@ public object FfiConverterTypeScheduleTimes : FfiConverterRustBuffer<ScheduleTim
             7 -> ScheduleTimes.AsNeeded(
                 FfiConverterInt.read(buf),
                 FfiConverterOptionalInt.read(buf),
+                )
+            8 -> ScheduleTimes.Cycle(
+                FfiConverterString.read(buf),
+                FfiConverterInt.read(buf),
+                FfiConverterInt.read(buf),
+                FfiConverterSequenceString.read(buf),
+                FfiConverterOptionalDouble.read(buf),
+                )
+            9 -> ScheduleTimes.Phased(
+                FfiConverterString.read(buf),
+                FfiConverterSequenceTypePhaseRule.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
@@ -7677,6 +7796,25 @@ public object FfiConverterTypeScheduleTimes : FfiConverterRustBuffer<ScheduleTim
                 + FfiConverterOptionalInt.allocationSize(value.`maxPer24h`)
             )
         }
+        is ScheduleTimes.Cycle -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`anchorDate`)
+                + FfiConverterInt.allocationSize(value.`activeDays`)
+                + FfiConverterInt.allocationSize(value.`offDays`)
+                + FfiConverterSequenceString.allocationSize(value.`times`)
+                + FfiConverterOptionalDouble.allocationSize(value.`doseUnits`)
+            )
+        }
+        is ScheduleTimes.Phased -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`anchorDate`)
+                + FfiConverterSequenceTypePhaseRule.allocationSize(value.`phases`)
+            )
+        }
     }
 
     override fun write(value: ScheduleTimes, buf: ByteBuffer) {
@@ -7717,6 +7855,21 @@ public object FfiConverterTypeScheduleTimes : FfiConverterRustBuffer<ScheduleTim
                 buf.putInt(7)
                 FfiConverterInt.write(value.`minGapMinutes`, buf)
                 FfiConverterOptionalInt.write(value.`maxPer24h`, buf)
+                Unit
+            }
+            is ScheduleTimes.Cycle -> {
+                buf.putInt(8)
+                FfiConverterString.write(value.`anchorDate`, buf)
+                FfiConverterInt.write(value.`activeDays`, buf)
+                FfiConverterInt.write(value.`offDays`, buf)
+                FfiConverterSequenceString.write(value.`times`, buf)
+                FfiConverterOptionalDouble.write(value.`doseUnits`, buf)
+                Unit
+            }
+            is ScheduleTimes.Phased -> {
+                buf.putInt(9)
+                FfiConverterString.write(value.`anchorDate`, buf)
+                FfiConverterSequenceTypePhaseRule.write(value.`phases`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -9861,6 +10014,34 @@ public object FfiConverterSequenceTypePauseWindow: FfiConverterRustBuffer<List<P
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypePhaseRule: FfiConverterRustBuffer<List<PhaseRule>> {
+    override fun read(buf: ByteBuffer): List<PhaseRule> {
+        val len = buf.getInt()
+        return List<PhaseRule>(len) {
+            FfiConverterTypePhaseRule.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<PhaseRule>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypePhaseRule.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<PhaseRule>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypePhaseRule.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeReminder: FfiConverterRustBuffer<List<Reminder>> {
     override fun read(buf: ByteBuffer): List<Reminder> {
         val len = buf.getInt()
@@ -10777,6 +10958,16 @@ public object FfiConverterMapStringSequenceLong: FfiConverterRustBuffer<Map<kotl
     )
     }
     
+
+    @Throws(TaskRxCoreException::class) fun `isCourseCompleted`(`reminder`: Reminder, `now`: kotlin.Long, `zoneId`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCallWithError(TaskRxCoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_is_course_completed(
+        FfiConverterTypeReminder.lower(`reminder`),FfiConverterLong.lower(`now`),FfiConverterString.lower(`zoneId`),_status)
+}
+    )
+    }
+    
  fun `isDeadLetterDue`(`attemptsBefore`: kotlin.Int): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     uniffiRustCall() { _status ->
@@ -11595,6 +11786,16 @@ public object FfiConverterMapStringSequenceLong: FfiConverterRustBuffer<Map<kotl
     }
     
 
+    @Throws(TaskRxCoreException::class) fun `reminderPhaseInZone`(`reminder`: Reminder, `now`: kotlin.Long, `zoneId`: kotlin.String): FfiReminderPhase {
+            return FfiConverterTypeFfiReminderPhase.lift(
+    uniffiRustCallWithError(TaskRxCoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_reminder_phase_in_zone(
+        FfiConverterTypeReminder.lower(`reminder`),FfiConverterLong.lower(`now`),FfiConverterString.lower(`zoneId`),_status)
+}
+    )
+    }
+    
+
     @Throws(TaskRxCoreException::class) fun `rescheduleInstant`(`now`: kotlin.Long, `hour`: kotlin.Long, `minute`: kotlin.Long, `zoneId`: kotlin.String): kotlin.Long? {
             return FfiConverterOptionalLong.lift(
     uniffiRustCallWithError(TaskRxCoreException) { _status ->
@@ -11637,6 +11838,16 @@ public object FfiConverterMapStringSequenceLong: FfiConverterRustBuffer<Map<kotl
     uniffiRustCallWithError(TaskRxCoreException) { _status ->
     UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_schedule_to_event_json(
         FfiConverterTypeScheduleTimes.lower(`schedule`),_status)
+}
+    )
+    }
+    
+
+    @Throws(TaskRxCoreException::class) fun `scheduledDoseUnitsAt`(`reminder`: Reminder, `scheduledTime`: kotlin.Long, `zoneId`: kotlin.String): kotlin.Double? {
+            return FfiConverterOptionalDouble.lift(
+    uniffiRustCallWithError(TaskRxCoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_scheduled_dose_units_at(
+        FfiConverterTypeReminder.lower(`reminder`),FfiConverterLong.lower(`scheduledTime`),FfiConverterString.lower(`zoneId`),_status)
 }
     )
     }

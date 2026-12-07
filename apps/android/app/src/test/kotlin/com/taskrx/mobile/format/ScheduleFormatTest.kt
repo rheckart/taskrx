@@ -1,11 +1,14 @@
 package com.taskrx.mobile.format
 
+import com.taskrx.core.domain.PhaseRule
+import com.taskrx.core.domain.asNeededTimes
+import com.taskrx.core.domain.cycleTimes
 import com.taskrx.core.domain.dailyTimes
 import com.taskrx.core.domain.intervalTimes
 import com.taskrx.core.domain.monthlyTimes
-import com.taskrx.core.domain.asNeededTimes
 import com.taskrx.core.domain.noneTimes
 import com.taskrx.core.domain.onceTimes
+import com.taskrx.core.domain.phasedTimes
 import com.taskrx.core.domain.weeklyTimes
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -138,5 +141,45 @@ class ScheduleFormatTest {
     @Test
     fun `says a reminder with no time is in the backlog`() {
         assertEquals("In your backlog — no time set", describeSchedule(noneTimes(), utc))
+    }
+
+    @Test
+    fun `describes cycle schedules and flags incomplete cycles`() {
+        assertEquals(
+            "Cycle 21d on / 7d off from 2026-08-01 at 08:00",
+            describeSchedule(cycleTimes("2026-08-01", 21, 7, listOf("08:00")), utc),
+        )
+        assertEquals(
+            "Cycle 5d on / 2d off from 2026-08-01 at 08:00, 20:00 · 1.5 units",
+            describeSchedule(cycleTimes("2026-08-01", 5, 2, listOf("08:00", "20:00"), 1.5), utc),
+        )
+        assertEquals(
+            "Cycle (not fully set)",
+            describeSchedule(cycleTimes("2026-08-01", 0, 2, listOf("08:00")), utc),
+        )
+    }
+
+    @Test
+    fun `describes phased schedules with dose units, rest stages, overflow, and incomplete warning`() {
+        val taper =
+            phasedTimes(
+                "2026-08-01",
+                listOf(
+                    PhaseRule(5, listOf("08:00"), 2.0),
+                    PhaseRule(3, emptyList()),
+                    PhaseRule(4, listOf("08:00"), null),
+                    PhaseRule(2, listOf("08:00"), 0.5),
+                ),
+            )
+        val text = describeSchedule(taper, utc)
+        assertTrue(text.startsWith("Phased (14 days, 4 stages from 2026-08-01): "), text)
+        assertContains(text, "5d (2 units)")
+        assertContains(text, "3d rest")
+        assertContains(text, "4d at 08:00")
+        assertContains(text, "+1 more")
+        assertEquals(
+            "Phased (not fully set)",
+            describeSchedule(phasedTimes("bad", listOf(PhaseRule(5, listOf("08:00")))), utc),
+        )
     }
 }

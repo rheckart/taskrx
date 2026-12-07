@@ -7,13 +7,17 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TimeInput
 import androidx.compose.material3.TimePicker
@@ -22,7 +26,10 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -33,25 +40,32 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.taskrx.core.domain.AsNeededTimes
+import com.taskrx.core.domain.CycleTimes
 import com.taskrx.core.domain.DAYS_OF_MONTH
 import com.taskrx.core.domain.DailyTimes
 import com.taskrx.core.domain.IntervalTimes
 import com.taskrx.core.domain.MonthlyTimes
 import com.taskrx.core.domain.NoneTimes
 import com.taskrx.core.domain.OnceTimes
+import com.taskrx.core.domain.PhaseRule
+import com.taskrx.core.domain.PhasedTimes
 import com.taskrx.core.domain.ScheduleTimes
 import com.taskrx.core.domain.WeeklyTimes
 import com.taskrx.core.domain.asNeededTimes
+import com.taskrx.core.domain.cycleTimes
 import com.taskrx.core.domain.dailyTimes
 import com.taskrx.core.domain.intervalTimes
 import com.taskrx.core.domain.monthlyTimes
 import com.taskrx.core.domain.onceTimes
+import com.taskrx.core.domain.phasedTimes
 import com.taskrx.core.domain.weeklyTimes
 import com.taskrx.mobile.format.describeInterval
 import com.taskrx.mobile.format.formatFullDayTime
+import com.taskrx.mobile.format.formatSupplyCount
 import com.taskrx.mobile.format.formatTime
 import com.taskrx.mobile.format.ordinalOf
 import com.taskrx.mobile.ui.TaskRxColors
@@ -104,6 +118,7 @@ fun SchedulePicker(
     onChange: (ScheduleTimes) -> Unit,
     modifier: Modifier = Modifier,
     now: () -> Long = System::currentTimeMillis,
+    offerDoseUnits: Boolean = true,
 ) {
     Column(modifier.fillMaxWidth()) {
         when (value) {
@@ -111,6 +126,8 @@ fun SchedulePicker(
             is WeeklyTimes -> WeeklyPicker(value, onChange)
             is MonthlyTimes -> MonthlyPicker(value, onChange)
             is IntervalTimes -> IntervalPicker(value, onChange, now)
+            is CycleTimes -> CyclePicker(value, onChange, now, offerDoseUnits)
+            is PhasedTimes -> PhasedPicker(value, onChange, now, offerDoseUnits)
             is OnceTimes ->
                 InstantField(
                     label = "Happens at",
@@ -129,16 +146,20 @@ fun SchedulePicker(
 }
 
 /**
- * The list of time slots, shared by the two variants that carry one: the picking, the
+ * The list of time slots, shared by the variants that carry one: the picking, the
  * validation hint and the add/remove affordances are written once. A slot is shown the way the
  * device shows a time and stored as "HH:MM".
  */
 @Composable
-private fun TimesEditor(times: List<String>, onChange: (List<String>) -> Unit) {
+private fun TimesEditor(
+    times: List<String>,
+    emptyHint: String = "No times yet — tap “Add time” below.",
+    onChange: (List<String>) -> Unit,
+) {
     var editing by remember { mutableStateOf<Int?>(null) }
     FieldLabel("Reminder times")
     if (times.isEmpty()) {
-        HintText("No times yet — tap “Add time” below.")
+        HintText(emptyHint)
     }
     times.forEachIndexed { index, time ->
         val shown = timeInputToHourMinute(time)?.let { (hour, minute) -> clockLabel(hour, minute) } ?: time
@@ -350,6 +371,252 @@ private fun IntervalPicker(value: IntervalTimes, onChange: (ScheduleTimes) -> Un
         onChange = { onChange(intervalTimes(value.hours, it)) },
         now = now,
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CivilDateField(
+    label: String,
+    value: String,
+    now: () -> Long,
+    onChange: (String) -> Unit,
+) {
+    var picking by remember { mutableStateOf(false) }
+    var text by remember { mutableStateOf(value) }
+    LaunchedEffect(value) {
+        if (value != text) text = value
+    }
+    FieldLabel(label)
+    Row(
+        Modifier.fillMaxWidth().padding(top = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = {
+                text = it
+                onChange(it)
+            },
+            modifier = Modifier.weight(1f).semantics { contentDescription = label },
+            singleLine = true,
+            placeholder = { Text("YYYY-MM-DD") },
+            isError = !isValidCivilDate(text),
+        )
+        OutlinedButton(onClick = { picking = true }) { Text("Pick date") }
+    }
+    if (!isValidCivilDate(text)) {
+        ErrorText("Use YYYY-MM-DD, e.g. ${defaultAnchorDate(now())}.")
+    }
+    if (picking) {
+        val initialMillis = civilDateToPickerMillis(text) ?: pickerDateMillis(now())
+        val state = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+        DatePickerDialog(
+            onDismissRequest = { picking = false },
+            confirmButton = {
+                TextButton(
+                    enabled = state.selectedDateMillis != null,
+                    onClick = {
+                        val picked = state.selectedDateMillis ?: return@TextButton
+                        val formatted = pickerMillisToCivilDate(picked)
+                        text = formatted
+                        onChange(formatted)
+                        picking = false
+                    },
+                ) { Text("OK") }
+            },
+            dismissButton = { TextButton(onClick = { picking = false }) { Text("Cancel") } },
+        ) { DatePicker(state) }
+    }
+}
+
+@Composable
+private fun CyclePicker(
+    value: CycleTimes,
+    onChange: (ScheduleTimes) -> Unit,
+    now: () -> Long,
+    offerDoseUnits: Boolean,
+) {
+    var activeText by rememberSaveable { mutableStateOf(if (value.activeDays > 0) value.activeDays.toString() else "") }
+    var offText by rememberSaveable { mutableStateOf(if (value.offDays > 0) value.offDays.toString() else "") }
+    var doseText by rememberSaveable { mutableStateOf(value.doseUnits?.let(::formatSupplyCount) ?: "") }
+
+    fun emit(
+        anchor: String = value.anchorDate,
+        active: String = activeText,
+        off: String = offText,
+        times: List<String> = value.times,
+        dose: String = doseText,
+    ) {
+        activeText = active
+        offText = off
+        doseText = dose
+        onChange(
+            cycleTimes(
+                anchorDate = anchor,
+                activeDays = parseIntervalHours(active),
+                offDays = parseIntervalHours(off),
+                times = times,
+                doseUnits = if (offerDoseUnits) parseOptionalDoseUnitsInput(dose) else value.doseUnits,
+            ),
+        )
+    }
+
+    CivilDateField("Start date", value.anchorDate, now) { emit(anchor = it) }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f)) {
+            FieldLabel("Active days")
+            OutlinedTextField(
+                value = activeText,
+                onValueChange = { emit(active = it) },
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp).semantics { contentDescription = "Active days" },
+                singleLine = true,
+                placeholder = { Text("21") },
+                isError = parseIntervalHours(activeText) == 0,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            )
+            if (parseIntervalHours(activeText) == 0) ErrorText("At least 1 day.")
+        }
+        Column(Modifier.weight(1f)) {
+            FieldLabel("Off days")
+            OutlinedTextField(
+                value = offText,
+                onValueChange = { emit(off = it) },
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp).semantics { contentDescription = "Off days" },
+                singleLine = true,
+                placeholder = { Text("7") },
+                isError = parseIntervalHours(offText) == 0,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            )
+            if (parseIntervalHours(offText) == 0) ErrorText("At least 1 day.")
+        }
+    }
+    if (offerDoseUnits) {
+        val doseInvalid = doseText.isNotBlank() && parseOptionalDoseUnitsInput(doseText) == 0.0
+        FieldLabel("Dose units (optional)")
+        OutlinedTextField(
+            value = doseText,
+            onValueChange = { emit(dose = it) },
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp).semantics { contentDescription = "Dose units" },
+            singleLine = true,
+            placeholder = { Text("Default") },
+            isError = doseInvalid,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        )
+        if (doseInvalid) ErrorText("Enter a positive dose or leave blank.")
+    }
+    TimesEditor(value.times) { emit(times = it) }
+    if (value.times.isEmpty()) ErrorText("Add at least one reminder time.")
+}
+
+@Composable
+private fun PhasedPicker(
+    value: PhasedTimes,
+    onChange: (ScheduleTimes) -> Unit,
+    now: () -> Long,
+    offerDoseUnits: Boolean,
+) {
+    var nextId by remember { mutableIntStateOf(0) }
+    var stageIds by remember { mutableStateOf(List(value.phases.size) { nextId++ }) }
+    if (stageIds.size != value.phases.size) {
+        stageIds = List(value.phases.size) { nextId++ }
+    }
+
+    CivilDateField("Start date", value.anchorDate, now) { onChange(phasedTimes(it, value.phases)) }
+    HintText("Stages run back-to-back from the start date. Leave a stage’s times empty for a rest stage.")
+
+    value.phases.forEachIndexed { index, phase ->
+        val stageKey = stageIds[index]
+        key(stageKey) {
+            var durationText by remember { mutableStateOf(if (phase.durationDays > 0) phase.durationDays.toString() else "") }
+            var doseText by remember { mutableStateOf(phase.doseUnits?.let(::formatSupplyCount) ?: "") }
+
+            fun updateStage(newRule: PhaseRule) {
+                onChange(
+                    phasedTimes(
+                        value.anchorDate,
+                        value.phases.mapIndexed { i, existing -> if (i == index) newRule else existing },
+                    ),
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, TaskRxColors.Outline),
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+            ) {
+                Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Stage ${index + 1}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        if (value.phases.size > 1) {
+                            TextButton(
+                                onClick = {
+                                    stageIds = stageIds.filterIndexed { i, _ -> i != index }
+                                    onChange(phasedTimes(value.anchorDate, value.phases.filterIndexed { i, _ -> i != index }))
+                                },
+                                modifier = Modifier.semantics { contentDescription = "Remove stage ${index + 1}" },
+                            ) { Text("Remove stage", color = TaskRxColors.Error) }
+                        }
+                    }
+
+                    FieldLabel("Duration (days)", Modifier.padding(top = 4.dp))
+                    OutlinedTextField(
+                        value = durationText,
+                        onValueChange = {
+                            durationText = it
+                            updateStage(phase.copy(durationDays = parseIntervalHours(it)))
+                        },
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).semantics { contentDescription = "Stage ${index + 1} duration days" },
+                        singleLine = true,
+                        placeholder = { Text("5") },
+                        isError = parseIntervalHours(durationText) == 0,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    )
+                    if (parseIntervalHours(durationText) == 0) ErrorText("Enter at least 1 day.")
+
+                    if (offerDoseUnits) {
+                        val doseInvalid = doseText.isNotBlank() && parseOptionalDoseUnitsInput(doseText) == 0.0
+                        FieldLabel("Dose units (optional)")
+                        OutlinedTextField(
+                            value = doseText,
+                            onValueChange = {
+                                doseText = it
+                                updateStage(phase.copy(doseUnits = parseOptionalDoseUnitsInput(it)))
+                            },
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp).semantics { contentDescription = "Stage ${index + 1} dose units" },
+                            singleLine = true,
+                            placeholder = { Text("Default") },
+                            isError = doseInvalid,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        )
+                        if (doseInvalid) ErrorText("Enter a positive dose or leave blank.")
+                    }
+
+                    HorizontalDivider(color = TaskRxColors.Divider, modifier = Modifier.padding(top = 12.dp))
+                    TimesEditor(
+                        times = phase.times,
+                        emptyHint = "Rest stage (no doses) — tap “+ Add time” if this stage has doses.",
+                    ) { newTimes -> updateStage(phase.copy(times = newTimes)) }
+                }
+            }
+        }
+    }
+
+    TextButton(
+        onClick = {
+            stageIds = stageIds + (nextId++)
+            onChange(phasedTimes(value.anchorDate, value.phases + PhaseRule(5, listOf("09:00"))))
+        },
+        modifier = Modifier.padding(top = 8.dp),
+    ) { Text("+ Add stage") }
+
+    if (value.phases.isEmpty() || value.phases.none { it.times.isNotEmpty() }) {
+        ErrorText("Add reminder times to at least one stage.")
+    }
 }
 
 /**

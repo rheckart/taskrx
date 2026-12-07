@@ -4,11 +4,15 @@ import com.taskrx.core.domain.DailyTimes
 import com.taskrx.core.domain.InstanceStatus
 import com.taskrx.core.domain.NoneTimes
 import com.taskrx.core.domain.PauseWindow
+import com.taskrx.core.domain.PhaseRule
+import com.taskrx.core.domain.ReminderAction
 import com.taskrx.core.domain.ReminderKind
+import com.taskrx.core.domain.ReminderPhase
 import com.taskrx.core.domain.SourceKind
 import com.taskrx.core.domain.dailyTimes
 import com.taskrx.core.domain.noneTimes
 import com.taskrx.core.domain.onceTimes
+import com.taskrx.core.domain.phasedTimes
 import com.taskrx.mobile.DAY
 import com.taskrx.mobile.HOUR
 import com.taskrx.mobile.USER
@@ -20,6 +24,8 @@ import com.taskrx.mobile.ui.reminders.EditState
 import com.taskrx.mobile.ui.reminders.PauseChoice
 import com.taskrx.mobile.ui.reminders.RemindersViewModel
 import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -205,6 +211,30 @@ class RemindersViewModelTest {
 
             assertEquals(ToastKind.Error, container.toaster.current.value?.kind)
         }
+
+    @Test
+    fun `a finished phased regimen resolves to CourseCompleted in zone and offers Stop only`() {
+        // 2026-08-01 + 3 days = Aug 1, 2, 3 at 09:00. At 2026-08-03T10:00:00Z, UTC is past 09:00
+        // (CourseCompleted), while America/New_York is 06:00 EDT (still Active).
+        val boundary = Instant.parse("2026-08-03T10:00:00Z").toEpochMilli()
+        val taper = phasedTimes("2026-08-01", listOf(PhaseRule(3, listOf("09:00"), 1.0)))
+
+        withUi(boundary) {
+            reminder("taper", name = "Prednisone", schedule = taper)
+
+            val utcVm = RemindersViewModel(container, zone = { ZoneOffset.UTC })
+            utcVm.refresh().join()
+            val utcEntry = utcVm.state.value.entries.single()
+            assertEquals(ReminderPhase.CourseCompleted, utcEntry.phase)
+            assertEquals(setOf(ReminderAction.Stop), utcEntry.actions)
+
+            val nyVm = RemindersViewModel(container, zone = { ZoneId.of("America/New_York") })
+            nyVm.refresh().join()
+            val nyEntry = nyVm.state.value.entries.single()
+            assertEquals(ReminderPhase.Active, nyEntry.phase)
+            assertTrue(ReminderAction.Pause in nyEntry.actions)
+        }
+    }
 
     // ---- edit ----
 

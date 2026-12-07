@@ -151,8 +151,8 @@ private fun DraftStep(state: AddState, draft: ReminderDraft, vm: AddViewModel, n
 
     FieldLabel("Schedule")
     Text(describeSchedule(draft.schedule), Modifier.padding(top = 4.dp, bottom = 8.dp), style = MaterialTheme.typography.bodyLarge)
-    ScheduleTypeChooser(scheduleTypeOf(draft.schedule), vm::setSchedule, now, offerAsNeeded = draft.kind == ReminderKind.Medication)
-    SchedulePicker(draft.schedule, vm::setSchedule, now = now)
+    ScheduleTypeChooser(scheduleTypeOf(draft.schedule), vm::setSchedule, now, offerAsNeeded = isMedication)
+    SchedulePicker(draft.schedule, vm::setSchedule, now = now, offerDoseUnits = isMedication)
 
     // Supply, for a medication. Shown outright when the phrase named any of the three,
     // because those are readings and a reading is what this screen is for putting right.

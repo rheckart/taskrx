@@ -9,12 +9,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -32,13 +34,16 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.taskrx.core.domain.ReminderKind
+import com.taskrx.core.schedule.scheduledDoseUnitsAt
 import com.taskrx.core.snooze.canPickATimeToday
 import com.taskrx.core.tasks.tomorrowAtSameTime
 import com.taskrx.core.undo.undoWillBeMissed
+import com.taskrx.mobile.format.formatSupplyCount
 import com.taskrx.mobile.format.undoPastGrace
 import com.taskrx.mobile.ui.forms.TimeDialog
 import com.taskrx.mobile.ui.forms.instantHourMinute
@@ -49,6 +54,7 @@ import com.taskrx.mobile.format.isOverdue
 import com.taskrx.mobile.format.urgencyLabel
 import com.taskrx.mobile.format.wordsFor
 import com.taskrx.mobile.ui.TaskRxColors
+import com.taskrx.mobile.ui.components.ErrorText
 import com.taskrx.mobile.ui.components.PrimaryButton
 
 /**
@@ -63,9 +69,9 @@ fun AnswerContent(
     state: AnswerState,
     now: Long,
     snoozeMinutes: Int,
-    onComplete: () -> Unit,
+    onComplete: (Double?) -> Unit,
     /** A missed dose asks when it was taken first; this is that answer. */
-    onCompleteAt: (hour: Int, minute: Int) -> Unit,
+    onCompleteAt: (hour: Int, minute: Int, unitsConsumed: Double?) -> Unit,
     onSkip: () -> Unit,
     onSnooze: () -> Unit,
     onReschedule: (hour: Int, minute: Int) -> Unit,
@@ -124,8 +130,8 @@ private fun Loaded(
     state: AnswerState.Loaded,
     now: Long,
     snoozeMinutes: Int,
-    onComplete: () -> Unit,
-    onCompleteAt: (hour: Int, minute: Int) -> Unit,
+    onComplete: (Double?) -> Unit,
+    onCompleteAt: (hour: Int, minute: Int, unitsConsumed: Double?) -> Unit,
     onSkip: () -> Unit,
     onSnooze: () -> Unit,
     onReschedule: (hour: Int, minute: Int) -> Unit,
@@ -142,6 +148,23 @@ private fun Loaded(
     val reminder = state.reminder
     val words = wordsFor(reminder.kind)
     val idle = state.action == Action.Idle
+    val defaultUnits =
+        if (reminder.kind == ReminderKind.Medication) {
+            state.defaultDoseUnits ?: scheduledDoseUnitsAt(reminder, state.scheduledTime)
+        } else {
+            null
+        }
+    var unitsText by rememberSaveable(reminder.id, state.scheduledTime, defaultUnits) {
+        mutableStateOf(defaultUnits?.let(::formatSupplyCount) ?: "")
+    }
+    val trimmedUnits = unitsText.trim()
+    val parsedUnits =
+        if (trimmedUnits.isEmpty()) {
+            null
+        } else {
+            trimmedUnits.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+        }
+    val unitsError = reminder.kind == ReminderKind.Medication && trimmedUnits.isNotEmpty() && parsedUnits == null
 
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         // The card is one thing to a screen reader: what it is, which, when, and how urgent.
@@ -184,6 +207,15 @@ private fun Loaded(
             ) {
                 Text("Recorded", color = TaskRxColors.SuccessText, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 Text(formatDayTime(state.recordedAt), Modifier.padding(top = 4.dp), color = TaskRxColors.Secondary)
+                if (reminder.kind == ReminderKind.Medication) {
+                    state.instance.unitsConsumed?.takeIf { it.isFinite() && it > 0.0 }?.let { units ->
+                        Text(
+                            "${formatSupplyCount(units)} ${if (units == 1.0) "unit" else "units"} taken",
+                            Modifier.padding(top = 4.dp),
+                            color = TaskRxColors.Secondary,
+                        )
+                    }
+                }
                 // Once the answer is in, the moment can still be reopened: a mis-tap is not final.
                 if (undoWillBeMissed(state.scheduledTime, now)) {
                     Text(undoPastGrace(reminder.kind), Modifier.padding(top = 12.dp), color = TaskRxColors.Secondary, textAlign = TextAlign.Center)
@@ -201,9 +233,31 @@ private fun Loaded(
         } else {
             val askWhenCompleted = missed && reminder.kind == ReminderKind.Medication
             val canDefer = !missed || reminder.kind == ReminderKind.Task
-            Column(Modifier.padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (reminder.kind == ReminderKind.Medication) {
+                    OutlinedTextField(
+                        value = unitsText,
+                        onValueChange = { unitsText = it },
+                        label = { Text("Units taken") },
+                        placeholder = { Text(defaultUnits?.let(::formatSupplyCount) ?: "Default") },
+                        enabled = idle,
+                        singleLine = true,
+                        isError = unitsError,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (unitsError) {
+                        ErrorText("Enter a positive number, or leave blank for default.")
+                    }
+                }
                 // The app only guesses a missed dose was taken now; the person knows when.
-                PrimaryButton(words.complete, if (askWhenCompleted) ({ askingWhen = true }) else onComplete, enabled = idle, busy = state.action == Action.Completing, color = TaskRxColors.CompleteButton)
+                PrimaryButton(
+                    words.complete,
+                    if (askWhenCompleted) ({ askingWhen = true }) else ({ onComplete(parsedUnits) }),
+                    enabled = idle && !unitsError,
+                    busy = state.action == Action.Completing,
+                    color = TaskRxColors.CompleteButton,
+                )
                 PrimaryButton("Skip", onSkip, enabled = idle, busy = state.action == Action.Skipping, color = TaskRxColors.SkipButton)
                 // A missed medication is over; a missed task is still a commitment to snooze or reschedule.
                 if (canDefer) {
@@ -248,7 +302,7 @@ private fun Loaded(
             onDismiss = { askingWhen = false },
             onConfirm = { hour, minute ->
                 askingWhen = false
-                onCompleteAt(hour, minute)
+                onCompleteAt(hour, minute, parsedUnits)
             },
         )
     }

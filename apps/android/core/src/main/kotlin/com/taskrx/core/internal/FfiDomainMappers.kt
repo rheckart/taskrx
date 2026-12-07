@@ -1,6 +1,7 @@
 package com.taskrx.core.internal
 
 import com.taskrx.core.domain.AsNeededTimes
+import com.taskrx.core.domain.CycleTimes
 import com.taskrx.core.domain.DailyTimes
 import com.taskrx.core.domain.InstanceAction
 import com.taskrx.core.domain.InstanceStatus
@@ -15,6 +16,8 @@ import com.taskrx.core.domain.NotificationType
 import com.taskrx.core.domain.OccurrenceOverride
 import com.taskrx.core.domain.OnceTimes
 import com.taskrx.core.domain.PauseWindow
+import com.taskrx.core.domain.PhaseRule
+import com.taskrx.core.domain.PhasedTimes
 import com.taskrx.core.domain.Priority
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderAction
@@ -42,6 +45,7 @@ import uniffi.taskrx_core.NoticeRule as FfiNoticeRule
 import uniffi.taskrx_core.NotificationType as FfiNotificationType
 import uniffi.taskrx_core.OccurrenceOverride as FfiOccurrenceOverride
 import uniffi.taskrx_core.PauseWindow as FfiPauseWindow
+import uniffi.taskrx_core.PhaseRule as FfiPhaseRule
 import uniffi.taskrx_core.Priority as FfiPriority
 import uniffi.taskrx_core.Reminder as FfiReminder
 import uniffi.taskrx_core.ReminderAction as FfiReminderAction
@@ -193,6 +197,12 @@ internal fun NoticeRule.toFfi(): FfiNoticeRule =
 internal fun FfiNoticeRule.toDomain(): NoticeRule =
     NoticeRule(sourceKind = sourceKind.toDomain(), sourceValue = sourceValue, terms = terms)
 
+internal fun PhaseRule.toFfi(): FfiPhaseRule =
+    FfiPhaseRule(durationDays = durationDays, times = times, doseUnits = doseUnits)
+
+internal fun FfiPhaseRule.toDomain(): PhaseRule =
+    PhaseRule(durationDays = durationDays, times = times, doseUnits = doseUnits)
+
 internal fun ScheduleTimes.toFfi(): FfiScheduleTimes =
     when (this) {
         is DailyTimes -> FfiScheduleTimes.Daily(times)
@@ -202,6 +212,8 @@ internal fun ScheduleTimes.toFfi(): FfiScheduleTimes =
         is OnceTimes -> FfiScheduleTimes.Once(at)
         NoneTimes -> FfiScheduleTimes.None
         is AsNeededTimes -> FfiScheduleTimes.AsNeeded(minGapMinutes, maxPer24h)
+        is CycleTimes -> FfiScheduleTimes.Cycle(anchorDate, activeDays, offDays, times, doseUnits)
+        is PhasedTimes -> FfiScheduleTimes.Phased(anchorDate, phases.map(PhaseRule::toFfi))
     }
 
 internal fun FfiScheduleTimes.toDomain(): ScheduleTimes =
@@ -213,6 +225,8 @@ internal fun FfiScheduleTimes.toDomain(): ScheduleTimes =
         is FfiScheduleTimes.Once -> OnceTimes(at)
         FfiScheduleTimes.None -> NoneTimes
         is FfiScheduleTimes.AsNeeded -> AsNeededTimes(minGapMinutes, maxPer24h)
+        is FfiScheduleTimes.Cycle -> CycleTimes(anchorDate, activeDays, offDays, times, doseUnits)
+        is FfiScheduleTimes.Phased -> PhasedTimes(anchorDate, phases.map(FfiPhaseRule::toDomain))
     }
 
 internal fun FfiMoveRefusal.toDomain(): MoveRefusal =
@@ -230,6 +244,7 @@ internal fun FfiReminderPhase.toDomain(): ReminderPhase =
     when (this) {
         FfiReminderPhase.Active -> ReminderPhase.Active
         is FfiReminderPhase.Paused -> ReminderPhase.Paused(window.toDomain())
+        FfiReminderPhase.CourseCompleted -> ReminderPhase.CourseCompleted
         FfiReminderPhase.Stopped -> ReminderPhase.Stopped
     }
 
@@ -237,6 +252,7 @@ internal fun ReminderPhase.toFfi(): FfiReminderPhase =
     when (this) {
         ReminderPhase.Active -> FfiReminderPhase.Active
         is ReminderPhase.Paused -> FfiReminderPhase.Paused(window.toFfi())
+        ReminderPhase.CourseCompleted -> FfiReminderPhase.CourseCompleted
         ReminderPhase.Stopped -> FfiReminderPhase.Stopped
     }
 

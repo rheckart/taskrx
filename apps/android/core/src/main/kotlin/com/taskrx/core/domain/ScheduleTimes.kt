@@ -55,6 +55,29 @@ data class AsNeededTimes(
     val maxPer24h: Int? = null,
 ) : ScheduleTimes
 
+/** One finite stage in a [PhasedTimes] regimen. */
+data class PhaseRule(
+    val durationDays: Int,
+    /** Local wall-clock times as `"HH:MM"`; empty represents a rest/off stage. */
+    val times: List<String>,
+    val doseUnits: Double? = null,
+)
+
+/** Repeating active/off calendar cycle anchored on a civil `"YYYY-MM-DD"` date. */
+data class CycleTimes(
+    val anchorDate: String,
+    val activeDays: Int,
+    val offDays: Int,
+    val times: List<String>,
+    val doseUnits: Double? = null,
+) : ScheduleTimes
+
+/** Ordered finite stages anchored on a civil `"YYYY-MM-DD"` date. */
+data class PhasedTimes(
+    val anchorDate: String,
+    val phases: List<PhaseRule>,
+) : ScheduleTimes
+
 sealed interface ScheduleTimes
 
 fun dailyTimes(times: List<String>): DailyTimes = DailyTimes(times.toList())
@@ -75,6 +98,19 @@ fun onceTimes(at: Long): OnceTimes = OnceTimes(at)
 fun noneTimes(): NoneTimes = NoneTimes
 
 fun asNeededTimes(minGapMinutes: Int, maxPer24h: Int? = null): AsNeededTimes = AsNeededTimes(minGapMinutes, maxPer24h)
+
+fun cycleTimes(
+    anchorDate: String,
+    activeDays: Int,
+    offDays: Int,
+    times: List<String>,
+    doseUnits: Double? = null,
+): CycleTimes = CycleTimes(anchorDate, activeDays, offDays, times.toList(), doseUnits)
+
+fun phasedTimes(
+    anchorDate: String,
+    phases: List<PhaseRule>,
+): PhasedTimes = PhasedTimes(anchorDate, phases.map { it.copy(times = it.times.toList()) })
 
 /** Whether a schedule carries what its own variant needs to produce Occurrences. */
 fun isWellFormedSchedule(schedule: ScheduleTimes): Boolean =

@@ -8,6 +8,7 @@ import java.time.ZoneId
 import uniffi.taskrx_core.ScheduledOccurrence as FfiScheduledOccurrence
 import uniffi.taskrx_core.latestOccurrenceBefore as ffiLatestOccurrenceBefore
 import uniffi.taskrx_core.nextOccurrences as ffiNextOccurrences
+import uniffi.taskrx_core.scheduledDoseUnitsAt as ffiScheduledDoseUnitsAt
 
 /** The C# `count` default on `NextOccurrences`. */
 private const val DEFAULT_COUNT = 64
@@ -33,3 +34,14 @@ fun latestOccurrenceBefore(
     zone: ZoneId = ZoneId.systemDefault(),
 ): ScheduledOccurrence? =
     ffiCall { ffiLatestOccurrenceBefore(reminder.toFfi(), now, zone.id) }?.toDomain()
+
+/**
+ * Resolves the scheduled dose units for [reminder] at [scheduledTime] in [zone]
+ * (step dose or moved-override source step dose, falling back to `pillsPerDose`; `null` for tasks).
+ */
+fun scheduledDoseUnitsAt(
+    reminder: Reminder,
+    scheduledTime: Long,
+    zone: ZoneId = ZoneId.systemDefault(),
+): Double? =
+    ffiCall { ffiScheduledDoseUnitsAt(reminder.toFfi(), scheduledTime, zone.id) }

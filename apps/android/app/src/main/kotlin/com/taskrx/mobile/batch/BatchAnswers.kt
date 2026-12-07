@@ -2,12 +2,13 @@ package com.taskrx.mobile.batch
 
 import android.util.Log
 import com.taskrx.core.batch.BatchAction
+import com.taskrx.core.schedule.scheduledDoseUnitsAt
 import com.taskrx.mobile.data.Clock
 import com.taskrx.mobile.data.CreateReminderInstanceInput
 import com.taskrx.mobile.data.ReminderInstancesRepository
 import com.taskrx.mobile.data.RemindersRepository
-import com.taskrx.mobile.data.consumedUnitsFor
 import com.taskrx.core.snooze.snoozeUntil
+import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -42,6 +43,7 @@ class BatchAnswers(
     /** Takes the answered doses (and the batch notification) out of the shade. */
     private val dismiss: (scheduledTime: Long, reminderIds: List<String>) -> Unit,
     private val log: (String, Throwable) -> Unit = { what, e -> Log.e("batch", what, e) },
+    private val zone: () -> ZoneId = { ZoneId.systemDefault() },
 ) {
     /** [takenAt] is when a Take happened, when the person said so; absent, it is now. Skips and snoozes ignore it. */
     suspend fun answer(action: BatchAction, scheduledTime: Long, reminderIds: List<String>, takenAt: Long? = null): BatchResult {
@@ -67,7 +69,7 @@ class BatchAnswers(
                     instance = instances.create(CreateReminderInstanceInput(user, reminderId, reminder.kind, scheduledTime))
                 }
                 when (action) {
-                    BatchAction.Take -> instances.markCompleted(instance.id, takenAt ?: now, unitsConsumed = consumedUnitsFor(reminder))
+                    BatchAction.Take -> instances.markCompleted(instance.id, takenAt ?: now, unitsConsumed = scheduledDoseUnitsAt(reminder, scheduledTime, zone()))
                     BatchAction.Skip -> instances.markSkipped(instance.id)
                     BatchAction.Snooze -> {
                         instances.markSnoozed(instance.id, snoozeUntil)

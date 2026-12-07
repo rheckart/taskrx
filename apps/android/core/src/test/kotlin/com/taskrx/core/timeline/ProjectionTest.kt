@@ -6,6 +6,7 @@ import com.taskrx.core.domain.InstanceStatus.Missed
 import com.taskrx.core.domain.InstanceStatus.Pending
 import com.taskrx.core.domain.InstanceStatus.Skipped
 import com.taskrx.core.domain.InstanceStatus.Snoozed
+import com.taskrx.core.domain.PhaseRule
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderInstance
 import com.taskrx.core.domain.ReminderKind
@@ -16,6 +17,7 @@ import com.taskrx.core.domain.dailyTimes
 import com.taskrx.core.domain.intervalTimes
 import com.taskrx.core.domain.noneTimes
 import com.taskrx.core.domain.onceTimes
+import com.taskrx.core.domain.phasedTimes
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import kotlin.test.Test
@@ -755,5 +757,28 @@ class ProjectTimelineOccurrenceCapTest {
         assertEquals(64, defaultRows.size)
         // Every two hours for seven days, both ends inclusive.
         assertEquals(85, widerRows.size)
+    }
+
+    @Test
+    fun `carries doseUnits onto medication timeline rows and leaves tasks null`() {
+        val taper =
+            medication(
+                "rem-taper",
+                phasedTimes("2026-08-05", listOf(PhaseRule(3, listOf("09:00"), 3.0))),
+            ).copy(pillsPerDose = 1.0)
+        val dailyMed = medication("rem-daily", daily("13:00")).copy(pillsPerDose = 2.0)
+        val taskRem = task("rem-task", daily("15:00"))
+        val taken =
+            answered(
+                id = "inst-taken",
+                reminderId = "rem-daily",
+                scheduledTime = at(13),
+                status = Completed,
+                completedAt = at(13, 5),
+            ).copy(unitsConsumed = 4.0)
+
+        val rows = project(listOf(taper, dailyMed, taskRem), listOf(taken), now = at(8))
+
+        assertEquals(listOf(3.0, 4.0, null), rows.map { it.doseUnits })
     }
 }

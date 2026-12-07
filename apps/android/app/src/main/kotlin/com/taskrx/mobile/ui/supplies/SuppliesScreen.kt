@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.refill.DEFAULT_REFILL_REMINDER_DAYS
 import com.taskrx.core.refill.RefillProjection
+import com.taskrx.core.refill.SupplyNeed
 import com.taskrx.core.refill.projectRefill
 import com.taskrx.core.refill.supplyAfterRefill
 import com.taskrx.mobile.format.RefillUrgency
@@ -56,6 +57,7 @@ import com.taskrx.mobile.ui.dose.RecordDialog
 import java.time.ZoneId
 
 private val REFILL_PRESETS = listOf(30, 60, 90)
+private val PACKING_PRESETS = listOf(7, 14, 30)
 
 data class SuppliesActions(
     val onRefresh: () -> Unit,
@@ -66,9 +68,11 @@ data class SuppliesActions(
     val onCollectRefill: (String, Double) -> Unit,
     val onSave: (String, SupplyDraft) -> Unit,
     val onOpenBacklog: () -> Unit,
-    val onRecordDose: (Reminder, Int, Int) -> Unit,
+    val onRecordDose: (Reminder, Int, Int, Double?) -> Unit,
     /** Open the edit form: name, dosage and schedule, including taking it as needed. */
     val onEditMedication: (Reminder) -> Unit = {},
+    val onTogglePacking: () -> Unit = {},
+    val onPackingDays: (String) -> Unit = {},
 )
 
 /**
@@ -79,6 +83,7 @@ data class SuppliesActions(
  */
 @Composable
 fun SuppliesContent(state: SuppliesState, actions: SuppliesActions, now: () -> Long, modifier: Modifier = Modifier) {
+    var recordingMedication by remember { mutableStateOf<Reminder?>(null) }
     ListScaffold(
         loading = state.loading,
         error = state.error,
@@ -102,17 +107,43 @@ fun SuppliesContent(state: SuppliesState, actions: SuppliesActions, now: () -> L
                 )
             }
         } else {
-            item(key = "sort") { SortChips(state.sort, actions.onSort) }
+            item(key = "sort") { SortChips(state.sort, actions.onSort, state.packingOpen, actions.onTogglePacking) }
+            if (state.packingOpen) {
+                item(key = "packing") { SupplyPackingPanel(state, actions.onPackingDays) }
+            }
             items(state.sortedRows, key = { it.medication.id }) { row ->
-                MedicationRow(row, editing = state.editingId == row.medication.id, editMode = state.editMode, actions, now)
+                MedicationRow(
+                    row,
+                    editing = state.editingId == row.medication.id,
+                    editMode = state.editMode,
+                    actions = actions,
+                    now = now,
+                    onRecordDoseClick = { recordingMedication = row.medication },
+                )
             }
         }
+    }
+    recordingMedication?.let { medication ->
+        RecordDialog(
+            medication,
+            now(),
+            onDismiss = { recordingMedication = null },
+            onRecord = { h, m, units ->
+                recordingMedication = null
+                actions.onRecordDose(medication, h, m, units)
+            },
+        )
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SortChips(selected: SupplySort, onSort: (SupplySort) -> Unit) {
+private fun SortChips(
+    selected: SupplySort,
+    onSort: (SupplySort) -> Unit,
+    packingOpen: Boolean,
+    onTogglePacking: () -> Unit,
+) {
     FlowRow(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -122,8 +153,108 @@ private fun SortChips(selected: SupplySort, onSort: (SupplySort) -> Unit) {
         for (sort in SupplySort.entries) {
             FilterChip(selected = sort == selected, onClick = { onSort(sort) }, label = { Text(sort.label) })
         }
+        FilterChip(
+            selected = packingOpen,
+            onClick = onTogglePacking,
+            label = { Text("Pack for trip") },
+        )
     }
     HorizontalDivider(color = TaskRxColors.Divider, modifier = Modifier.padding(top = 4.dp))
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SupplyPackingPanel(
+    state: SuppliesState,
+    onPackingDays: (String) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().background(TaskRxColors.PanelBlue).padding(16.dp)) {
+        Text("Plan supply", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        HintText("See how much you need for the next few days or a trip.")
+        FlowRow(
+            Modifier.fillMaxWidth().padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (preset in PACKING_PRESETS) {
+                FilterChip(
+                    selected = state.packingDays == preset,
+                    onClick = { onPackingDays(preset.toString()) },
+                    label = { Text("$preset days") },
+                )
+            }
+        }
+        OutlinedTextField(
+            value = state.packingDaysText,
+            onValueChange = onPackingDays,
+            label = { Text("Custom days") },
+            singleLine = true,
+            isError = state.packingDays == null,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        )
+        val days = state.packingDays
+        if (days == null) {
+            ErrorText("Enter between 1 and 3650 days.")
+        } else if (state.packingNeeds.isEmpty()) {
+            HintText("No scheduled medications due in the next $days ${if (days == 1) "day" else "days"}.")
+        } else {
+            Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                for (need in state.packingNeeds) {
+                    SupplyNeedRow(need)
+                }
+            }
+        }
+    }
+    HorizontalDivider(color = TaskRxColors.Divider)
+}
+
+@Composable
+private fun SupplyNeedRow(need: SupplyNeed) {
+    val unitsWord = if (need.unitsNeeded == 1.0) "unit" else "units"
+    val occWord = if (need.occurrenceCount == 1L) "occurrence" else "occurrences"
+    val title = listOfNotNull(need.name, need.dosage).joinToString(" · ")
+    val remaining = need.pillsRemaining
+    val shortfall = need.shortfallUnits
+    val statusText: String
+    val statusColor: Color
+    when {
+        remaining == null || shortfall == null -> {
+            statusText = "Supply not tracked"
+            statusColor = TaskRxColors.Muted
+        }
+        shortfall == 0.0 -> {
+            statusText = "On hand: ${formatSupplyCount(remaining.coerceAtLeast(0.0))} · Enough on hand"
+            statusColor = TaskRxColors.Completed
+        }
+        else -> {
+            statusText = "On hand: ${formatSupplyCount(remaining.coerceAtLeast(0.0))} · Short by ${formatSupplyCount(shortfall)}"
+            statusColor = TaskRxColors.Error
+        }
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(12.dp)
+            .semantics(mergeDescendants = true) {},
+    ) {
+        Text(title, fontWeight = FontWeight.SemiBold)
+        Text(
+            "${need.occurrenceCount} $occWord · ${formatSupplyCount(need.unitsNeeded)} $unitsWord needed",
+            Modifier.padding(top = 2.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = TaskRxColors.BodyText,
+        )
+        Text(
+            statusText,
+            Modifier.padding(top = 2.dp),
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+            color = statusColor,
+        )
+    }
 }
 
 /** Both directions, not just the raise: a task disappearing on its own is the one a person would assume they had done. */
@@ -153,11 +284,11 @@ private fun MedicationRow(
     editMode: SupplyEditMode,
     actions: SuppliesActions,
     now: () -> Long,
+    onRecordDoseClick: () -> Unit,
 ) {
     val medication = row.medication
     val headline = refillHeadline(medication, row.projection)
     val detail = refillDetail(medication, row.projection)
-    var recording by remember(medication.id) { mutableStateOf(false) }
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
         // One sentence for a screen reader: name, headline and working, not three fragments.
@@ -180,7 +311,7 @@ private fun MedicationRow(
             SupplyEditorPanel(row, editMode, actions, now)
         } else {
             FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { recording = true }) { Text("Record a dose") }
+                TextButton(onClick = onRecordDoseClick) { Text("Record a dose") }
                 val doseSize = medication.pillsPerDose
                 val hasDoseSize = doseSize != null && doseSize > 0.0
                 if (hasDoseSize) {
@@ -195,9 +326,6 @@ private fun MedicationRow(
                 ) { Text("Edit") }
             }
         }
-    }
-    if (recording) {
-        RecordDialog(medication, now(), onDismiss = { recording = false }, onRecord = { h, m -> recording = false; actions.onRecordDose(medication, h, m) })
     }
     HorizontalDivider(color = TaskRxColors.Divider)
 }

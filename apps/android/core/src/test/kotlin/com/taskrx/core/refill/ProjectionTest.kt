@@ -2,14 +2,17 @@ package com.taskrx.core.refill
 
 import com.taskrx.core.domain.OccurrenceOverride
 import com.taskrx.core.domain.PauseWindow
+import com.taskrx.core.domain.PhaseRule
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.ScheduleTimes
 import com.taskrx.core.domain.asNeededTimes
 import com.taskrx.core.domain.createReminder
+import com.taskrx.core.domain.cycleTimes
 import com.taskrx.core.domain.dailyTimes
 import com.taskrx.core.domain.intervalTimes
 import com.taskrx.core.domain.noneTimes
+import com.taskrx.core.domain.phasedTimes
 import com.taskrx.core.domain.weeklyTimes
 import java.time.ZoneId
 import kotlin.test.Test
@@ -440,5 +443,47 @@ class ProjectSupplyNeededAndWalkRefillTest {
         assertFailsWith<IllegalArgumentException> {
             projectSupplyNeeded(listOf(medA), fromDst, toDst, "Not/A_Zone")
         }
+    }
+
+    @Test
+    fun `projectRefill and projectSupplyNeeded use step doseUnits on Cycle and Phased regimens`() {
+        val taper =
+            buildMedication(
+                schedule =
+                    phasedTimes(
+                        "2026-08-13",
+                        listOf(
+                            PhaseRule(2, listOf("09:00"), 3.0),
+                            PhaseRule(2, listOf("09:00"), 1.0),
+                        ),
+                    ),
+                pillsRemaining = 7.0,
+                pillsPerDose = null,
+            )
+        // 3 + 3 + 1 = 7 units covered across 3 days, 4th day (Aug 16) runs out.
+        val proj = outlook(taper, local(2026, 8, 13, 8))
+        assertEquals(3L, proj.occurrencesRemaining)
+        assertEquals(3, proj.daysRemaining)
+
+        val cycle =
+            buildMedication(
+                schedule = cycleTimes("2026-08-13", 2, 1, listOf("09:00"), 2.0),
+                pillsRemaining = 3.0,
+                pillsPerDose = null,
+            ).copy(id = "med-cycle", name = "Cycle")
+        val needs =
+            projectSupplyNeeded(
+                listOf(taper, cycle),
+                local(2026, 8, 13, 0),
+                local(2026, 8, 16, 23, 59),
+                "UTC",
+            )
+        assertEquals(
+            listOf(
+                SupplyNeed("med-1", "Atorvastatin", null, 4L, 8.0, 7.0, 1.0),
+                SupplyNeed("med-cycle", "Cycle", null, 3L, 6.0, 3.0, 3.0),
+            ),
+            needs,
+        )
     }
 }

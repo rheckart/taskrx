@@ -102,6 +102,7 @@ internal fun TimelineRow.toFfi(): FfiTimelineRow =
         snoozedUntil = snoozedUntil,
         isNext = isNext,
         completedAt = completedAt,
+        doseUnits = doseUnits,
     )
 
 internal fun FfiTimelineRow.toDomain(): TimelineRow =
@@ -116,6 +117,7 @@ internal fun FfiTimelineRow.toDomain(): TimelineRow =
         snoozedUntil = snoozedUntil,
         isNext = isNext,
         completedAt = completedAt,
+        doseUnits = doseUnits,
     )
 
 internal fun Tier.toFfi(): FfiTier =
