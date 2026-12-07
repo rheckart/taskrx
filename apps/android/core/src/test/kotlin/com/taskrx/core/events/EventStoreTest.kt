@@ -3,13 +3,16 @@ package com.taskrx.core.events
 import com.taskrx.core.domain.InstanceStatus
 import com.taskrx.core.domain.Notice
 import com.taskrx.core.domain.NoticeResolution
+import com.taskrx.core.domain.PhaseRule
 import com.taskrx.core.domain.Priority
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.SourceKind
 import com.taskrx.core.domain.WatchedSource
 import com.taskrx.core.domain.createReminder
+import com.taskrx.core.domain.cycleTimes
 import com.taskrx.core.domain.dailyTimes
 import com.taskrx.core.domain.instanceIdFor
+import com.taskrx.core.domain.phasedTimes
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -410,6 +413,50 @@ class EventStoreTest {
                     storeA.listInstances("u1", "med-v", null, null, null, null),
                     storeB.listInstances("u1", "med-v", null, null, null, null),
                 )
+            }
+        }
+    }
+
+    @Test
+    fun `cycle and phased schedules round-trip through E2EE EventStore and sync`() {
+        val key = RecoveryKeys.generate()
+        EventStore.openInMemory(key, "dev-a").use { storeA ->
+            EventStore.openInMemory(key, "dev-b").use { storeB ->
+                val cycleMed =
+                    createReminder(
+                        id = "med-cycle",
+                        userId = "u1",
+                        kind = ReminderKind.Medication,
+                        name = "Cycle Med",
+                        schedule = cycleTimes("2026-08-01", 21, 7, listOf("09:00"), 1.5),
+                        createdAt = 1_000L,
+                        updatedAt = 1_000L,
+                    )
+                val phasedMed =
+                    createReminder(
+                        id = "med-phased",
+                        userId = "u1",
+                        kind = ReminderKind.Medication,
+                        name = "Taper Med",
+                        schedule =
+                            phasedTimes(
+                                "2026-08-01",
+                                listOf(
+                                    PhaseRule(5, listOf("09:00"), 3.0),
+                                    PhaseRule(2, emptyList()),
+                                    PhaseRule(5, listOf("09:00"), 1.0),
+                                ),
+                            ),
+                        createdAt = 1_000L,
+                        updatedAt = 1_000L,
+                    )
+                storeA.createReminder(cycleMed, null, 1_000L)
+                storeA.createReminder(phasedMed, null, 1_000L)
+
+                storeB.ingestRemoteEventsJson(storeA.pendingEventsJson())
+
+                assertEquals(cycleMed.schedule, storeB.getReminder("med-cycle")?.schedule)
+                assertEquals(phasedMed.schedule, storeB.getReminder("med-phased")?.schedule)
             }
         }
     }

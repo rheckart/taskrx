@@ -3,9 +3,12 @@ package com.taskrx.mobile.ui
 import android.app.AlarmManager
 import androidx.test.core.app.ApplicationProvider
 import com.taskrx.core.domain.InstanceStatus
+import com.taskrx.core.domain.PhaseRule
 import com.taskrx.core.domain.ReminderKind
+import com.taskrx.core.domain.cycleTimes
 import com.taskrx.core.domain.dailyTimes
 import com.taskrx.core.domain.onceTimes
+import com.taskrx.core.domain.phasedTimes
 import com.taskrx.mobile.DAY
 import com.taskrx.mobile.data.CreateReminderInstanceInput
 import com.taskrx.mobile.Fixture
@@ -677,5 +680,54 @@ class AnswerViewModelTest {
                 ),
             )
             assertEquals(8.0, container.reminders.get("med")!!.pillsRemaining)
+        }
+
+    @Test
+    fun `phased and cycle regimens resolve step defaultDoseUnits and support custom unitsConsumed override`() =
+        withUi(NOW) {
+            reminder(
+                "taper",
+                ReminderKind.Medication,
+                phasedTimes(
+                    "2026-08-05",
+                    listOf(
+                        PhaseRule(3, listOf("09:00"), 2.0),
+                        PhaseRule(3, listOf("09:00"), 1.0),
+                    ),
+                ),
+                createdAt = NOW - 10 * DAY,
+            ) { it.copy(pillsRemaining = 10.0, pillsPerDose = 0.5) }
+            reminder(
+                "cyc",
+                ReminderKind.Medication,
+                cycleTimes("2026-08-06", 5, 2, listOf("09:00"), doseUnits = 1.5),
+                createdAt = NOW - 10 * DAY,
+            ) { it.copy(pillsRemaining = 10.0, pillsPerDose = 3.0) }
+
+            val taperVm = vm()
+            taperVm.load("taper", NINE).join()
+            val loadedTaper = assertIs<AnswerState.Loaded>(taperVm.state.value)
+            assertEquals(2.0, loadedTaper.defaultDoseUnits)
+
+            // Reject invalid custom override before mutating anything.
+            taperVm.complete(unitsConsumed = -1.0).join()
+            assertEquals("Enter a dose greater than 0", toasts.shown.last().message)
+            assertEquals(Action.Idle, assertIs<AnswerState.Loaded>(taperVm.state.value).action)
+
+            // Null unitsConsumed freezes scheduled step dose (2.0) and populates confirmation instance.
+            taperVm.complete().join()
+            val doneTaper = assertIs<AnswerState.Loaded>(taperVm.state.value)
+            assertEquals(Action.Done, doneTaper.action)
+            assertEquals(2.0, doneTaper.instance.unitsConsumed)
+            assertEquals(8.0, container.reminders.get("taper")!!.pillsRemaining)
+
+            // Cycle default and explicit custom dose override.
+            val cycVm = vm()
+            cycVm.load("cyc", NINE).join()
+            assertEquals(1.5, assertIs<AnswerState.Loaded>(cycVm.state.value).defaultDoseUnits)
+            cycVm.complete(unitsConsumed = 3.5).join()
+            val doneCyc = assertIs<AnswerState.Loaded>(cycVm.state.value)
+            assertEquals(3.5, doneCyc.instance.unitsConsumed)
+            assertEquals(6.5, container.reminders.get("cyc")!!.pillsRemaining)
         }
 }

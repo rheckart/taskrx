@@ -2,21 +2,27 @@ package com.taskrx.mobile.ui.forms
 
 import com.taskrx.core.parser.DEFAULT_AS_NEEDED_GAP_MINUTES
 import com.taskrx.core.domain.AsNeededTimes
+import com.taskrx.core.domain.CycleTimes
 import com.taskrx.core.domain.DailyTimes
 import com.taskrx.core.domain.IntervalTimes
 import com.taskrx.core.domain.MonthlyTimes
 import com.taskrx.core.domain.NoneTimes
 import com.taskrx.core.domain.OnceTimes
+import com.taskrx.core.domain.PhaseRule
+import com.taskrx.core.domain.PhasedTimes
 import com.taskrx.core.domain.ScheduleTimes
 import com.taskrx.core.domain.WeeklyTimes
 import com.taskrx.core.domain.asNeededTimes
+import com.taskrx.core.domain.cycleTimes
 import com.taskrx.core.domain.dailyTimes
 import com.taskrx.core.domain.intervalTimes
 import com.taskrx.core.domain.monthlyTimes
 import com.taskrx.core.domain.noneTimes
 import com.taskrx.core.domain.onceTimes
+import com.taskrx.core.domain.phasedTimes
 import com.taskrx.core.domain.weeklyTimes
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
@@ -38,6 +44,8 @@ enum class ScheduleType(val label: String) {
     Weekly("Weekly"),
     Monthly("Monthly"),
     Interval("Interval"),
+    Cycle("Cycle"),
+    Phased("Phased"),
     Once("Once"),
     None("No time"),
 
@@ -51,6 +59,8 @@ fun scheduleTypeOf(schedule: ScheduleTimes): ScheduleType =
         is WeeklyTimes -> ScheduleType.Weekly
         is MonthlyTimes -> ScheduleType.Monthly
         is IntervalTimes -> ScheduleType.Interval
+        is CycleTimes -> ScheduleType.Cycle
+        is PhasedTimes -> ScheduleType.Phased
         is OnceTimes -> ScheduleType.Once
         NoneTimes -> ScheduleType.None
         is AsNeededTimes -> ScheduleType.AsNeeded
@@ -61,7 +71,11 @@ fun scheduleTypeOf(schedule: ScheduleTimes): ScheduleType =
  * value rather than carrying fields across, because the variants share no field: an hours
  * count means nothing to a single moment.
  */
-fun defaultSchedule(type: ScheduleType, now: Long): ScheduleTimes =
+fun defaultSchedule(
+    type: ScheduleType,
+    now: Long,
+    zone: ZoneId = ZoneId.systemDefault(),
+): ScheduleTimes =
     when (type) {
         ScheduleType.Daily -> dailyTimes(listOf("09:00"))
         // Weekdays, which is what "weekly rather than daily" almost always means: the
@@ -72,6 +86,8 @@ fun defaultSchedule(type: ScheduleType, now: Long): ScheduleTimes =
         // person pick the exact date(s) they want.
         ScheduleType.Monthly -> monthlyTimes(emptyList(), listOf("09:00"))
         ScheduleType.Interval -> intervalTimes(8, now)
+        ScheduleType.Cycle -> cycleTimes(defaultAnchorDate(now, zone), 21, 7, listOf("09:00"))
+        ScheduleType.Phased -> phasedTimes(defaultAnchorDate(now, zone), listOf(PhaseRule(5, listOf("09:00"))))
         // An hour out, so the moment is ahead of the person filling the form in.
         ScheduleType.Once -> onceTimes(now + 3_600_000L)
         ScheduleType.None -> noneTimes()
@@ -192,4 +208,37 @@ fun instantHourMinute(ms: Long, zone: ZoneId = ZoneId.systemDefault()): Pair<Int
 fun parseCount(text: String): Double? {
     val match = Regex("""^\s*[+-]?(\d+\.?\d*|\.\d+)""").find(text) ?: return null
     return match.value.trim().toDoubleOrNull()?.takeIf { it.isFinite() }
+}
+
+private val CIVIL_DATE_PATTERN = Regex("""^\d{4}-\d{2}-\d{2}$""")
+
+/** Local `"YYYY-MM-DD"` calendar date for [ms] in [zone]. */
+fun defaultAnchorDate(ms: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+    Instant.ofEpochMilli(ms).atZone(zone).toLocalDate().toString()
+
+/** Whether [value] is a strict Gregorian `"YYYY-MM-DD"` civil date. */
+fun isValidCivilDate(value: String): Boolean =
+    CIVIL_DATE_PATTERN.matches(value) && runCatching { LocalDate.parse(value) }.isSuccess
+
+/** Midnight UTC millis of [value] for opening Material DatePicker, or null when invalid. */
+fun civilDateToPickerMillis(value: String): Long? =
+    if (!isValidCivilDate(value)) {
+        null
+    } else {
+        LocalDate.parse(value).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    }
+
+/** Formats a Material DatePicker UTC midnight selection back as `"YYYY-MM-DD"`. */
+fun pickerMillisToCivilDate(dateMillis: Long): String =
+    Instant.ofEpochMilli(dateMillis).atZone(ZoneOffset.UTC).toLocalDate().toString()
+
+/**
+ * Parses an optional per-stage / per-cycle `doseUnits` field: blank means `null` (inherit
+ * `pillsPerDose`), positive finite numbers parse to themselves, and invalid non-blank text
+ * returns `0.0` so `:core`'s `isWellFormedSchedule` rejects saving until fixed.
+ */
+fun parseOptionalDoseUnitsInput(text: String): Double? {
+    if (text.isBlank()) return null
+    val parsed = text.trim().toDoubleOrNull() ?: return 0.0
+    return if (parsed.isFinite() && parsed > 0.0) parsed else 0.0
 }

@@ -55,6 +55,6 @@ fun ReminderFields(
 
         FieldLabel("Schedule type")
         ScheduleTypeChooser(scheduleTypeOf(schedule), onSchedule, now, offerAsNeeded = !isTask)
-        SchedulePicker(schedule, onSchedule, now = now)
+        SchedulePicker(schedule, onSchedule, now = now, offerDoseUnits = !isTask)
     }
 }

@@ -1,17 +1,23 @@
 package com.taskrx.core.internal
 
 import com.taskrx.core.asneeded.asNeededOf
+import com.taskrx.core.domain.CycleTimes
 import com.taskrx.core.domain.InstanceStatus
 import com.taskrx.core.domain.Notice
 import com.taskrx.core.domain.NoticeResolution
 import com.taskrx.core.domain.NoticeRule
+import com.taskrx.core.domain.PhaseRule
+import com.taskrx.core.domain.PhasedTimes
 import com.taskrx.core.domain.Priority
 import com.taskrx.core.domain.ReminderInstance
 import com.taskrx.core.domain.ReminderKind
+import com.taskrx.core.domain.ReminderPhase
 import com.taskrx.core.domain.SourceKind
 import com.taskrx.core.domain.asNeededTimes
 import com.taskrx.core.domain.createReminder
+import com.taskrx.core.domain.cycleTimes
 import com.taskrx.core.domain.dailyTimes
+import com.taskrx.core.domain.phasedTimes
 import com.taskrx.core.events.AnswerOccurrenceInput
 import com.taskrx.core.notices.DEFAULT_NOTICE_TIME
 import com.taskrx.core.notices.ReadDate
@@ -25,6 +31,7 @@ import com.taskrx.core.notifications.taskIdPrefixFor
 import com.taskrx.core.parser.jsTrim
 import com.taskrx.core.refill.SupplyNeed
 import com.taskrx.core.schedule.ScheduledOccurrence
+import com.taskrx.core.timeline.TimelineRow
 import com.taskrx.core.timeline.timelineRowKey
 import uniffi.taskrx_core.SupplyNeed as FfiSupplyNeed
 import uniffi.taskrx_core.TapOutcome as FfiTapOutcome
@@ -175,5 +182,40 @@ class FfiBridgeTest {
             SupplyNeed("r1", "Prednisone", "5mg", 4L, 10.0, 6.0, 4.0),
             need,
         )
+
+        val rowWithDose =
+            TimelineRow(
+                reminderId = "r1",
+                instanceId = null,
+                name = "Prednisone",
+                dosage = "5mg",
+                kind = ReminderKind.Medication,
+                scheduledTime = 1_000L,
+                status = InstanceStatus.Pending,
+                snoozedUntil = null,
+                isNext = true,
+                doseUnits = 3.0,
+            )
+        val rowDefaultDose =
+            TimelineRow(
+                reminderId = "r2",
+                instanceId = "i2",
+                name = "Call",
+                dosage = null,
+                kind = ReminderKind.Task,
+                scheduledTime = 2_000L,
+                status = InstanceStatus.Completed,
+                snoozedUntil = null,
+                isNext = false,
+                completedAt = 2_100L,
+            )
+        assertEquals(rowWithDose, rowWithDose.toFfi().toDomain())
+        assertEquals(rowDefaultDose, rowDefaultDose.toFfi().toDomain())
+
+        val cycle = cycleTimes("2026-08-01", 21, 7, listOf("09:00"), 1.5)
+        assertEquals(cycle, (cycle.toFfi().toDomain() as CycleTimes))
+        val phased = phasedTimes("2026-08-01", listOf(PhaseRule(5, listOf("09:00"), 2.0), PhaseRule(2, emptyList())))
+        assertEquals(phased, (phased.toFfi().toDomain() as PhasedTimes))
+        assertEquals(ReminderPhase.CourseCompleted, ReminderPhase.CourseCompleted.toFfi().toDomain())
     }
 }

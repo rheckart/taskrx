@@ -1,19 +1,27 @@
 package com.taskrx.mobile.ui
 
 import com.taskrx.core.domain.AsNeededTimes
+import com.taskrx.core.domain.CycleTimes
 import com.taskrx.core.domain.DailyTimes
 import com.taskrx.core.domain.IntervalTimes
 import com.taskrx.core.domain.MonthlyTimes
 import com.taskrx.core.domain.NoneTimes
 import com.taskrx.core.domain.OnceTimes
+import com.taskrx.core.domain.PhaseRule
+import com.taskrx.core.domain.PhasedTimes
 import com.taskrx.core.domain.WeeklyTimes
 import com.taskrx.core.domain.isWellFormedSchedule
 import com.taskrx.mobile.ui.forms.ScheduleType
+import com.taskrx.mobile.ui.forms.civilDateToPickerMillis
+import com.taskrx.mobile.ui.forms.defaultAnchorDate
 import com.taskrx.mobile.ui.forms.defaultSchedule
 import com.taskrx.mobile.ui.forms.hourMinuteToTimeInput
 import com.taskrx.mobile.ui.forms.instantHourMinute
+import com.taskrx.mobile.ui.forms.isValidCivilDate
 import com.taskrx.mobile.ui.forms.isValidTimeInput
 import com.taskrx.mobile.ui.forms.parseCount
+import com.taskrx.mobile.ui.forms.parseOptionalDoseUnitsInput
+import com.taskrx.mobile.ui.forms.pickerMillisToCivilDate
 import com.taskrx.mobile.ui.forms.GapUnit
 import com.taskrx.mobile.ui.forms.IntervalUnit
 import com.taskrx.mobile.ui.forms.bestGapUnit
@@ -28,7 +36,10 @@ import com.taskrx.mobile.ui.forms.scheduleTypeOf
 import com.taskrx.mobile.ui.forms.timeInputToHourMinute
 import com.taskrx.mobile.ui.forms.toggleDay
 import com.taskrx.mobile.ui.forms.toggleMonthDay
+import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -221,5 +232,49 @@ class ScheduleEditingTest {
         assertNull(parseCount(""))
         assertNull(parseCount("abc"))
         assertNull(parseCount("."))
+    }
+
+    @Test
+    fun `cycle and phased defaults use the local civil date in the given zone`() {
+        val newYork = ZoneId.of("America/New_York")
+        // 2026-08-05T02:00:00Z is still 2026-08-04 22:00 in New York.
+        val ms = ZonedDateTime.of(2026, 8, 4, 22, 0, 0, 0, newYork).toInstant().toEpochMilli()
+
+        assertEquals("2026-08-04", defaultAnchorDate(ms, newYork))
+        assertEquals("2026-08-05", defaultAnchorDate(ms, ZoneOffset.UTC))
+
+        val cycle = defaultSchedule(ScheduleType.Cycle, ms, newYork) as CycleTimes
+        assertEquals("2026-08-04", cycle.anchorDate)
+        assertTrue(isWellFormedSchedule(cycle))
+
+        val phased = defaultSchedule(ScheduleType.Phased, ms, newYork) as PhasedTimes
+        assertEquals("2026-08-04", phased.anchorDate)
+        assertEquals(listOf(PhaseRule(durationDays = 5, times = listOf("09:00"))), phased.phases)
+        assertTrue(isWellFormedSchedule(phased))
+    }
+
+    @Test
+    fun `civil date validation and date-picker UTC millis conversion round-trip cleanly`() {
+        assertTrue(isValidCivilDate("2026-08-06"))
+        assertTrue(isValidCivilDate("2024-02-29"))
+        assertFalse(isValidCivilDate("2026-02-29"))
+        assertFalse(isValidCivilDate("2026-8-6"))
+        assertFalse(isValidCivilDate("not-a-date"))
+
+        val millis = LocalDate.of(2026, 8, 6).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        assertEquals(millis, civilDateToPickerMillis("2026-08-06"))
+        assertNull(civilDateToPickerMillis("bad"))
+        assertEquals("2026-08-06", pickerMillisToCivilDate(millis))
+    }
+
+    @Test
+    fun `optional dose units accept blank as null, positive numbers, and flag invalid non-blank input as zero`() {
+        assertNull(parseOptionalDoseUnitsInput(""))
+        assertNull(parseOptionalDoseUnitsInput("   "))
+        assertEquals(2.5, parseOptionalDoseUnitsInput(" 2.5 "))
+        assertEquals(1.0, parseOptionalDoseUnitsInput("1."))
+        assertEquals(0.0, parseOptionalDoseUnitsInput("0"))
+        assertEquals(0.0, parseOptionalDoseUnitsInput("-2"))
+        assertEquals(0.0, parseOptionalDoseUnitsInput("abc"))
     }
 }

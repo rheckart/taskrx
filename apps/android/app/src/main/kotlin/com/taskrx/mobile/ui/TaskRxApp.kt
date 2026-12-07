@@ -308,8 +308,8 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             AnswerContent(
                 state = state,
                 now = container.clock(),
-                onComplete = { vm.complete() },
-                onCompleteAt = { hour, minute -> vm.complete(hour, minute) },
+                onComplete = { units -> vm.complete(unitsConsumed = units) },
+                onCompleteAt = { hour, minute, units -> vm.complete(hour, minute, units) },
                 onSkip = { vm.skip() },
                 snoozeMinutes = container.settings.snoozeMinutes.collectAsState().value,
                 onSnooze = { vm.snooze() },
@@ -547,7 +547,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             AddDoseContent(
                 state,
                 onRefresh = { vm.refresh(pulled = true) },
-                onRecord = { medication, hour, minute -> vm.record(medication, hour, minute) },
+                onRecord = { medication, hour, minute, units -> vm.record(medication, hour, minute, units) },
                 now = container.clock::invoke,
             )
         }
@@ -568,8 +568,10 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
                     onCollectRefill = { id, added -> vm.collectRefill(id, added) },
                     onSave = { id, draft -> vm.saveSupply(id, draft) },
                     onOpenBacklog = { host.navigate(Routes.BACKLOG) },
-                    onRecordDose = { medication, hour, minute -> vm.recordDose(medication, hour, minute) },
+                    onRecordDose = { medication, hour, minute, units -> vm.recordDose(medication, hour, minute, units) },
                     onEditMedication = { host.navigate(Routes.edit(it.id)) },
+                    onTogglePacking = vm::togglePacking,
+                    onPackingDays = vm::setPackingDays,
                 ),
                 now = container.clock::invoke,
             )

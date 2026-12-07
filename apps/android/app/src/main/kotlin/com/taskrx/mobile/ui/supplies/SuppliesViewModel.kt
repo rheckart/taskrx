@@ -5,6 +5,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.refill.RefillProjection
+import com.taskrx.core.refill.SupplyNeed
+import com.taskrx.core.refill.projectSupplyNeeded
 import com.taskrx.core.refill.supplyAfterRefill
 import com.taskrx.core.time.atClockTimeOnDayOf
 import com.taskrx.mobile.AppContainer
@@ -15,6 +17,7 @@ import com.taskrx.mobile.format.formatSupplyCount
 import com.taskrx.mobile.refill.RefillRow
 import com.taskrx.mobile.ui.components.ToastKind
 import com.taskrx.mobile.ui.components.ToastRequest
+import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -48,10 +51,16 @@ data class SuppliesState(
     /** The medication whose supply is being edited, if any. */
     val editingId: String? = null,
     val editMode: SupplyEditMode = SupplyEditMode.Refill,
+    val packingOpen: Boolean = false,
+    val packingDaysText: String = "7",
+    val packingNeeds: List<SupplyNeed> = emptyList(),
     val loading: Boolean = true,
     val refreshing: Boolean = false,
     val error: String? = null,
 ) {
+    /** Validated travel/planning horizon in days, or null when blank/invalid. */
+    val packingDays: Int?
+        get() = packingDaysText.trim().toIntOrNull()?.takeIf { it in 1..3650 }
     /** [rows] in the order of [sort]. Ties fall back to the name, so the order never shuffles between reads. */
     val sortedRows: List<RefillRow>
         get() {
@@ -107,7 +116,15 @@ class SuppliesViewModel(
             val reading = app.refills.read(userId, app.clock())
             // No reschedule after the raise or withdrawal: a Refill Reminder has no Schedule, so
             // it never produces an Occurrence and arming cannot change.
-            mutable.update { it.copy(rows = reading.rows, raised = reading.raised, retired = reading.retired, error = null) }
+            mutable.update {
+                it.copy(
+                    rows = reading.rows,
+                    raised = reading.raised,
+                    retired = reading.retired,
+                    packingNeeds = calculatePackingNeeds(reading.rows, it.packingOpen, it.packingDays),
+                    error = null,
+                )
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -118,6 +135,33 @@ class SuppliesViewModel(
     }
 
     fun sortBy(sort: SupplySort) = mutable.update { it.copy(sort = sort) }
+
+    fun togglePacking() =
+        mutable.update { current ->
+            val open = !current.packingOpen
+            current.copy(
+                packingOpen = open,
+                packingNeeds = calculatePackingNeeds(current.rows, open, current.packingDays),
+            )
+        }
+
+    fun setPackingDays(daysText: String) =
+        mutable.update { current ->
+            val updated = current.copy(packingDaysText = daysText)
+            updated.copy(packingNeeds = calculatePackingNeeds(updated.rows, updated.packingOpen, updated.packingDays))
+        }
+
+    private fun calculatePackingNeeds(rows: List<RefillRow>, open: Boolean, days: Int?): List<SupplyNeed> {
+        if (!open || days == null) return emptyList()
+        val fromMs = app.clock()
+        val toMs =
+            Instant.ofEpochMilli(fromMs)
+                .atZone(zone())
+                .plusDays(days.toLong())
+                .toInstant()
+                .toEpochMilli() - 1L
+        return projectSupplyNeeded(rows.map { it.medication }, fromMs, toMs, zone().id)
+    }
 
     fun edit(medicationId: String, mode: SupplyEditMode = SupplyEditMode.Refill) =
         mutable.update { it.copy(editingId = medicationId, editMode = mode) }
@@ -198,7 +242,7 @@ class SuppliesViewModel(
      * screen. A time that has not happened yet is refused. The read that follows shows the
      * pills it used up, and may raise a Refill Reminder the new count calls for.
      */
-    fun recordDose(medication: Reminder, hour: Int, minute: Int): Job =
+    fun recordDose(medication: Reminder, hour: Int, minute: Int, unitsConsumed: Double? = null): Job =
         viewModelScope.launch {
             val now = app.clock()
             val at = atClockTimeOnDayOf(now, hour, minute, zone())
@@ -206,8 +250,12 @@ class SuppliesViewModel(
                 toast(ToastRequest("That time hasn't happened yet", ToastKind.Error))
                 return@launch
             }
+            if (unitsConsumed != null && (!unitsConsumed.isFinite() || unitsConsumed <= 0.0)) {
+                toast(ToastRequest("Enter a dose greater than 0", ToastKind.Error))
+                return@launch
+            }
             try {
-                when (app.doses.record(medication, at)) {
+                when (app.doses.record(medication, at, unitsConsumed)) {
                     RecordResult.Recorded -> toast(ToastRequest("Recorded as taken", ToastKind.Success))
                     RecordResult.AlreadyRecorded -> toast(ToastRequest("Already recorded at that time", ToastKind.Error))
                 }

@@ -4,10 +4,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -18,14 +22,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.taskrx.core.asneeded.asNeededStatus
 import com.taskrx.core.domain.Reminder
 import com.taskrx.mobile.format.asNeededLines
+import com.taskrx.mobile.format.formatSupplyCount
 import com.taskrx.mobile.format.formatTime
 import com.taskrx.mobile.ui.TaskRxColors
 import com.taskrx.mobile.ui.components.EmptyState
+import com.taskrx.mobile.ui.components.ErrorText
 import com.taskrx.mobile.ui.components.ListScaffold
 import com.taskrx.mobile.ui.forms.TimeDialog
 import java.time.Instant
@@ -39,7 +46,7 @@ import java.time.ZoneId
 fun AddDoseContent(
     state: AddDoseState,
     onRefresh: () -> Unit,
-    onRecord: (Reminder, Int, Int) -> Unit,
+    onRecord: (Reminder, Int, Int, Double?) -> Unit,
     now: () -> Long,
     modifier: Modifier = Modifier,
 ) {
@@ -79,26 +86,75 @@ fun AddDoseContent(
             }
         }
     }
-    picked?.let { medication -> RecordDialog(medication, now(), onDismiss = { picked = null }, onRecord = { h, m -> picked = null; onRecord(medication, h, m) }) }
+    picked?.let { medication ->
+        RecordDialog(
+            medication,
+            now(),
+            onDismiss = { picked = null },
+            onRecord = { h, m, units ->
+                picked = null
+                onRecord(medication, h, m, units)
+            },
+        )
+    }
 }
 
 /** Says when a dose was taken (it opens on [now]) and records it. Also the Supplies screen's. */
 @Composable
-internal fun RecordDialog(medication: Reminder, now: Long, onDismiss: () -> Unit, onRecord: (Int, Int) -> Unit) {
+internal fun RecordDialog(
+    medication: Reminder,
+    now: Long,
+    onDismiss: () -> Unit,
+    onRecord: (Int, Int, Double?) -> Unit,
+) {
     val start = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault())
     var hour by remember { mutableStateOf(start.hour) }
     var minute by remember { mutableStateOf(start.minute) }
     var changing by remember { mutableStateOf(false) }
+    val defaultUnits = medication.pillsPerDose?.takeIf { it.isFinite() && it > 0.0 }
+    var unitsText by remember(medication.id) { mutableStateOf(defaultUnits?.let(::formatSupplyCount) ?: "") }
     if (changing) {
         TimeDialog(hour, minute, onDismiss = { changing = false }, onConfirm = { h, m -> hour = h; minute = m; changing = false })
         return
     }
+    val trimmedUnits = unitsText.trim()
+    val parsedUnits =
+        if (trimmedUnits.isEmpty()) {
+            null
+        } else {
+            trimmedUnits.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+        }
+    val unitsError = trimmedUnits.isNotEmpty() && parsedUnits == null
     val taken = formatTime(start.toLocalDate().atTime(hour, minute).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier.padding(horizontal = 24.dp).widthIn(min = 280.dp, max = 420.dp),
         title = { Text("Record ${medication.name}") },
-        text = { Text("Taken today at $taken") },
-        confirmButton = { TextButton(onClick = { onRecord(hour, minute) }) { Text("Record") } },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                Text("Taken today at $taken")
+                OutlinedTextField(
+                    value = unitsText,
+                    onValueChange = { unitsText = it },
+                    label = { Text("Units taken") },
+                    placeholder = { Text(defaultUnits?.let(::formatSupplyCount) ?: "Default") },
+                    singleLine = true,
+                    isError = unitsError,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                )
+                if (unitsError) {
+                    ErrorText("Enter a positive number, or leave blank for default.")
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onRecord(hour, minute, parsedUnits) },
+                enabled = !unitsError,
+            ) { Text("Record") }
+        },
         dismissButton = {
             Column {
                 TextButton(onClick = { changing = true }) { Text("Change time") }

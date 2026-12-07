@@ -1,16 +1,20 @@
 package com.taskrx.core.schedule
 
+import com.taskrx.core.domain.OccurrenceOverride
+import com.taskrx.core.domain.PhaseRule
 import com.taskrx.core.domain.Priority
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.ScheduleTimes
 import com.taskrx.core.domain.createReminder
 import com.taskrx.core.domain.asNeededTimes
+import com.taskrx.core.domain.cycleTimes
 import com.taskrx.core.domain.dailyTimes
 import com.taskrx.core.domain.intervalTimes
 import com.taskrx.core.domain.monthlyTimes
 import com.taskrx.core.domain.noneTimes
 import com.taskrx.core.domain.onceTimes
+import com.taskrx.core.domain.phasedTimes
 import com.taskrx.core.domain.weeklyTimes
 import java.time.Instant
 import java.time.LocalDate
@@ -642,5 +646,66 @@ class ScheduledOccurrenceDoseUnitsTest {
             val invalidMed = medWithDose.copy(pillsPerDose = invalid)
             assertEquals(null, nextOccurrences(invalidMed, from, 1).single().doseUnits)
         }
+    }
+}
+
+class ComplexRegimensTest {
+    @Test
+    fun `cycle and phased occurrences, rest days, and scheduledDoseUnitsAt`() {
+        val cycleMed =
+            createReminder(
+                id = "c1",
+                userId = "u1",
+                kind = ReminderKind.Medication,
+                name = "Cyclic Pill",
+                schedule = cycleTimes("2026-08-01", 2, 2, listOf("09:00"), doseUnits = 1.5),
+                pillsPerDose = 1.0,
+                createdAt = 0,
+                updatedAt = 0,
+            )
+        val occs = nextOccurrences(cycleMed, utc(2026, 7, 31), 4, ZoneOffset.UTC)
+        assertEquals(
+            listOf(utc(2026, 8, 1, 9), utc(2026, 8, 2, 9), utc(2026, 8, 5, 9), utc(2026, 8, 6, 9)),
+            occs.map { it.fireAt },
+        )
+        assertEquals(listOf(1.5, 1.5, 1.5, 1.5), occs.map { it.doseUnits })
+        assertEquals(1.5, scheduledDoseUnitsAt(cycleMed, utc(2026, 8, 5, 9)))
+        assertEquals(1.5, scheduledDoseUnitsAt(cycleMed, utc(2026, 8, 5, 9), NEW_YORK.let { ZoneOffset.UTC }))
+
+        val movedTime = utc(2026, 8, 10, 12)
+        val taper =
+            createReminder(
+                id = "p1",
+                userId = "u1",
+                kind = ReminderKind.Medication,
+                name = "Prednisone",
+                schedule =
+                    phasedTimes(
+                        "2026-08-01",
+                        listOf(
+                            PhaseRule(2, listOf("09:00"), 3.0),
+                            PhaseRule(1, emptyList()),
+                            PhaseRule(2, listOf("09:00"), 1.0),
+                        ),
+                    ),
+                pillsPerDose = 0.5,
+                overrides = listOf(OccurrenceOverride(from = utc(2026, 8, 2, 9), to = movedTime)),
+                createdAt = 0,
+                updatedAt = 0,
+            )
+        val taperOccs = nextOccurrences(taper, utc(2026, 8, 1, 0), 10, ZoneOffset.UTC)
+        assertEquals(
+            listOf(utc(2026, 8, 1, 9), utc(2026, 8, 4, 9), utc(2026, 8, 5, 9), movedTime),
+            taperOccs.map { it.fireAt },
+        )
+        assertEquals(listOf(3.0, 1.0, 1.0, 3.0), taperOccs.map { it.doseUnits })
+        assertEquals(3.0, scheduledDoseUnitsAt(taper, utc(2026, 8, 1, 9), ZoneOffset.UTC))
+        assertEquals(1.0, scheduledDoseUnitsAt(taper, utc(2026, 8, 4, 9), ZoneOffset.UTC))
+        assertEquals(3.0, scheduledDoseUnitsAt(taper, movedTime, ZoneOffset.UTC))
+        assertEquals(0.5, scheduledDoseUnitsAt(taper, utc(2026, 8, 20, 9), ZoneOffset.UTC))
+        assertEquals(null, scheduledDoseUnitsAt(taper.copy(kind = ReminderKind.Task), utc(2026, 8, 1, 9)))
+
+        // Latest occurrence across rest gap
+        assertEquals(utc(2026, 8, 2, 9), latestOccurrenceBefore(cycleMed, utc(2026, 8, 5, 0), ZoneOffset.UTC)?.fireAt)
     }
 }

@@ -2,6 +2,7 @@ package com.taskrx.mobile.dose
 
 import android.util.Log
 import com.taskrx.core.domain.Reminder
+import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.isAnswerable
 import com.taskrx.mobile.data.CreateReminderInstanceInput
 import com.taskrx.mobile.data.ReminderInstancesRepository
@@ -30,12 +31,21 @@ class DoseRecorder(
     private val dismiss: (scheduledTime: Long, reminderIds: List<String>) -> Unit,
     private val log: (String, Throwable) -> Unit = { what, e -> Log.e("dose", what, e) },
 ) {
-    suspend fun record(medication: Reminder, at: Long): RecordResult {
+    suspend fun record(medication: Reminder, at: Long, unitsConsumed: Double? = null): RecordResult {
+        require(unitsConsumed == null || (unitsConsumed.isFinite() && unitsConsumed > 0.0)) {
+            "unitsConsumed must be finite and greater than 0"
+        }
         val user = userId()
         val existing = instances.findAnyForOccurrence(user, medication.id, at)
         if (existing != null && !isAnswerable(existing.status)) return RecordResult.AlreadyRecorded
         val instance = existing ?: instances.create(CreateReminderInstanceInput(user, medication.id, medication.kind, at))
-        instances.markCompleted(instance.id, at, unitsConsumed = consumedUnitsFor(medication))
+        val resolvedUnits =
+            if (medication.kind == ReminderKind.Medication) {
+                unitsConsumed ?: consumedUnitsFor(medication)
+            } else {
+                null
+            }
+        instances.markCompleted(instance.id, at, unitsConsumed = resolvedUnits)
         rescheduleAfterWrite(user)
         // The row is written and is what syncs; a failure to clear the shade must not read as a failed dose.
         try {

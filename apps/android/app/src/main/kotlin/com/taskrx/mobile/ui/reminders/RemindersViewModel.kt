@@ -8,10 +8,11 @@ import com.taskrx.core.domain.ReminderAction
 import com.taskrx.core.domain.ReminderInstance
 import com.taskrx.core.domain.ReminderPhase
 import com.taskrx.core.domain.reminderActions
-import com.taskrx.core.domain.reminderPhase
+import com.taskrx.core.domain.reminderPhaseInZone
 import com.taskrx.mobile.AppContainer
 import com.taskrx.mobile.ui.components.ToastKind
 import com.taskrx.mobile.ui.components.ToastRequest
+import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,7 +60,10 @@ data class RemindersState(
  * a window in which it has no moments (`core/domain/Pause.kt`). Nothing in that window is
  * judged Missed, and the same reschedule takes its alarms down.
  */
-class RemindersViewModel(private val app: AppContainer) : ViewModel() {
+class RemindersViewModel(
+    private val app: AppContainer,
+    private val zone: () -> ZoneId = { ZoneId.systemDefault() },
+) : ViewModel() {
     private val mutable = MutableStateFlow(RemindersState())
     val state: StateFlow<RemindersState> = mutable
 
@@ -77,7 +81,7 @@ class RemindersViewModel(private val app: AppContainer) : ViewModel() {
             val now = app.clock()
             val entries =
                 app.reminders.list(userId).map {
-                    ReminderEntry(it, app.instances.lastCompletedFor(userId, it.id), reminderPhase(it, now))
+                    ReminderEntry(it, app.instances.lastCompletedFor(userId, it.id), reminderPhaseInZone(it, now, zone()))
                 }
             mutable.update { it.copy(entries = entries, error = null) }
         } catch (e: CancellationException) {

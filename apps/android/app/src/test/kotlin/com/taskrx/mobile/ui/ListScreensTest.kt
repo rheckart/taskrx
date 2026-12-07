@@ -1,5 +1,8 @@
 package com.taskrx.mobile.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasAnyAncestor
@@ -17,15 +20,20 @@ import androidx.compose.ui.test.performTextInput
 import com.taskrx.core.adherence.AdherenceStats
 import com.taskrx.core.adherence.DayAdherence
 import com.taskrx.core.domain.InstanceStatus
+import com.taskrx.core.domain.PhaseRule
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderKind
+import com.taskrx.core.domain.ReminderPhase
 import com.taskrx.core.domain.ScheduleTimes
 import com.taskrx.core.domain.asNeededTimes
 import com.taskrx.core.domain.createReminder
 import com.taskrx.core.domain.createReminderInstance
+import com.taskrx.core.domain.cycleTimes
 import com.taskrx.core.domain.dailyTimes
 import com.taskrx.core.domain.noneTimes
 import com.taskrx.core.domain.onceTimes
+import com.taskrx.core.domain.phasedTimes
+import com.taskrx.core.refill.SupplyNeed
 import com.taskrx.core.refill.projectRefill
 import com.taskrx.mobile.adherence.AdherenceReading
 import com.taskrx.mobile.refill.RefillRow
@@ -351,6 +359,32 @@ class ListScreensTest {
         compose.onAllNodesWithText("+ Find a medication").assertCountEquals(0)
     }
 
+    @Test
+    fun `a finished phased reminder shows Course completed and Stop without Pause or Resume`() {
+        val taper = reminder("taper", "Prednisone", ReminderKind.Medication, phasedTimes("2026-08-01", listOf(PhaseRule(3, listOf("09:00")))))
+        val entries = listOf(ReminderEntry(taper, null, phase = ReminderPhase.CourseCompleted))
+        reminders(RemindersState(entries = entries, loading = false))
+
+        compose.onNodeWithText("Course completed").assertExists()
+        compose.onNodeWithContentDescription("Stop Prednisone").assertExists()
+        compose.onAllNodesWithText("Pause").assertCountEquals(0)
+        compose.onAllNodesWithText("Resume").assertCountEquals(0)
+    }
+
+    @Test
+    fun `cycle and phased tasks appear under the Recurring filter`() {
+        val entries =
+            listOf(
+                ReminderEntry(reminder("c", "Cycle chore", ReminderKind.Task, cycleTimes("2026-08-01", 2, 1, listOf("09:00"))), null),
+                ReminderEntry(reminder("p", "Phased chore", ReminderKind.Task, phasedTimes("2026-08-01", listOf(PhaseRule(3, listOf("09:00"))))), null),
+            )
+        reminders(RemindersState(entries = entries, loading = false))
+
+        compose.onNodeWithText("Tasks").performClick()
+        compose.onNodeWithText("Cycle chore").assertExists()
+        compose.onNodeWithText("Phased chore").assertExists()
+    }
+
     // ---- adherence ----
 
     private fun adherence(state: AdherenceUiState) {
@@ -429,6 +463,7 @@ class ListScreensTest {
         var refilled: Pair<String, Double>? = null
         var saved: SupplyDraft? = null
         var recorded: Triple<String, Int, Int>? = null
+        var recordedUnits: Double? = null
 
         fun actions() =
             SuppliesActions(
@@ -446,8 +481,13 @@ class ListScreensTest {
                     saved = draft
                 },
                 onOpenBacklog = { log += "backlog" },
-                onRecordDose = { medication, hour, minute -> recorded = Triple(medication.id, hour, minute) },
+                onRecordDose = { medication, hour, minute, units ->
+                    recorded = Triple(medication.id, hour, minute)
+                    recordedUnits = units
+                },
                 onEditMedication = { log += "editMedication:${it.name}" },
+                onTogglePacking = { log += "togglePacking" },
+                onPackingDays = { log += "packingDays:$it" },
             )
     }
 
@@ -720,6 +760,70 @@ class ListScreensTest {
         supplies(SuppliesState(rows = listOf(row(med)), editingId = "m", loading = false))
 
         compose.onAllNodesWithText("Record a dose").assertCountEquals(0)
+    }
+
+    @Test
+    fun `pack for trip panel shows presets, custom days validation, and supply need statuses`() {
+        val med = reminder("m", "Atorvastatin", pills = 3.0, perDose = 1.0)
+        val closedCalls = SupplyCalls()
+        val openCalls = SupplyCalls()
+        var state by mutableStateOf(SuppliesState(rows = listOf(row(med)), loading = false))
+        var activeCalls by mutableStateOf(closedCalls)
+        compose.setContent { TaskRxTheme { SuppliesContent(state, activeCalls.actions(), now = { NOW }) } }
+
+        compose.onNodeWithText("Pack for trip").performClick()
+        assertEquals(listOf("togglePacking"), closedCalls.log)
+
+        val needs =
+            listOf(
+                SupplyNeed("m1", "Metformin", "500mg", 7L, 14.0, 20.0, 0.0),
+                SupplyNeed("m2", "Atorvastatin", null, 7L, 7.0, 3.0, 4.0),
+                SupplyNeed("m3", "Zinc", null, 3L, 3.0, null, null),
+            )
+        activeCalls = openCalls
+        state =
+            SuppliesState(
+                rows = listOf(row(med)),
+                packingOpen = true,
+                packingDaysText = "7",
+                packingNeeds = needs,
+                loading = false,
+            )
+
+        compose.onNodeWithText("Plan supply").assertExists()
+        compose.onNodeWithText("7 days").assertExists()
+        compose.onNodeWithText("14 days").performClick()
+        assertEquals(listOf("packingDays:14"), openCalls.log)
+        compose.onNodeWithText("7 occurrences · 14 units needed").assertExists()
+        compose.onNodeWithText("On hand: 20 · Enough on hand").assertExists()
+        compose.onNodeWithText("7 occurrences · 7 units needed").assertExists()
+        compose.onNodeWithText("On hand: 3 · Short by 4").assertExists()
+        compose.onNodeWithText("3 occurrences · 3 units needed").assertExists()
+        compose.onNodeWithText("Supply not tracked").assertExists()
+
+        state =
+            SuppliesState(
+                rows = listOf(row(med)),
+                packingOpen = true,
+                packingDaysText = "0",
+                packingNeeds = emptyList(),
+                loading = false,
+            )
+        compose.onNodeWithText("Enter between 1 and 3650 days.").assertExists()
+    }
+
+    @Test
+    fun `dose dialog from supplies accepts a custom Units taken value`() {
+        val calls = SupplyCalls()
+        val med = reminder("m", "Atorvastatin", pills = 10.0, perDose = 1.0)
+        supplies(SuppliesState(rows = listOf(row(med)), loading = false), calls)
+
+        compose.onNodeWithText("Record a dose").performClick()
+        compose.onNode(hasText("Units taken") and hasSetTextAction()).performTextReplacement("2.5")
+        compose.onNodeWithText("Record").performClick()
+
+        assertEquals(Triple("m", 8, 0), calls.recorded)
+        assertEquals(2.5, calls.recordedUnits)
     }
 
     // ---- drug search ----

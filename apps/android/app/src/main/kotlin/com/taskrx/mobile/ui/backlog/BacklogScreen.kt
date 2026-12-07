@@ -107,7 +107,7 @@ private fun BacklogRow(entry: BacklogEntry, busy: Boolean, actions: BacklogActio
         if (picking) {
             HorizontalDivider(Modifier.padding(top = 12.dp), color = TaskRxColors.Divider)
             ScheduleTypeChooser(scheduleTypeOf(schedule), { schedule = it }, now)
-            SchedulePicker(schedule, { schedule = it }, now = now)
+            SchedulePicker(schedule, { schedule = it }, now = now, offerDoseUnits = reminder.kind == ReminderKind.Medication)
             PrimaryButton(
                 label = "Move to timeline",
                 onClick = {

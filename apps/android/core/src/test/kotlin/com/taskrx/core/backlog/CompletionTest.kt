@@ -1,16 +1,19 @@
 package com.taskrx.core.backlog
 
 import com.taskrx.core.domain.InstanceStatus
+import com.taskrx.core.domain.PhaseRule
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.ScheduleTimes
 import com.taskrx.core.domain.createReminder
+import com.taskrx.core.domain.cycleTimes
 import com.taskrx.core.domain.dailyTimes
 import com.taskrx.core.domain.intervalTimes
 import com.taskrx.core.domain.asNeededTimes
 import com.taskrx.core.domain.monthlyTimes
 import com.taskrx.core.domain.noneTimes
 import com.taskrx.core.domain.onceTimes
+import com.taskrx.core.domain.phasedTimes
 import com.taskrx.core.domain.weeklyTimes
 import java.time.Instant
 import kotlin.test.Test
@@ -100,6 +103,8 @@ class PlanBacklogCompletionTest {
                 weeklyTimes(listOf(1), listOf("09:00")),
                 monthlyTimes(listOf(1), listOf("09:00")),
                 onceTimes(ACTED_AT),
+                cycleTimes("2026-08-01", 21, 7, listOf("09:00")),
+                phasedTimes("2026-08-01", listOf(PhaseRule(5, listOf("09:00"), 2.0))),
             )
         for (schedule in cases) {
             val error = assertFailsWith<IllegalArgumentException> { planBacklogCompletion(reminder(schedule), ACTED_AT) }
@@ -111,5 +116,7 @@ class PlanBacklogCompletionTest {
     fun `spells the none variant as the wire does, though a refusal never reaches it`() {
         assertEquals("none", scheduleTypeName(noneTimes()))
         assertEquals("asNeeded", scheduleTypeName(asNeededTimes(240)))
+        assertEquals("cycle", scheduleTypeName(cycleTimes("2026-08-01", 21, 7, listOf("09:00"))))
+        assertEquals("phased", scheduleTypeName(phasedTimes("2026-08-01", listOf(PhaseRule(5, listOf("09:00"))))))
     }
 }

@@ -29,6 +29,7 @@ data class TimelineRow(
     val snoozedUntil: Long?,
     val isNext: Boolean,
     val completedAt: Long? = null,
+    val doseUnits: Double? = null,
 )
 
 data class ProjectTimelineInput(

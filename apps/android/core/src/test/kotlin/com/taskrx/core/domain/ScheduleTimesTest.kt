@@ -33,6 +33,8 @@ private fun describeExhaustively(schedule: ScheduleTimes): String =
         is OnceTimes -> "once:${schedule.at}"
         NoneTimes -> "none"
         is AsNeededTimes -> "asNeeded:${schedule.minGapMinutes}"
+        is CycleTimes -> "cycle:${schedule.anchorDate}:${schedule.activeDays}/${schedule.offDays}"
+        is PhasedTimes -> "phased:${schedule.anchorDate}:${schedule.phases.size}"
     }
 
 class ScheduleTimesConstructorsTest {
@@ -93,6 +95,27 @@ class ScheduleTimesConstructorsTest {
         assertEquals(WeeklyTimes(listOf(1), listOf("09:00")), weekly)
         assertEquals(MonthlyTimes(listOf(1), listOf("09:00")), monthly)
     }
+
+    @Test
+    fun `tags cycle and phased schedules and copies caller lists`() {
+        val times = mutableListOf("09:00")
+        val cycle = cycleTimes("2026-08-01", 21, 7, times)
+        val cycleWithDose = cycleTimes("2026-08-01", 21, 7, times, doseUnits = 1.5)
+        val stageTimes = mutableListOf("08:00", "20:00")
+        val phases = mutableListOf(PhaseRule(5, stageTimes, 3.0), PhaseRule(3, emptyList()))
+        val phased = phasedTimes("2026-08-01", phases)
+
+        times.add("21:00")
+        stageTimes.add("12:00")
+        phases.add(PhaseRule(1, listOf("09:00")))
+
+        assertEquals(CycleTimes("2026-08-01", 21, 7, listOf("09:00"), null), cycle)
+        assertEquals(CycleTimes("2026-08-01", 21, 7, listOf("09:00"), 1.5), cycleWithDose)
+        assertEquals(
+            PhasedTimes("2026-08-01", listOf(PhaseRule(5, listOf("08:00", "20:00"), 3.0), PhaseRule(3, emptyList(), null))),
+            phased,
+        )
+    }
 }
 
 class ScheduleTimesExhaustivenessTest {
@@ -104,6 +127,8 @@ class ScheduleTimesExhaustivenessTest {
         assertEquals("none", describeExhaustively(noneTimes()))
         assertEquals("weekly:2", describeExhaustively(weeklyTimes(listOf(1, 3), listOf("09:00"))))
         assertEquals("monthly:2", describeExhaustively(monthlyTimes(listOf(1, 31), listOf("09:00"))))
+        assertEquals("cycle:2026-08-01:21/7", describeExhaustively(cycleTimes("2026-08-01", 21, 7, listOf("09:00"))))
+        assertEquals("phased:2026-08-01:1", describeExhaustively(phasedTimes("2026-08-01", listOf(PhaseRule(5, listOf("09:00"))))))
     }
 
     // The two vitest cases that drive `assertNever` (an incomplete switch throwing
@@ -157,6 +182,32 @@ class IsWellFormedScheduleTest {
     @Test
     fun `accepts a single moment that has already passed, which is merely spent`() {
         assertTrue(isWellFormedSchedule(onceTimes(0)))
+    }
+
+    @Test
+    fun `validates cycle and phased schedules strictly`() {
+        assertTrue(isWellFormedSchedule(cycleTimes("2026-08-01", 21, 7, listOf("09:00"), 1.5)))
+        assertFalse(isWellFormedSchedule(cycleTimes("2026-02-30", 21, 7, listOf("09:00"))))
+        assertFalse(isWellFormedSchedule(cycleTimes("2026-08-01", 0, 7, listOf("09:00"))))
+        assertFalse(isWellFormedSchedule(cycleTimes("2026-08-01", 21, 0, listOf("09:00"))))
+        assertFalse(isWellFormedSchedule(cycleTimes("2026-08-01", 21, 7, emptyList())))
+        assertFalse(isWellFormedSchedule(cycleTimes("2026-08-01", 21, 7, listOf("25:00"))))
+        assertFalse(isWellFormedSchedule(cycleTimes("2026-08-01", 21, 7, listOf("09:00"), 0.0)))
+
+        assertTrue(
+            isWellFormedSchedule(
+                phasedTimes(
+                    "2026-08-01",
+                    listOf(PhaseRule(5, listOf("09:00"), 3.0), PhaseRule(2, emptyList())),
+                ),
+            ),
+        )
+        assertFalse(isWellFormedSchedule(phasedTimes("bad-date", listOf(PhaseRule(5, listOf("09:00"))))))
+        assertFalse(isWellFormedSchedule(phasedTimes("2026-08-01", emptyList())))
+        assertFalse(isWellFormedSchedule(phasedTimes("2026-08-01", listOf(PhaseRule(3, emptyList())))))
+        assertFalse(isWellFormedSchedule(phasedTimes("2026-08-01", listOf(PhaseRule(0, listOf("09:00"))))))
+        assertFalse(isWellFormedSchedule(phasedTimes("2026-08-01", listOf(PhaseRule(3, listOf("99:00"))))))
+        assertFalse(isWellFormedSchedule(phasedTimes("2026-08-01", listOf(PhaseRule(3, listOf("09:00"), -1.0)))))
     }
 }
 
@@ -289,6 +340,16 @@ class ParseScheduleTimesTest {
                 noneTimes(),
                 asNeededTimes(240),
                 asNeededTimes(240, 5),
+                cycleTimes("2026-08-01", 21, 7, listOf("09:00")),
+                cycleTimes("2026-08-01", 5, 2, listOf("08:00", "20:00"), doseUnits = 1.5),
+                phasedTimes(
+                    "2026-08-01",
+                    listOf(
+                        PhaseRule(5, listOf("09:00"), 3.0),
+                        PhaseRule(2, emptyList()),
+                        PhaseRule(5, listOf("09:00"), 1.0),
+                    ),
+                ),
             )
 
         for (schedule in schedules) {
@@ -530,5 +591,38 @@ class ParseScheduleTimesTest {
             json("""{"type":"asNeeded","minGapMinutes":240,"maxPer24h":5}"""),
             scheduleToEventJson(asNeededTimes(240, 5)),
         )
+        assertEquals(
+            json("""{"type":"cycle","anchorDate":"2026-08-01","activeDays":21,"offDays":7,"times":["09:00"],"doseUnits":1.5}"""),
+            scheduleToEventJson(cycleTimes("2026-08-01", 21, 7, listOf("09:00"), 1.5)),
+        )
+        assertEquals(
+            json(
+                """{"type":"phased","anchorDate":"2026-08-01","phases":[{"durationDays":5,"times":["09:00"],"doseUnits":3.0},{"durationDays":2,"times":[]}]}""",
+            ),
+            scheduleToEventJson(
+                phasedTimes(
+                    "2026-08-01",
+                    listOf(PhaseRule(5, listOf("09:00"), 3.0), PhaseRule(2, emptyList())),
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun `rejects invalid cycle and phased serialization and malformed wire payloads`() {
+        assertFailsWith<IllegalArgumentException> {
+            serializeScheduleTimes(cycleTimes("bad", 1, 1, listOf("09:00")))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            serializeScheduleTimes(cycleTimes("2026-08-01", 1, 1, listOf("09:00"), 0.0))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            serializeScheduleTimes(phasedTimes("bad", listOf(PhaseRule(1, listOf("09:00")))))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            serializeScheduleTimes(phasedTimes("2026-08-01", listOf(PhaseRule(1, listOf("09:00"), -2.0))))
+        }
+        assertNull(parseScheduleTimes(json("""{"${'$'}type":"CycleTimes","AnchorDate":"2026-08-01","ActiveDays":0,"OffDays":7,"Times":["09:00:00"]}""")))
+        assertNull(parseScheduleTimes(json("""{"${'$'}type":"PhasedTimes","AnchorDate":"2026-08-01","Phases":[{"DurationDays":0,"Times":["09:00:00"]}]}""")))
     }
 }

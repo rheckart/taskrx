@@ -1,9 +1,11 @@
 package com.taskrx.mobile.ui
 
 import com.taskrx.core.domain.InstanceStatus
+import com.taskrx.core.domain.PhaseRule
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.dailyTimes
 import com.taskrx.core.domain.noneTimes
+import com.taskrx.core.domain.phasedTimes
 import com.taskrx.core.refill.RefillProjection
 import com.taskrx.mobile.DAY
 import com.taskrx.mobile.USER
@@ -427,5 +429,76 @@ class SuppliesViewModelTest {
             assertNotNull(vm.state.value.error)
             assertFalse(vm.state.value.refreshing)
             assertFalse(vm.state.value.loading)
+        }
+
+    @Test
+    fun `packing calculator projects doses across preset and custom day windows`() =
+        withUi(sevenAm) {
+            reminder("daily", name = "Atorvastatin", schedule = dailyTimes(listOf("09:00"))) {
+                it.copy(pillsRemaining = 10.0, pillsPerDose = 1.0)
+            }
+            reminder(
+                "taper",
+                name = "Prednisone",
+                schedule = phasedTimes("2026-08-13", listOf(PhaseRule(3, listOf("08:00"), 2.0))),
+            ) { it.copy(pillsRemaining = null, pillsPerDose = 1.0) }
+
+            val vm = SuppliesViewModel(container)
+            vm.refresh().join()
+            assertFalse(vm.state.value.packingOpen)
+            assertEquals(7, vm.state.value.packingDays)
+            assertTrue(vm.state.value.packingNeeds.isEmpty())
+
+            vm.togglePacking()
+            assertTrue(vm.state.value.packingOpen)
+            assertEquals(2, vm.state.value.packingNeeds.size)
+
+            val daily7 = vm.state.value.packingNeeds.single { it.reminderId == "daily" }
+            assertEquals(7L, daily7.occurrenceCount)
+            assertEquals(7.0, daily7.unitsNeeded)
+            assertEquals(0.0, daily7.shortfallUnits)
+
+            val taper7 = vm.state.value.packingNeeds.single { it.reminderId == "taper" }
+            assertEquals(3L, taper7.occurrenceCount)
+            assertEquals(6.0, taper7.unitsNeeded)
+            assertNull(taper7.shortfallUnits)
+
+            vm.setPackingDays("14")
+            assertEquals(14, vm.state.value.packingDays)
+            val daily14 = vm.state.value.packingNeeds.single { it.reminderId == "daily" }
+            assertEquals(14L, daily14.occurrenceCount)
+            assertEquals(14.0, daily14.unitsNeeded)
+            assertEquals(4.0, daily14.shortfallUnits)
+
+            for (bad in listOf("", "0", "-3", "3651", "abc")) {
+                vm.setPackingDays(bad)
+                assertNull(vm.state.value.packingDays)
+                assertTrue(vm.state.value.packingNeeds.isEmpty())
+            }
+
+            vm.setPackingDays("30")
+            assertEquals(30, vm.state.value.packingDays)
+            assertEquals(30.0, vm.state.value.packingNeeds.single { it.reminderId == "daily" }.unitsNeeded)
+
+            // Refresh recomputes packingNeeds against newly collected refills.
+            vm.collectRefill("daily", 30.0).join()
+            assertEquals(0.0, vm.state.value.packingNeeds.single { it.reminderId == "daily" }.shortfallUnits)
+        }
+
+    @Test
+    fun `recording a dose from supplies supports custom unitsConsumed and rejects non-positive amounts`() =
+        withUi(sevenAm) {
+            val med = medication(10.0, perDose = 1.0)
+            val vm = recordingVm()
+            vm.refresh().join()
+
+            vm.recordDose(med, 7, 30, unitsConsumed = 0.0).join()
+            assertEquals("Enter a dose greater than 0", container.toaster.current.value?.message)
+            assertEquals(10.0, container.reminders.get("med")!!.pillsRemaining)
+
+            vm.recordDose(med, 7, 30, unitsConsumed = 2.5).join()
+            val row = container.instances.list(InstanceFilter(USER)).single()
+            assertEquals(2.5, row.unitsConsumed)
+            assertEquals(7.5, container.reminders.get("med")!!.pillsRemaining)
         }
 }

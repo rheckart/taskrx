@@ -1,9 +1,14 @@
 package com.taskrx.mobile.ui
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasNoClickAction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.longClick
@@ -16,6 +21,8 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -27,13 +34,18 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import com.taskrx.core.domain.CycleTimes
 import com.taskrx.core.domain.InstanceStatus
+import com.taskrx.core.domain.PhaseRule
+import com.taskrx.core.domain.PhasedTimes
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.asNeededTimes
 import com.taskrx.mobile.asneeded.AsNeededEntry
 import com.taskrx.core.domain.createReminder
 import com.taskrx.core.domain.createReminderInstance
+import com.taskrx.core.domain.cycleTimes
 import com.taskrx.core.domain.dailyTimes
+import com.taskrx.core.domain.phasedTimes
 import com.taskrx.core.domain.weeklyTimes
 import com.taskrx.core.notifications.PermissionGap
 import com.taskrx.core.notifications.PermissionRemedy
@@ -346,7 +358,7 @@ class ScreensTest {
                 AddDoseContent(
                     AddDoseState(medications = listOf(medication("a", "Aspirin", "81 mg"), medication("b", "Zinc", active = false)), loading = false),
                     onRefresh = {},
-                    onRecord = { m, h, min -> recorded += "${m.name}:$h:$min" },
+                    onRecord = { m, h, min, _ -> recorded += "${m.name}:$h:$min" },
                     now = { 10 * 3_600_000L + 5 * 60_000L },
                 )
             }
@@ -363,7 +375,7 @@ class ScreensTest {
     fun `a stopped medication says so, and no medications says what to do`() {
         compose.setContent {
             TaskRxTheme {
-                AddDoseContent(AddDoseState(medications = listOf(medication("b", "Zinc", active = false)), loading = false), {}, { _, _, _ -> }, now = { 0 })
+                AddDoseContent(AddDoseState(medications = listOf(medication("b", "Zinc", active = false)), loading = false), {}, { _, _, _, _ -> }, now = { 0 })
             }
         }
         compose.onNodeWithText("Stopped").assertExists()
@@ -371,7 +383,7 @@ class ScreensTest {
 
     @Test
     fun `with no medications the screen says to add one first`() {
-        compose.setContent { TaskRxTheme { AddDoseContent(AddDoseState(loading = false), {}, { _, _, _ -> }, now = { 0 }) } }
+        compose.setContent { TaskRxTheme { AddDoseContent(AddDoseState(loading = false), {}, { _, _, _, _ -> }, now = { 0 }) } }
 
         compose.onNodeWithText("No medications yet").assertExists()
     }
@@ -380,7 +392,7 @@ class ScreensTest {
     fun `cancelling the dialog records nothing`() {
         val recorded = mutableListOf<String>()
         compose.setContent {
-            TaskRxTheme { AddDoseContent(AddDoseState(medications = listOf(medication("a", "Aspirin")), loading = false), {}, { m, _, _ -> recorded += m.name }, now = { 0 }) }
+            TaskRxTheme { AddDoseContent(AddDoseState(medications = listOf(medication("a", "Aspirin")), loading = false), {}, { m, _, _, _ -> recorded += m.name }, now = { 0 }) }
         }
 
         compose.onNodeWithText("Aspirin").performClick()
@@ -388,6 +400,41 @@ class ScreensTest {
 
         assertEquals(emptyList(), recorded)
         compose.onAllNodesWithText("Record Aspirin").assertCountEquals(0)
+    }
+
+    @Test
+    fun `dose dialog pre-fills pillsPerDose, sends edited units, allows blank default, and rejects zero`() {
+        val recorded = mutableListOf<String>()
+        val prednisone = medication("p", "Prednisone").copy(pillsPerDose = 2.0)
+        compose.setContent {
+            TaskRxTheme {
+                AddDoseContent(
+                    AddDoseState(medications = listOf(prednisone), loading = false),
+                    onRefresh = {},
+                    onRecord = { m, h, min, units -> recorded += "${m.name}:$h:$min:$units" },
+                    now = { 10 * 3_600_000L },
+                )
+            }
+        }
+
+        compose.onNodeWithText("Prednisone").performClick()
+        compose.onNode(hasText("2") and hasSetTextAction()).assertExists()
+
+        // Invalid input disables Record and shows error.
+        compose.onNode(hasText("Units taken") and hasSetTextAction()).performTextReplacement("0")
+        compose.onNodeWithText("Enter a positive number, or leave blank for default.").assertExists()
+        compose.onNode(hasText("Record") and hasAnyAncestor(isDialog())).assertIsNotEnabled()
+
+        // Valid custom override is passed to onRecord.
+        compose.onNode(hasText("Units taken") and hasSetTextAction()).performTextReplacement("2.5")
+        compose.onNode(hasText("Record") and hasAnyAncestor(isDialog())).assertIsEnabled().performClick()
+        assertEquals(listOf("Prednisone:10:0:2.5"), recorded)
+
+        // Blank falls back to null (uses default on write).
+        compose.onNodeWithText("Prednisone").performClick()
+        compose.onNode(hasText("Units taken") and hasSetTextAction()).performTextReplacement("")
+        compose.onNode(hasText("Record") and hasAnyAncestor(isDialog())).performClick()
+        assertEquals(listOf("Prednisone:10:0:2.5", "Prednisone:10:0:null"), recorded)
     }
 
     @Test
@@ -402,7 +449,7 @@ class ScreensTest {
                         loading = false,
                     ),
                     onRefresh = {},
-                    onRecord = { _, _, _ -> },
+                    onRecord = { _, _, _, _ -> },
                     now = { NINE },
                 )
             }
@@ -425,7 +472,7 @@ class ScreensTest {
                         loading = false,
                     ),
                     onRefresh = {},
-                    onRecord = { _, _, _ -> },
+                    onRecord = { _, _, _, _ -> },
                     now = { NINE },
                 )
             }
@@ -937,10 +984,18 @@ class ScreensTest {
         compose.onNodeWithText("Open alarm settings").assertExists()
     }
 
-    private fun loaded(kind: ReminderKind, action: Action = Action.Idle, recordedAt: Long? = null, error: String? = null, dosage: String? = null): AnswerState.Loaded {
+    private fun loaded(
+        kind: ReminderKind,
+        action: Action = Action.Idle,
+        recordedAt: Long? = null,
+        error: String? = null,
+        dosage: String? = null,
+        defaultDoseUnits: Double? = null,
+        unitsConsumed: Double? = null,
+    ): AnswerState.Loaded {
         val reminder = createReminder("r", "u", kind, "Metformin", 0, 0, dosage = dosage, schedule = dailyTimes(listOf("09:00")))
-        val instance = createReminderInstance("i", "r", "u", kind, NINE, 0, 0)
-        return AnswerState.Loaded(reminder, NINE, instance, action, recordedAt, error)
+        val instance = createReminderInstance("i", "r", "u", kind, NINE, 0, 0, unitsConsumed = unitsConsumed)
+        return AnswerState.Loaded(reminder, NINE, instance, action, recordedAt, error, defaultDoseUnits)
     }
 
     private fun answer(
@@ -955,8 +1010,8 @@ class ScreensTest {
                     state,
                     now,
                     snoozeMinutes,
-                    onComplete = { calls += "complete" },
-                    onCompleteAt = { hour, minute -> calls += "completeAt:$hour:$minute" },
+                    onComplete = { units -> calls += if (units == null) "complete" else "complete:$units" },
+                    onCompleteAt = { hour, minute, units -> calls += if (units == null) "completeAt:$hour:$minute" else "completeAt:$hour:$minute:$units" },
                     onSkip = { calls += "skip" },
                     onSnooze = { calls += "snooze" },
                     onReschedule = { hour, minute -> calls += "reschedule:$hour:$minute" },
@@ -1104,9 +1159,9 @@ class ScreensTest {
     fun `the buttons call back`() {
         val calls = answer(loaded(ReminderKind.Medication))
 
-        compose.onNodeWithText("Mark taken").performClick()
-        compose.onNodeWithText("Skip").performClick()
-        compose.onNodeWithText("Snooze 15 min").performClick()
+        compose.onNodeWithText("Mark taken").performScrollTo().performClick()
+        compose.onNodeWithText("Skip").performScrollTo().performClick()
+        compose.onNodeWithText("Snooze 15 min").performScrollTo().performClick()
 
         assertEquals(listOf("complete", "skip", "snooze"), calls)
     }
@@ -1149,6 +1204,34 @@ class ScreensTest {
         compose.onNodeWithText("Undo").performClick()
         compose.onNodeWithText("Done").performClick()
         assertEquals(listOf("undo", "done"), calls)
+    }
+
+    @Test
+    fun `answer screen pre-fills defaultDoseUnits, passes custom units taken, validates, and displays recorded units`() {
+        val calls = answer(loaded(ReminderKind.Medication, defaultDoseUnits = 2.0))
+
+        compose.onNode(hasText("2") and hasSetTextAction()).assertExists()
+        compose.onNode(hasText("Units taken") and hasSetTextAction()).performTextReplacement("0")
+        compose.onNodeWithText("Enter a positive number, or leave blank for default.").assertExists()
+        compose.onNodeWithText("Mark taken").assertIsNotEnabled()
+
+        compose.onNode(hasText("Units taken") and hasSetTextAction()).performTextReplacement("3.5")
+        compose.onNodeWithText("Mark taken").assertIsEnabled().performClick()
+        assertEquals(listOf("complete:3.5"), calls)
+    }
+
+    @Test
+    fun `answer confirmation displays recorded unitsConsumed when present`() {
+        var state by mutableStateOf(loaded(ReminderKind.Medication, action = Action.Done, recordedAt = NINE + 60_000, unitsConsumed = 2.5))
+        compose.setContent {
+            TaskRxTheme {
+                AnswerContent(state, NINE + 60_000, 15, { _ -> }, { _, _, _ -> }, {}, {}, { _, _ -> }, {}, {})
+            }
+        }
+        compose.onNodeWithText("2.5 units taken").assertExists()
+
+        state = loaded(ReminderKind.Medication, action = Action.Done, recordedAt = NINE + 60_000, unitsConsumed = 1.0)
+        compose.onNodeWithText("1 unit taken").assertExists()
     }
 
     @Test
@@ -1432,5 +1515,80 @@ class ScreensTest {
         compose.onNodeWithText("Weeks").performClick()
 
         assertEquals(com.taskrx.core.domain.intervalTimes(336, NINE), saved)
+    }
+
+    @Test
+    fun `choosing Cycle or Phased creates its default schedule`() {
+        var chosen: com.taskrx.core.domain.ScheduleTimes? = null
+        compose.setContent {
+            TaskRxTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ScheduleTypeChooser(ScheduleType.Daily, onChange = { chosen = it }, now = { NINE })
+                }
+            }
+        }
+
+        compose.onNodeWithText("Cycle").performScrollTo().performClick()
+        assertTrue(chosen is CycleTimes)
+
+        compose.onNodeWithText("Phased").performScrollTo().performClick()
+        assertTrue(chosen is PhasedTimes)
+    }
+
+    @Test
+    fun `the cycle picker edits active days, off days, and optional dose units`() {
+        var value by mutableStateOf<com.taskrx.core.domain.ScheduleTimes>(
+            cycleTimes("2026-08-06", activeDays = 21, offDays = 7, times = listOf("08:00"), doseUnits = null),
+        )
+        compose.setContent {
+            TaskRxTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    SchedulePicker(value, onChange = { value = it }, now = { NINE }, offerDoseUnits = true)
+                }
+            }
+        }
+
+        compose.onNodeWithContentDescription("Active days").performScrollTo().performTextReplacement("5")
+        compose.onNodeWithContentDescription("Off days").performScrollTo().performTextReplacement("2")
+        compose.onNodeWithContentDescription("Dose units").performScrollTo().performTextReplacement("1.5")
+
+        val updated = value as CycleTimes
+        assertEquals("2026-08-06", updated.anchorDate)
+        assertEquals(5, updated.activeDays)
+        assertEquals(2, updated.offDays)
+        assertEquals(1.5, updated.doseUnits)
+    }
+
+    @Test
+    fun `the phased picker adds stages, shows rest hint for empty times, and removes stages`() {
+        var value by mutableStateOf<com.taskrx.core.domain.ScheduleTimes>(
+            phasedTimes("2026-08-06", listOf(PhaseRule(7, listOf("08:00"), 2.0))),
+        )
+        compose.setContent {
+            TaskRxTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    SchedulePicker(value, onChange = { value = it }, now = { NINE }, offerDoseUnits = true)
+                }
+            }
+        }
+
+        compose.onNodeWithText("+ Add stage").performScrollTo().performClick()
+        var phased = value as PhasedTimes
+        assertEquals(2, phased.phases.size)
+
+        val secondRemove = compose.onAllNodesWithContentDescription("Remove time 1")
+        secondRemove.assertCountEquals(2)
+        secondRemove[1].performScrollTo().performClick()
+        compose.onNodeWithText("Rest stage (no doses)", substring = true).performScrollTo().assertExists()
+
+        compose.onNodeWithContentDescription("Stage 2 duration days").performScrollTo().performTextReplacement("3")
+        compose.onNodeWithContentDescription("Stage 1 dose units").performScrollTo().performTextReplacement("4")
+        phased = value as PhasedTimes
+        assertEquals(4.0, phased.phases[0].doseUnits)
+        assertEquals(3, phased.phases[1].durationDays)
+        assertEquals(emptyList(), phased.phases[1].times)
+
+        compose.onNodeWithContentDescription("Remove stage 2").performScrollTo().performClick()
+        assertEquals(1, (value as PhasedTimes).phases.size)
     }
 }

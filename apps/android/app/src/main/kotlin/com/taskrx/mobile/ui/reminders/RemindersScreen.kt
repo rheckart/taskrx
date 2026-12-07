@@ -1,5 +1,6 @@
 package com.taskrx.mobile.ui.reminders
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -21,19 +23,23 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.taskrx.core.domain.AsNeededTimes
+import com.taskrx.core.domain.CycleTimes
 import com.taskrx.core.domain.DailyTimes
 import com.taskrx.core.domain.IntervalTimes
 import com.taskrx.core.domain.MonthlyTimes
 import com.taskrx.core.domain.NoneTimes
 import com.taskrx.core.domain.OnceTimes
+import com.taskrx.core.domain.PhasedTimes
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderAction
 import com.taskrx.core.domain.ReminderKind
+import com.taskrx.core.domain.ReminderPhase
 import com.taskrx.core.domain.ScheduleTimes
 import com.taskrx.core.domain.WeeklyTimes
 import com.taskrx.mobile.format.describeSchedule
@@ -71,7 +77,9 @@ enum class ReminderScheduleFilter(val wire: String, val label: String) {
                 schedule is DailyTimes ||
                     schedule is WeeklyTimes ||
                     schedule is MonthlyTimes ||
-                    schedule is IntervalTimes
+                    schedule is IntervalTimes ||
+                    schedule is CycleTimes ||
+                    schedule is PhasedTimes
             AsNeeded -> schedule is AsNeededTimes
             Backlog -> schedule is NoneTimes
             Once -> schedule is OnceTimes
@@ -331,6 +339,19 @@ private fun ReminderRow(
                 color = TaskRxColors.BodyText,
             )
             entry.pause?.let { Text(pauseLine(it, now), Modifier.padding(top = 4.dp), fontWeight = FontWeight.SemiBold, color = TaskRxColors.Secondary) }
+            if (entry.phase == ReminderPhase.CourseCompleted) {
+                Text(
+                    "Course completed",
+                    Modifier
+                        .padding(top = 4.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(TaskRxColors.SuccessTint)
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                    color = TaskRxColors.SuccessText,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
             Text(lastCompletedLine(entry), Modifier.padding(top = 4.dp), color = TaskRxColors.Accent, style = MaterialTheme.typography.bodySmall)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

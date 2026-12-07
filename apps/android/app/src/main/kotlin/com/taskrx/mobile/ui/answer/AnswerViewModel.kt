@@ -6,9 +6,10 @@ import androidx.lifecycle.viewModelScope
 import com.taskrx.core.domain.ANSWERABLE_STATUSES
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderInstance
+import com.taskrx.core.domain.ReminderKind
+import com.taskrx.core.schedule.scheduledDoseUnitsAt
 import com.taskrx.mobile.AppContainer
 import com.taskrx.mobile.data.CreateReminderInstanceInput
-import com.taskrx.mobile.data.consumedUnitsFor
 import com.taskrx.core.snooze.rescheduleInstant
 import com.taskrx.core.time.takenAtOrNull
 import com.taskrx.mobile.format.formatDayTime
@@ -18,6 +19,7 @@ import com.taskrx.mobile.undo.UndoResult
 import com.taskrx.mobile.format.wordsFor
 import com.taskrx.mobile.ui.components.ToastKind
 import com.taskrx.mobile.ui.components.ToastRequest
+import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,6 +45,8 @@ sealed interface AnswerState {
         val recordedAt: Long? = null,
         /** An answer that failed to record. The buttons are live again. */
         val error: String? = null,
+        /** Scheduled step dose (or `pillsPerDose` fallback) for medication answers. */
+        val defaultDoseUnits: Double? = null,
     ) : AnswerState
 }
 
@@ -75,6 +79,7 @@ class AnswerViewModel(
     /** Takes the answered dose out of the shade: `(scheduledTime, reminderIds)`. A parameter so a test can see it called. */
     private val dismiss: (Long, List<String>) -> Unit = app.notifications::dismissPosted,
     private val log: (String, Throwable) -> Unit = { what, e -> Log.e("answer", what, e) },
+    private val zone: () -> ZoneId = { ZoneId.systemDefault() },
 ) : ViewModel() {
     private val mutable = MutableStateFlow<AnswerState>(AnswerState.Loading)
     val state: StateFlow<AnswerState> = mutable
@@ -109,6 +114,7 @@ class AnswerViewModel(
         // Skipped opens on its recorded answer, with Undo, rather than minting a second
         // pending Instance beside it (issue #21): one Occurrence is one Instance on every
         // device (ADR 0018).
+        val defaultDoseUnits = scheduledDoseUnitsAt(reminder, scheduledTime, zone())
         val answered =
             app.instances.findAnswerableForOccurrence(userId, reminderId, scheduledTime)
                 ?: app.instances.findAnyForOccurrence(userId, reminderId, scheduledTime)
@@ -119,6 +125,7 @@ class AnswerViewModel(
                 answered,
                 action = Action.Done,
                 recordedAt = answered.completedAt ?: answered.updatedAt,
+                defaultDoseUnits = defaultDoseUnits,
             )
         }
         val instance =
@@ -133,36 +140,47 @@ class AnswerViewModel(
                         scheduledTime = scheduledTime,
                     ),
                 )
-        return AnswerState.Loaded(reminder, scheduledTime, instance)
+        return AnswerState.Loaded(reminder, scheduledTime, instance, defaultDoseUnits = defaultDoseUnits)
     }
 
     /**
      * Records the answer as done now, or at [hour]:[minute] on the day it was scheduled for when
      * the person says when (the screen asks for a missed dose). A time still ahead writes nothing.
+     * Optional [unitsConsumed] overrides the scheduled dose size for medications.
      */
-    fun complete(hour: Int? = null, minute: Int? = null): Job {
+    fun complete(hour: Int? = null, minute: Int? = null, unitsConsumed: Double? = null): Job {
         val stated = hour != null && minute != null
         if (stated) {
             val loaded = mutable.value as? AnswerState.Loaded
-            if (loaded != null && takenAtOrNull(loaded.scheduledTime, hour, minute, app.clock()) == null) {
+            if (loaded != null && takenAtOrNull(loaded.scheduledTime, hour, minute, app.clock(), zone()) == null) {
                 toast(ToastRequest("That time hasn't happened yet", ToastKind.Error))
                 return Job().also { it.complete() }
             }
         }
+        if (unitsConsumed != null && (!unitsConsumed.isFinite() || unitsConsumed <= 0.0)) {
+            toast(ToastRequest("Enter a dose greater than 0", ToastKind.Error))
+            return Job().also { it.complete() }
+        }
         return answer(Action.Completing, failure = "Couldn't record it — will retry on next sync") { loaded ->
             val now = app.clock()
-            val at = if (stated) takenAtOrNull(loaded.scheduledTime, hour, minute, now) ?: now else now
-            app.instances.markCompleted(loaded.instance.id, at, unitsConsumed = consumedUnitsFor(loaded.reminder))
+            val at = if (stated) takenAtOrNull(loaded.scheduledTime, hour, minute, now, zone()) ?: now else now
+            val units =
+                if (loaded.reminder.kind == ReminderKind.Medication) {
+                    unitsConsumed ?: scheduledDoseUnitsAt(loaded.reminder, loaded.scheduledTime, zone())
+                } else {
+                    null
+                }
+            val updated = app.instances.markCompleted(loaded.instance.id, at, unitsConsumed = units)
             toast(ToastRequest(wordsFor(loaded.reminder.kind).completed, ToastKind.Success))
-            at
+            at to updated
         }
     }
 
     fun skip(): Job =
         answer(Action.Skipping, failure = "Couldn't record skip — will retry on next sync") { loaded ->
-            app.instances.markSkipped(loaded.instance.id)
+            val updated = app.instances.markSkipped(loaded.instance.id)
             toast(ToastRequest(wordsFor(loaded.reminder.kind).skipped, ToastKind.Success))
-            app.clock()
+            app.clock() to updated
         }
 
     /**
@@ -233,24 +251,28 @@ class AnswerViewModel(
     private fun putOff(action: Action, failure: String, until: (now: Long) -> Long, armedMessage: () -> String): Job =
         answer(action, failure) { loaded ->
             val snoozeUntil = until(app.clock())
-            app.instances.markSnoozed(loaded.instance.id, snoozeUntil)
+            val updated = app.instances.markSnoozed(loaded.instance.id, snoozeUntil)
             val armed = armSnooze(loaded.reminder.id, loaded.scheduledTime, snoozeUntil)
             toast(ToastRequest(if (armed) armedMessage() else "Put off for now", ToastKind.Info))
-            app.clock()
+            app.clock() to updated
         }
 
-    private fun answer(action: Action, failure: String, write: suspend (AnswerState.Loaded) -> Long): Job =
+    private fun answer(
+        action: Action,
+        failure: String,
+        write: suspend (AnswerState.Loaded) -> Pair<Long, ReminderInstance>,
+    ): Job =
         viewModelScope.launch {
             val loaded = mutable.value as? AnswerState.Loaded ?: return@launch
             // One answer at a time: a second tap while one is in flight is a double-tap.
             if (loaded.action != Action.Idle) return@launch
             mutable.value = loaded.copy(action = action, error = null)
             try {
-                val at = write(loaded)
+                val (at, updated) = write(loaded)
                 // The write has happened; a reschedule failure must not read as one.
                 app.notifications.rescheduleAfterWrite(app.session.userId)
                 clearShade(loaded)
-                mutable.update { (it as AnswerState.Loaded).copy(action = Action.Done, recordedAt = at) }
+                mutable.update { (it as AnswerState.Loaded).copy(instance = updated, action = Action.Done, recordedAt = at) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

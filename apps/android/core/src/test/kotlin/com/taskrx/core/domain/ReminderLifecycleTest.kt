@@ -1,5 +1,7 @@
 package com.taskrx.core.domain
 
+import java.time.Instant
+import java.time.ZoneId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -94,5 +96,38 @@ class ReminderLifecycleTest {
 
         assertEquals(setOf(ReminderAction.Resume, ReminderAction.Stop), reminderActions(paused, NOW))
         assertEquals(setOf(ReminderAction.Pause, ReminderAction.Stop), reminderActions(reminder(), NOW))
+    }
+
+    @Test
+    fun `a finished phased course enters CourseCompleted in zone and offers only Stop`() {
+        val taper =
+            reminder(
+                schedule = phasedTimes("2026-08-01", listOf(PhaseRule(3, listOf("09:00"), 2.0))),
+            )
+        val midCourse = Instant.parse("2026-08-02T12:00:00Z").toEpochMilli()
+        val justAfterCourse = Instant.parse("2026-08-03T10:00:00Z").toEpochMilli()
+        val ny = ZoneId.of("America/New_York")
+
+        // In UTC, 2026-08-03 10:00Z is past 09:00 UTC -> CourseCompleted.
+        assertFalse(isCourseCompleted(taper, midCourse))
+        assertTrue(isCourseCompleted(taper, justAfterCourse))
+        assertEquals(ReminderPhase.Active, reminderPhaseInZone(taper, midCourse))
+        assertEquals(ReminderPhase.CourseCompleted, reminderPhaseInZone(taper, justAfterCourse))
+
+        // In New York (UTC-4), 10:00Z is 06:00 EDT on Aug 3, so 09:00 EDT has not happened yet.
+        assertFalse(isCourseCompleted(taper, justAfterCourse, ny))
+        assertEquals(ReminderPhase.Active, reminderPhaseInZone(taper, justAfterCourse, ny))
+
+        val laterInNy = Instant.parse("2026-08-03T14:00:00Z").toEpochMilli()
+        assertTrue(isCourseCompleted(taper, laterInNy, ny))
+        assertEquals(ReminderPhase.CourseCompleted, reminderPhaseInZone(taper, laterInNy, ny))
+        assertEquals(setOf(ReminderAction.Stop), reminderActions(taper, ReminderPhase.CourseCompleted))
+
+        val stopped = taper.copy(active = false)
+        assertFalse(isCourseCompleted(stopped, laterInNy, ny))
+        assertEquals(ReminderPhase.Stopped, reminderPhaseInZone(stopped, laterInNy, ny))
+
+        val pausedAfterCourse = taper.copy(pauses = listOf(PauseWindow(midCourse, null)))
+        assertIs<ReminderPhase.Paused>(reminderPhaseInZone(pausedAfterCourse, midCourse, ny))
     }
 }
