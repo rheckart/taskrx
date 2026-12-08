@@ -7,11 +7,40 @@ use serde_json::{Map, Value, json};
 use super::enums::{InstanceStatus, NoticeResolution, Priority, ReminderKind, SourceKind};
 use super::schedule::ScheduleTimes;
 
+pub const DEFAULT_PROFILE_ID: &str = "self";
+pub const DEFAULT_PROFILE_NAME: &str = "Me";
+
+pub fn default_profile_id() -> String {
+    DEFAULT_PROFILE_ID.to_string()
+}
+
+/// Normalizes a profile id, trimming whitespace and falling back to `"self"` when empty or `None`.
+pub fn normalize_profile_id(raw: Option<&str>) -> String {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(id) => id.to_string(),
+        None => default_profile_id(),
+    }
+}
+
+/// Whose commitments a Reminder belongs to within one Relay/MasterKey account (ADR 0023).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
+pub struct Profile {
+    pub id: String,
+    pub user_id: String,
+    pub name: String,
+    pub active: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct Reminder {
     pub id: String,
     pub user_id: String,
+    #[serde(default = "default_profile_id")]
+    pub profile_id: String,
     pub kind: ReminderKind,
     pub name: String,
     #[serde(default)]

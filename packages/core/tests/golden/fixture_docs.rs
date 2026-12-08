@@ -4,8 +4,8 @@ use serde::Deserialize;
 use serde_json::Value;
 use taskrx_core::domain::{
     DAYS_OF_MONTH, InstanceStatus, Notice, NoticeResolution, Priority, Reminder, ReminderInstance,
-    ReminderKind, ScheduleTimes, SourceKind, notice_rules_from_json, overrides_from_json,
-    pauses_from_json, whole,
+    ReminderKind, ScheduleTimes, SourceKind, default_profile_id, normalize_profile_id,
+    notice_rules_from_json, overrides_from_json, pauses_from_json, whole,
 };
 
 #[derive(Deserialize)]
@@ -13,6 +13,8 @@ use taskrx_core::domain::{
 struct FixtureReminder {
     local_id: String,
     user_id: String,
+    #[serde(default)]
+    profile_id: Option<String>,
     kind: String,
     name: String,
     dosage: Option<String>,
@@ -153,6 +155,11 @@ pub fn reminder_from_fixture(doc: &Value) -> Result<Reminder, String> {
     Ok(Reminder {
         id: f.local_id,
         user_id: f.user_id,
+        profile_id: f
+            .profile_id
+            .as_deref()
+            .map(|p| normalize_profile_id(Some(p)))
+            .unwrap_or_else(default_profile_id),
         kind,
         name: f.name,
         dosage: f.dosage,

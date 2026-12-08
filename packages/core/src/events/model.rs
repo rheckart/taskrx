@@ -6,8 +6,8 @@ use serde_json::Value;
 use crate::domain::{
     DAYS_OF_MONTH, InstanceStatus, Notice, NoticeResolution, NoticeRule, OccurrenceOverride,
     PauseWindow, PhaseRule, Priority, Reminder, ReminderInstance, ReminderKind, ScheduleTimes,
-    SourceKind, WatchedSource, notice_rules_from_json, overrides_from_json, parse_civil_date,
-    parse_schedule_times, pauses_from_json, whole,
+    SourceKind, WatchedSource, default_profile_id, normalize_profile_id, notice_rules_from_json,
+    overrides_from_json, parse_civil_date, parse_schedule_times, pauses_from_json, whole,
 };
 
 use super::hlc::Hlc;
@@ -179,6 +179,8 @@ pub enum DomainEvent {
     ReminderCreated {
         reminder_id: String,
         user_id: String,
+        #[serde(default = "default_profile_id")]
+        profile_id: String,
         kind: ReminderKind,
         name: String,
         #[serde(default)]
@@ -304,6 +306,19 @@ pub enum DomainEvent {
     LocalUserAdopted {
         from_user_id: String,
         to_user_id: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    ProfileUpserted {
+        profile_id: String,
+        user_id: String,
+        name: String,
+        created_at: i64,
+        updated_at: i64,
+    },
+    #[serde(rename_all = "camelCase")]
+    ProfileArchived {
+        profile_id: String,
+        archived_at: i64,
     },
     /// Forward-compatibility fallback for `e2ee_v1` event types introduced by newer clients.
     #[serde(skip_serializing)]
@@ -529,12 +544,19 @@ fn de_legacy_notice_rules<'de, D: Deserializer<'de>>(
     }
 }
 
+fn de_legacy_profile_id<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let opt = Option::<String>::deserialize(deserializer)?;
+    Ok(normalize_profile_id(opt.as_deref()))
+}
+
 /// Legacy Room / Convex reminder row imported into deterministic events.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LegacyReminder {
     pub id: String,
     pub user_id: String,
+    #[serde(default = "default_profile_id", deserialize_with = "de_legacy_profile_id")]
+    pub profile_id: String,
     pub kind: ReminderKind,
     pub name: String,
     #[serde(default)]
@@ -576,6 +598,7 @@ impl From<Reminder> for LegacyReminder {
         Self {
             id: r.id,
             user_id: r.user_id,
+            profile_id: r.profile_id,
             kind: r.kind,
             name: r.name,
             rxcui: None,

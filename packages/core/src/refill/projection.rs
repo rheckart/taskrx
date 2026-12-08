@@ -49,6 +49,7 @@ pub enum RefillProjection {
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct SupplyNeed {
     pub reminder_id: String,
+    pub profile_id: String,
     pub name: String,
     pub dosage: Option<String>,
     pub occurrence_count: i64,
@@ -250,6 +251,7 @@ pub fn project_supply_needed(
             });
         needs.push(SupplyNeed {
             reminder_id: reminder.id.clone(),
+            profile_id: reminder.profile_id.clone(),
             name: reminder.name.clone(),
             dosage: reminder.dosage.clone(),
             occurrence_count: occurrences.len() as i64,
@@ -300,6 +302,7 @@ mod tests {
         Reminder {
             id: id.into(),
             user_id: "u1".into(),
+            profile_id: crate::domain::default_profile_id(),
             kind: ReminderKind::Medication,
             name: name.into(),
             dosage: Some("10mg".into()),
@@ -324,6 +327,7 @@ mod tests {
         ScheduledOccurrence {
             occurrence_id: format!("m1:{fire_at}"),
             reminder_id: "m1".into(),
+            profile_id: crate::domain::default_profile_id(),
             name: "Prednisone".into(),
             dosage: Some("10mg".into()),
             fire_at,

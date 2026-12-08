@@ -10,7 +10,8 @@ use jiff::tz::TimeZone;
 use regex::Regex;
 
 use crate::domain::{
-    DAYS_OF_MONTH, PhaseRule, Priority, Reminder, ReminderKind, ScheduleTimes, parse_civil_date,
+    DAYS_OF_MONTH, PhaseRule, Priority, Reminder, ReminderKind, ScheduleTimes, default_profile_id,
+    parse_civil_date,
 };
 
 pub mod schedule_grammar;
@@ -1052,6 +1053,7 @@ pub fn parse_reminder(input: &str, options: &ParseReminderOptions) -> ReminderPa
     let reminder = Reminder {
         id: options.id.clone(),
         user_id: options.user_id.clone(),
+        profile_id: default_profile_id(),
         kind: draft.kind,
         name: draft.name,
         dosage: draft.dosage,

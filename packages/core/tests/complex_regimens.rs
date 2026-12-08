@@ -2,8 +2,8 @@ use jiff::tz::TimeZone;
 use serde_json::json;
 use taskrx_core::domain::{
     InstanceStatus, OccurrenceOverride, PauseWindow, PhaseRule, Priority, Reminder, ReminderAction,
-    ReminderInstance, ReminderKind, ReminderPhase, ScheduleTimes, is_course_completed,
-    parse_civil_date, parse_schedule_times, reminder_actions, reminder_phase,
+    ReminderInstance, ReminderKind, ReminderPhase, ScheduleTimes, default_profile_id,
+    is_course_completed, parse_civil_date, parse_schedule_times, reminder_actions, reminder_phase,
     reminder_phase_in_zone, serialize_schedule_times,
 };
 use taskrx_core::ffi::{self, FfiReminderPhase, TaskRxCoreError};
@@ -45,6 +45,7 @@ fn med(
     Reminder {
         id: id.into(),
         user_id: "u1".into(),
+        profile_id: default_profile_id(),
         kind: ReminderKind::Medication,
         name: format!("Med-{id}"),
         dosage: Some("10mg".into()),
@@ -69,6 +70,7 @@ fn task(id: &str, schedule: ScheduleTimes) -> Reminder {
     Reminder {
         id: id.into(),
         user_id: "u1".into(),
+        profile_id: default_profile_id(),
         kind: ReminderKind::Task,
         name: format!("Task-{id}"),
         dosage: None,

@@ -6,7 +6,10 @@ use std::collections::{HashMap, HashSet};
 use jiff::tz::TimeZone;
 
 use crate::asneeded::as_needed_status;
-use crate::domain::{Reminder, ReminderKind, ScheduleTimes};
+use crate::domain::{
+    DEFAULT_PROFILE_ID, DEFAULT_PROFILE_NAME, Profile, Reminder, ReminderKind, ScheduleTimes,
+    normalize_profile_id,
+};
 use crate::schedule::{ScheduledOccurrence, select_medication_horizon, select_task_horizon};
 
 use super::tier::{Tier, tier_for};
@@ -102,6 +105,7 @@ pub struct NotificationSpec {
     pub title: String,
     pub body: String,
     pub reminder_id: String,
+    pub profile_id: String,
     pub scheduled_time: i64,
     pub snoozed: bool,
     pub as_needed: bool,
@@ -122,6 +126,7 @@ pub fn medication_spec(occurrence: &ScheduledOccurrence) -> NotificationSpec {
         title: occurrence.name.clone(),
         body: format!("Time to take{}", dosage_label(occurrence.dosage.as_deref())),
         reminder_id: occurrence.reminder_id.clone(),
+        profile_id: occurrence.profile_id.clone(),
         scheduled_time: occurrence.fire_at,
         snoozed: false,
         as_needed: false,
@@ -136,6 +141,7 @@ pub fn task_spec(occurrence: &ScheduledOccurrence) -> NotificationSpec {
         title: occurrence.name.clone(),
         body: "Time to do it".to_string(),
         reminder_id: occurrence.reminder_id.clone(),
+        profile_id: occurrence.profile_id.clone(),
         scheduled_time: occurrence.fire_at,
         snoozed: false,
         as_needed: false,
@@ -153,6 +159,7 @@ pub fn as_needed_ready_spec(reminder: &Reminder, ready_at: i64) -> NotificationS
             dosage_label(reminder.dosage.as_deref())
         ),
         reminder_id: reminder.id.clone(),
+        profile_id: reminder.profile_id.clone(),
         scheduled_time: ready_at,
         snoozed: false,
         as_needed: true,
@@ -178,10 +185,60 @@ pub fn snooze_spec(
         ),
         body: format!("Reminder snoozed for {minutes} minutes"),
         reminder_id: reminder.id.clone(),
+        profile_id: reminder.profile_id.clone(),
         scheduled_time,
         snoozed: true,
         as_needed: false,
     }
+}
+
+pub fn format_profile_title(title: &str, profile_name: Option<&str>) -> String {
+    match profile_name.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(name) => format!("[{name}] {title}"),
+        None => title.to_string(),
+    }
+}
+
+fn profile_label_for<'a>(profiles: &'a [Profile], profile_id: &str) -> Option<&'a str> {
+    if profiles.iter().filter(|p| p.active).count() <= 1 {
+        return None;
+    }
+    let pid = normalize_profile_id(Some(profile_id));
+    profiles
+        .iter()
+        .find(|p| p.id == pid)
+        .map(|p| p.name.as_str())
+        .or_else(|| (pid == DEFAULT_PROFILE_ID).then_some(DEFAULT_PROFILE_NAME))
+}
+
+pub fn snooze_spec_for_profiles(
+    reminder: &Reminder,
+    profiles: &[Profile],
+    scheduled_time: i64,
+    snooze_until: i64,
+    now: i64,
+) -> NotificationSpec {
+    let mut spec = snooze_spec(reminder, scheduled_time, snooze_until, now);
+    spec.title = format_profile_title(&spec.title, profile_label_for(profiles, &spec.profile_id));
+    spec
+}
+
+pub fn desired_notifications_for_profiles(
+    reminders: &[Reminder],
+    profiles: &[Profile],
+    now: i64,
+    tz: &TimeZone,
+    answered: &HashSet<(String, i64)>,
+    takings: &HashMap<String, Vec<i64>>,
+) -> Vec<NotificationSpec> {
+    let mut specs = desired_notifications(reminders, now, tz, answered, takings);
+    if profiles.iter().filter(|p| p.active).count() > 1 {
+        for spec in &mut specs {
+            spec.title =
+                format_profile_title(&spec.title, profile_label_for(profiles, &spec.profile_id));
+        }
+    }
+    specs
 }
 
 pub fn desired_notifications(

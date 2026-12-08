@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 use taskrx_core::batch::{BatchAction, batch_notification_id, batch_slots, batch_text};
-use taskrx_core::domain::{InstanceStatus, Reminder, ReminderKind};
+use taskrx_core::domain::{InstanceStatus, Reminder, ReminderKind, default_profile_id};
 use taskrx_core::sweep::{
     MissedVerdict, PlanMissedSweepInput, plan_missed_sweep, snooze_ran_out,
 };
@@ -38,6 +38,7 @@ pub fn row_from_json(v: &Value) -> Result<TimelineRow, String> {
     Ok(TimelineRow {
         reminder_id: opt_text(v, "reminderId").ok_or("a row with no reminderId")?,
         instance_id: opt_text(v, "instanceId"),
+        profile_id: opt_text(v, "profileId").unwrap_or_else(default_profile_id),
         name: opt_text(v, "name").ok_or("a row with no name")?,
         dosage: opt_text(v, "dosage"),
         kind: ReminderKind::from_wire(&opt_text(v, "kind").unwrap_or_default())
@@ -125,8 +126,8 @@ pub fn case(input: &Value) -> Outcome {
         }
         "batchSlots" => {
             let mut slots = batch_slots(&rows(input, "rows")?);
-            slots.sort_by_key(|(t, _)| *t);
-            Ok(json!(slots.iter().map(|(t, slot)| json!({ "scheduledTime": t, "rows": slot.iter().map(row_json).collect::<Vec<_>>() })).collect::<Vec<_>>()))
+            slots.sort_by_key(|s| s.scheduled_time);
+            Ok(json!(slots.iter().map(|slot| json!({ "scheduledTime": slot.scheduled_time, "rows": slot.rows.iter().map(row_json).collect::<Vec<_>>() })).collect::<Vec<_>>()))
         }
         "batchText" => {
             let names: Vec<String> = field(input, "names")?

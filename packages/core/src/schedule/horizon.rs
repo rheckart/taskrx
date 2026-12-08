@@ -26,6 +26,7 @@ fn select_horizon(
     candidates.sort_by(|a, b| {
         a.fire_at
             .cmp(&b.fire_at)
+            .then_with(|| a.profile_id.cmp(&b.profile_id))
             .then_with(|| a.reminder_id.cmp(&b.reminder_id))
     });
     candidates.truncate(max_total as usize);
@@ -33,7 +34,7 @@ fn select_horizon(
 }
 
 /// The medication Horizon: the next `max_total` occurrences across all active medication reminders,
-/// soonest first, ties broken by `reminder_id`.
+/// soonest first, ties broken by `(profile_id, reminder_id)`.
 pub fn select_medication_horizon(
     reminders: &[Reminder],
     from_ms: i64,
@@ -44,7 +45,7 @@ pub fn select_medication_horizon(
 }
 
 /// The task Horizon: the next `max_total` occurrences across all active task reminders,
-/// soonest first, ties broken by `reminder_id`.
+/// soonest first, ties broken by `(profile_id, reminder_id)`.
 pub fn select_task_horizon(
     reminders: &[Reminder],
     from_ms: i64,

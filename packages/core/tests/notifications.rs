@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use jiff::tz::TimeZone;
-use taskrx_core::domain::{Priority, Reminder, ReminderKind, ScheduleTimes};
+use taskrx_core::domain::{Priority, Reminder, ReminderKind, ScheduleTimes, default_profile_id};
 use taskrx_core::notifications::{
     ANDROID_ALARM_DISABLED, ANDROID_ALARM_ENABLED, ANDROID_ALARM_NOT_SUPPORTED, ArmedNotification,
     ChannelImportance, MAX_MEDICATION_TRIGGERS, MAX_TASK_TRIGGERS, MEDICATION_CHANNEL_ID,
@@ -37,6 +37,7 @@ fn make_reminder(id: &str, kind: ReminderKind, priority: Priority, schedule: Sch
     Reminder {
         id: id.into(),
         user_id: "u".into(),
+        profile_id: default_profile_id(),
         kind,
         name: format!("Name {id}"),
         dosage: None,
@@ -228,6 +229,7 @@ fn delivery_ids_specs_and_budgets() {
     let occ = ScheduledOccurrence {
         occurrence_id: "o".into(),
         reminder_id: "r1".into(),
+        profile_id: default_profile_id(),
         name: "Metformin".into(),
         dosage: Some("500mg".into()),
         fire_at: 1000,
@@ -318,6 +320,7 @@ fn reschedule_diff_rearm_and_tap_routing() {
         title: "t".into(),
         body: "b".into(),
         reminder_id: "r".into(),
+        profile_id: default_profile_id(),
         scheduled_time: 1,
         snoozed: false,
         as_needed: false,

@@ -2,8 +2,9 @@ use jiff::tz::TimeZone;
 use serde_json::json;
 use taskrx_core::domain::{
     InstanceStatus, MoveRefusal, NotificationType, OccurrenceOverride, PauseWindow, Priority,
-    Reminder, ReminderInstance, ReminderKind, ScheduleTimes, SourceKind, instance_transition_problem,
-    normalize_source_value, parse_notice_terms, parse_schedule_times, serialize_schedule_times,
+    Reminder, ReminderInstance, ReminderKind, ScheduleTimes, SourceKind, default_profile_id,
+    instance_transition_problem, normalize_source_value, parse_notice_terms, parse_schedule_times,
+    serialize_schedule_times,
 };
 use taskrx_core::notices::{
     MAX_NOTICE_SENTENCES, ProposalRefusal, SharedMoment, kept_notice_sentence, notice_sentences,
@@ -40,6 +41,7 @@ fn task_rem(
     Reminder {
         id: "task-1".into(),
         user_id: "u".into(),
+        profile_id: default_profile_id(),
         kind,
         name: "Call pharmacy".into(),
         dosage: None,

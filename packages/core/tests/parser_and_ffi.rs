@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use taskrx_core::domain::{
-    InstanceStatus, Priority, Reminder, ReminderKind, ScheduleTimes, SourceKind,
+    InstanceStatus, Priority, Reminder, ReminderKind, ScheduleTimes, SourceKind, default_profile_id,
 };
 use taskrx_core::ffi::{self, FfiIdGenerator, FfiReadDate, TaskRxCoreError};
 use taskrx_core::notifications::{PermissionGateInput, PermissionSnapshot, PermissionStatus};
@@ -144,6 +144,7 @@ fn ffi_entrypoints_round_trip_cleanly() {
     let med = Reminder {
         id: "med-1".into(),
         user_id: "u".into(),
+        profile_id: default_profile_id(),
         kind: ReminderKind::Medication,
         name: "Atorvastatin".into(),
         dosage: None,
@@ -221,6 +222,7 @@ fn ffi_entrypoints_round_trip_cleanly() {
     let task = Reminder {
         id: "t1".into(),
         user_id: "u".into(),
+        profile_id: default_profile_id(),
         kind: ReminderKind::Task,
         name: "Task".into(),
         dosage: None,

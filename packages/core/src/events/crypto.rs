@@ -379,6 +379,8 @@ const KNOWN_DOMAIN_EVENT_TYPES: &[&str] = &[
     "watchedSourceUpserted",
     "watchedSourceDeleted",
     "localUserAdopted",
+    "profileUpserted",
+    "profileArchived",
 ];
 
 const KNOWN_SCHEDULE_TYPES: &[&str] = &[

@@ -35,6 +35,7 @@ const LATEST_LOOKBACK_DAYS: i64 = 730;
 pub struct ScheduledOccurrence {
     pub occurrence_id: String,
     pub reminder_id: String,
+    pub profile_id: String,
     pub name: String,
     pub dosage: Option<String>,
     pub fire_at: i64,
@@ -124,6 +125,7 @@ fn occurrence_at_with_units(
     ScheduledOccurrence {
         occurrence_id: format!("{}:{fire_at}", source.id),
         reminder_id: source.id.clone(),
+        profile_id: source.profile_id.clone(),
         name: source.name.clone(),
         dosage: source.dosage.clone(),
         fire_at,
@@ -1320,6 +1322,7 @@ mod tests {
         Reminder {
             id: "rem-1".into(),
             user_id: "u1".into(),
+            profile_id: crate::domain::default_profile_id(),
             kind,
             name: "Sample".into(),
             dosage: Some("10mg".into()),

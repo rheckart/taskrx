@@ -1,13 +1,15 @@
 //! Adherence calculation and period bounds (medication-only).
 //! Kotlin: `core/adherence/Calculator.kt`, `core/adherence/Period.kt`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use jiff::ToSpan;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 
-use crate::domain::{InstanceStatus, ReminderInstance, ReminderKind};
+use crate::domain::{
+    InstanceStatus, Reminder, ReminderInstance, ReminderKind, normalize_profile_id,
+};
 use crate::time::{local_date, local_day_bounds};
 
 /// How many local calendar days Adherence covers, the day holding `now` included.
@@ -152,4 +154,27 @@ pub fn compute_adherence(
         total,
         daily,
     }
+}
+
+/// Adherence over `[from_ms, to_ms]` scoped to one `profile_id` via parent [`Reminder::profile_id`].
+pub fn compute_adherence_for_profile(
+    reminders: &[Reminder],
+    instances: &[ReminderInstance],
+    profile_id: &str,
+    from_ms: i64,
+    to_ms: i64,
+    tz: &TimeZone,
+) -> AdherenceStats {
+    let target_profile = normalize_profile_id(Some(profile_id));
+    let allowed_reminders: HashSet<&str> = reminders
+        .iter()
+        .filter(|r| normalize_profile_id(Some(&r.profile_id)) == target_profile)
+        .map(|r| r.id.as_str())
+        .collect();
+    let filtered: Vec<ReminderInstance> = instances
+        .iter()
+        .filter(|i| allowed_reminders.contains(i.reminder_id.as_str()))
+        .cloned()
+        .collect();
+    compute_adherence(&filtered, from_ms, to_ms, tz)
 }
