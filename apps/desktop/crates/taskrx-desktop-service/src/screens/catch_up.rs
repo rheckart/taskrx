@@ -105,6 +105,7 @@ mod tests {
             schedule: ScheduleTimes::Daily {
                 times: vec!["09:00".into()],
             },
+            timezone_policy: taskrx_core::domain::TimezonePolicy::default(),
             priority: Priority::Normal,
             tags: Vec::new(),
             pills_remaining: None,

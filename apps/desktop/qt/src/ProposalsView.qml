@@ -11,7 +11,15 @@ ColumnLayout {
 
     Label {
         Layout.fillWidth: true
-        text: "Messages your watched senders sent. Nothing changes until you choose."
+        text: "External notices"
+        font.pixelSize: 14
+        font.bold: true
+        color: theme.foreground
+    }
+
+    Label {
+        Layout.fillWidth: true
+        text: "Messages your watched senders sent. External notices never move medications; nothing changes until you choose."
         font.pixelSize: 12
         color: theme.textSecondary
         wrapMode: Text.Wrap
@@ -126,6 +134,152 @@ ColumnLayout {
                         type: "proposal_dismiss",
                         notice_id: noticeItem.id
                     })
+                }
+            }
+        }
+    }
+
+    // Clearly separated user-authored Anchored Plan Proposals (ADR 0024)
+    ColumnLayout {
+        objectName: "planProposalsSection"
+        Layout.fillWidth: true
+        Layout.topMargin: 12
+        spacing: 8
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+
+            Label {
+                Layout.fillWidth: true
+                text: "Anchored plan proposals"
+                font.pixelSize: 14
+                font.bold: true
+                color: theme.foreground
+            }
+
+            StyledButton {
+                objectName: "managePlansFromProposalsButton"
+                compact: true
+                text: "Manage plans"
+                onClicked: bridge.dispatch({ type: "toggle_plans_panel", open: true })
+            }
+        }
+
+        Label {
+            Layout.fillWidth: true
+            text: "Proposals generated from your own anchored Plans. Nothing changes until you explicitly approve."
+            font.pixelSize: 12
+            color: theme.textSecondary
+            wrapMode: Text.Wrap
+        }
+
+        Label {
+            objectName: "planProposalsEmpty"
+            visible: (root.proposals.plan_proposals || []).length === 0
+            text: "No plan proposals waiting."
+            font.pixelSize: 13
+            color: theme.textSecondary
+        }
+
+        Repeater {
+            model: root.proposals.plan_proposals || []
+            delegate: CardRow {
+                required property var modelData
+                readonly property var planGroup: modelData
+                objectName: "planProposalGroupCard_" + (planGroup.plan_id || "")
+                highlighted: true
+                Layout.fillWidth: true
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: planGroup.plan_name || ""
+                        font.pixelSize: 15
+                        font.bold: true
+                        color: theme.foreground
+                        elide: Text.ElideRight
+                    }
+
+                    Label {
+                        text: planGroup.anchor_text ? ("Anchor T0: " + planGroup.anchor_text) : ""
+                        font.pixelSize: 12
+                        color: theme.textSecondary
+                    }
+                }
+
+                Repeater {
+                    model: planGroup.proposals || []
+                    delegate: RowLayout {
+                        required property var modelData
+                        visible: !modelData.dismissed
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        Label {
+                            Layout.fillWidth: true
+                            text: modelData.line || ""
+                            font.pixelSize: 13
+                            color: modelData.applies ? theme.foreground : theme.textSecondary
+                            wrapMode: Text.Wrap
+                        }
+
+                        StyledButton {
+                            objectName: "proposalsApproveStep_" + (planGroup.plan_id || "") + "_" + (modelData.step_id || "")
+                            visible: !!modelData.applies
+                            compact: true
+                            primary: true
+                            text: "Approve"
+                            onClicked: bridge.dispatch({
+                                type: "approve_plan_proposal",
+                                plan_id: planGroup.plan_id,
+                                step_id: modelData.step_id
+                            })
+                        }
+
+                        StyledButton {
+                            objectName: "proposalsDismissStep_" + (planGroup.plan_id || "") + "_" + (modelData.step_id || "")
+                            visible: !!modelData.applies
+                            compact: true
+                            text: "Dismiss"
+                            onClicked: bridge.dispatch({
+                                type: "dismiss_plan_proposal",
+                                plan_id: planGroup.plan_id,
+                                step_id: modelData.step_id
+                            })
+                        }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Item { Layout.fillWidth: true }
+
+                    StyledButton {
+                        objectName: "proposalsApproveAll_" + (planGroup.plan_id || "")
+                        visible: (planGroup.applicable_count || 0) > 1
+                        primary: true
+                        text: "Approve all"
+                        onClicked: bridge.dispatch({
+                            type: "approve_plan_proposal",
+                            plan_id: planGroup.plan_id
+                        })
+                    }
+
+                    StyledButton {
+                        objectName: "proposalsDismissAll_" + (planGroup.plan_id || "")
+                        visible: (planGroup.applicable_count || 0) > 0
+                        text: "Dismiss all"
+                        onClicked: bridge.dispatch({
+                            type: "dismiss_plan_proposal",
+                            plan_id: planGroup.plan_id
+                        })
+                    }
                 }
             }
         }

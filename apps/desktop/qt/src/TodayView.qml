@@ -32,6 +32,17 @@ ColumnLayout {
         root.rescheduleRequested(row)
     }
 
+    function rowInSlot(slot, row) {
+        if (!slot || !row || !slot.rows)
+            return false
+        for (let k = 0; k < slot.rows.length; k++) {
+            const r = slot.rows[k]
+            if (r && r.reminder_id === row.reminder_id && r.scheduled_time_ms === row.scheduled_time_ms)
+                return true
+        }
+        return false
+    }
+
     function batchSlotBeforeRow(idx) {
         const meds = root.today.medications || []
         const slots = root.today.batch_slots || []
@@ -40,15 +51,36 @@ ColumnLayout {
         const row = meds[idx]
         if (!row || !row.answerable)
             return null
-        for (let i = 0; i < idx; i++) {
-            if (meds[i] && meds[i].answerable && meds[i].scheduled_time_ms === row.scheduled_time_ms)
-                return null
-        }
+        let matchedSlot = null
         for (let j = 0; j < slots.length; j++) {
-            if (slots[j] && slots[j].scheduled_time_ms === row.scheduled_time_ms)
-                return slots[j]
+            if (rowInSlot(slots[j], row)) {
+                matchedSlot = slots[j]
+                break
+            }
         }
-        return null
+        if (!matchedSlot) {
+            for (let j = 0; j < slots.length; j++) {
+                const s = slots[j]
+                if (s && (!s.rows || s.rows.length === 0) && s.scheduled_time_ms === row.scheduled_time_ms) {
+                    matchedSlot = s
+                    break
+                }
+            }
+        }
+        if (!matchedSlot)
+            return null
+        const hasExplicitRows = !!(matchedSlot.rows && matchedSlot.rows.length > 0)
+        for (let i = 0; i < idx; i++) {
+            if (meds[i] && meds[i].answerable) {
+                if (hasExplicitRows) {
+                    if (rowInSlot(matchedSlot, meds[i]))
+                        return null
+                } else if (meds[i].scheduled_time_ms === row.scheduled_time_ms) {
+                    return null
+                }
+            }
+        }
+        return matchedSlot
     }
 
     function asNeededSummary() {
@@ -211,6 +243,7 @@ ColumnLayout {
                                 bridge.dispatch({
                                     type: "batch_answer",
                                     scheduled_time_ms: slotHeader.scheduled_time_ms,
+                                    batch_group: slotHeader.batch_group || null,
                                     action: "take"
                                 })
                             }
@@ -223,6 +256,7 @@ ColumnLayout {
                                 bridge.dispatch({
                                     type: "batch_answer",
                                     scheduled_time_ms: slotHeader.scheduled_time_ms,
+                                    batch_group: slotHeader.batch_group || null,
                                     action: "snooze"
                                 })
                             }
@@ -235,6 +269,7 @@ ColumnLayout {
                                 bridge.dispatch({
                                     type: "batch_answer",
                                     scheduled_time_ms: slotHeader.scheduled_time_ms,
+                                    batch_group: slotHeader.batch_group || null,
                                     action: "skip"
                                 })
                             }
@@ -309,6 +344,24 @@ ColumnLayout {
                                 font.bold: medRow.status === "completed"
                                 color: medRow.status === "completed" ? theme.success : theme.accent
                                 elide: Text.ElideRight
+                            }
+                            Label {
+                                objectName: "rowTimezoneChip"
+                                visible: !!(medRow.timezone_label && medRow.timezone_label.length > 0)
+                                Layout.fillWidth: true
+                                text: medRow.timezone_label ? ("Fixed TZ: " + medRow.timezone_label) : ""
+                                font.pixelSize: 11
+                                color: theme.accent
+                                elide: Text.ElideRight
+                            }
+                            Label {
+                                objectName: "rowSpacingWait"
+                                visible: !!(medRow.spacing_wait_text && medRow.spacing_wait_text.length > 0)
+                                Layout.fillWidth: true
+                                text: medRow.spacing_wait_text || ""
+                                font.pixelSize: 12
+                                color: theme.warning
+                                wrapMode: Text.Wrap
                             }
                         }
 
@@ -709,6 +762,24 @@ ColumnLayout {
                         font.pixelSize: 12
                         color: theme.textSecondary
                         elide: Text.ElideRight
+                    }
+                    Label {
+                        objectName: "rowTimezoneChip"
+                        visible: !!(modelData.timezone_label && modelData.timezone_label.length > 0)
+                        Layout.fillWidth: true
+                        text: modelData.timezone_label ? ("Fixed TZ: " + modelData.timezone_label) : ""
+                        font.pixelSize: 11
+                        color: theme.accent
+                        elide: Text.ElideRight
+                    }
+                    Label {
+                        objectName: "rowSpacingWait"
+                        visible: !!(modelData.spacing_wait_text && modelData.spacing_wait_text.length > 0)
+                        Layout.fillWidth: true
+                        text: modelData.spacing_wait_text || ""
+                        font.pixelSize: 12
+                        color: theme.warning
+                        wrapMode: Text.Wrap
                     }
                 }
 

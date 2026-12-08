@@ -22,8 +22,13 @@ ApplicationWindow {
     readonly property var snap: bridge.state || ({})
     readonly property var badges: snap.badges || ({})
     readonly property var profiles: snap.profiles || ({})
+    readonly property var spacingRules: snap.spacing_rules || ({})
+    readonly property var plans: snap.plans || ({})
     readonly property bool multiProfile: !!(profiles.multi_profile)
     readonly property bool profilesOpen: !!(profiles.panel_open)
+    readonly property bool spacingRulesOpen: !!(spacingRules.open)
+    readonly property bool plansOpen: !!(plans.open)
+    readonly property bool anyModalOpen: helpOverlay.opened || recoveryDialog.opened || profilesDialog.opened || spacingRulesDialog.opened || plansDialog.opened
     readonly property bool signedIn: bridge.phase === "signed_in"
     readonly property bool typing: win.activeFocusItem !== null
                                    && (win.activeFocusItem instanceof TextInput
@@ -36,6 +41,20 @@ ApplicationWindow {
             profilesDialog.close()
     }
 
+    onSpacingRulesOpenChanged: {
+        if (spacingRulesOpen && !spacingRulesDialog.opened)
+            spacingRulesDialog.open()
+        else if (!spacingRulesOpen && spacingRulesDialog.opened)
+            spacingRulesDialog.close()
+    }
+
+    onPlansOpenChanged: {
+        if (plansOpen && !plansDialog.opened)
+            plansDialog.open()
+        else if (!plansOpen && plansDialog.opened)
+            plansDialog.close()
+    }
+
     function counted(label, count) {
         return count > 0 ? (label + " " + count) : label
     }
@@ -45,15 +64,15 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+R"; onActivated: { theme.refresh(); bridge.tick() } }
     Shortcut { sequence: "F1"; onActivated: helpOverlay.opened ? helpOverlay.close() : helpOverlay.open() }
     Shortcut { sequence: "?"; enabled: !win.typing; onActivated: helpOverlay.opened ? helpOverlay.close() : helpOverlay.open() }
-    Shortcut { sequence: "1"; enabled: win.signedIn && !win.typing && !helpOverlay.opened && !recoveryDialog.opened && !profilesDialog.opened; onActivated: bridge.switchScreen("today") }
-    Shortcut { sequence: "2"; enabled: win.signedIn && !win.typing && !helpOverlay.opened && !recoveryDialog.opened && !profilesDialog.opened; onActivated: bridge.switchScreen("catch_up") }
-    Shortcut { sequence: "3"; enabled: win.signedIn && !win.typing && !helpOverlay.opened && !recoveryDialog.opened && !profilesDialog.opened; onActivated: bridge.switchScreen("backlog") }
-    Shortcut { sequence: "4"; enabled: win.signedIn && !win.typing && !helpOverlay.opened && !recoveryDialog.opened && !profilesDialog.opened; onActivated: bridge.switchScreen("proposals") }
-    Shortcut { sequence: "5"; enabled: win.signedIn && !win.typing && !helpOverlay.opened && !recoveryDialog.opened && !profilesDialog.opened; onActivated: bridge.switchScreen("reminders") }
-    Shortcut { sequence: "6"; enabled: win.signedIn && !win.typing && !helpOverlay.opened && !recoveryDialog.opened && !profilesDialog.opened; onActivated: bridge.switchScreen("add") }
+    Shortcut { sequence: "1"; enabled: win.signedIn && !win.typing && !win.anyModalOpen; onActivated: bridge.switchScreen("today") }
+    Shortcut { sequence: "2"; enabled: win.signedIn && !win.typing && !win.anyModalOpen; onActivated: bridge.switchScreen("catch_up") }
+    Shortcut { sequence: "3"; enabled: win.signedIn && !win.typing && !win.anyModalOpen; onActivated: bridge.switchScreen("backlog") }
+    Shortcut { sequence: "4"; enabled: win.signedIn && !win.typing && !win.anyModalOpen; onActivated: bridge.switchScreen("proposals") }
+    Shortcut { sequence: "5"; enabled: win.signedIn && !win.typing && !win.anyModalOpen; onActivated: bridge.switchScreen("reminders") }
+    Shortcut { sequence: "6"; enabled: win.signedIn && !win.typing && !win.anyModalOpen; onActivated: bridge.switchScreen("add") }
     Shortcut {
         sequence: "Escape"
-        enabled: !helpOverlay.opened && !rescheduleDialog.opened && !recoveryDialog.opened && !profilesDialog.opened
+        enabled: !win.anyModalOpen && !rescheduleDialog.opened
                  && (win.typing
                      || (bridge.screen === "backlog" && !!(win.snap.backlog && win.snap.backlog.timing))
                      || (bridge.screen === "reminders" && !!(win.snap.reminders && win.snap.reminders.editing)))
@@ -368,6 +387,8 @@ ApplicationWindow {
                             visible: bridge.screen === "reminders"
                             Layout.fillWidth: true
                             reminders: win.snap.reminders || ({})
+                            spacingRules: win.spacingRules
+                            plans: win.plans
                             multiProfile: win.multiProfile
                             connected: bridge.connected
                         }
@@ -433,6 +454,18 @@ ApplicationWindow {
         id: profilesDialog
         rightToLeft: win.rightToLeft
         profiles: win.profiles
+    }
+
+    SpacingRulesDialog {
+        id: spacingRulesDialog
+        rightToLeft: win.rightToLeft
+        spacingRules: win.spacingRules
+    }
+
+    PlansDialog {
+        id: plansDialog
+        rightToLeft: win.rightToLeft
+        plans: win.plans
     }
 
     Popup {

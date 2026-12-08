@@ -1,40 +1,48 @@
 //! The Companion's state: projected local encrypted `EventStore` data, offline-first writes,
 //! and Relay auth/sync status.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
 use jiff::tz::TimeZone;
-use taskrx_core::batch::{BatchAction, batch_slots};
+use jiff::{Timestamp, ToSpan};
+use taskrx_core::batch::{BatchAction, batch_slots_with_spacing};
 use taskrx_core::domain::{
-    DEFAULT_PROFILE_ID, InstanceStatus, NoticeResolution, OccurrenceOverride, Priority,
-    ReminderAction, ReminderKind, ScheduleTimes, default_profile_id, normalize_profile_id,
-    with_override,
+    DEFAULT_PROFILE_ID, InstanceStatus, NoticeResolution, OccurrenceOverride, PlanStep,
+    PlanStepAction, PlanStepOffset, Priority, ReminderAction, ReminderKind, ScheduleTimes,
+    TimezonePolicy, default_profile_id, normalize_profile_id, parse_civil_date, with_override,
 };
 use taskrx_core::events::{DomainEvent, MasterKey, PatchField};
 use taskrx_core::parser::{
     PhraseReading, ReminderDraft, is_savable_draft, read_phrase, with_kind, with_name,
 };
+use taskrx_core::plan::PlanProposal;
 use taskrx_core::snooze::{snooze_minutes_or_default, snooze_until};
 use taskrx_core::sweep::GRACE_PERIOD_MS;
 use taskrx_core::tasks::{
     TaskRescheduleOutcome, TaskReschedulePlan, TaskRescheduleRefusal, plan_task_reschedule,
 };
+use taskrx_core::time::{instant_at, local_date, resolve_zone};
 use taskrx_core::timeline::TimelineRow;
 use taskrx_desktop_service::connection::Event;
 use taskrx_desktop_service::data::Data;
 use taskrx_desktop_service::screens::backlog::{RECORD_AGAIN_MS, just_recorded, last_record};
 use taskrx_desktop_service::screens::catch_up::catch_up;
-use taskrx_desktop_service::screens::proposals::{apply_patch, proposals};
+use taskrx_desktop_service::screens::proposals::{
+    apply_patch, plan_proposals_for_plan, proposals,
+};
 use taskrx_desktop_service::screens::timing::{
-    TimingForm, TimingKind, form_for, form_from_schedule, read_form,
+    TimingForm, TimingKind, form_for, form_from_schedule, read_clock, read_date, read_form,
 };
 use taskrx_desktop_service::screens::today::{Row, Today, TodayInput, today};
 use taskrx_desktop_service::writes::{
-    Answer, Moment, NewReminder, Refusal, ReminderPatch, WriteAction, answer_events,
-    archive_profile_events, notice_resolve_events, reminder_action_patch, reminder_create_events,
-    reminder_patch_events, take_back_record_events, upsert_profile_events,
+    Answer, Moment, NewReminder, Refusal, ReminderPatch, UpsertPlanInput, UpsertSpacingRuleInput,
+    WriteAction, answer_events, apply_plan_proposals_action, archive_profile_events,
+    delete_plan_events, delete_spacing_rule_events, notice_resolve_events, reminder_action_patch,
+    reminder_create_events, reminder_patch_events, shift_plan_anchor_events,
+    take_back_record_events, upsert_plan_events, upsert_profile_events,
+    upsert_spacing_rule_events,
 };
 
 use crate::host::Backend;
@@ -132,6 +140,8 @@ pub struct Adding {
     pub dosage: String,
     pub instructions: String,
     pub schedule: TimingForm,
+    pub timezone_fixed: bool,
+    pub timezone_zone_id: String,
 }
 
 impl Adding {
@@ -145,7 +155,19 @@ impl Adding {
             dosage: String::new(),
             instructions: String::new(),
             schedule: form_for(TimingKind::Daily, now, zone),
+            timezone_fixed: false,
+            timezone_zone_id: String::new(),
         }
+    }
+
+    pub fn resolved_timezone_policy(&self) -> Option<TimezonePolicy> {
+        if !self.timezone_fixed {
+            return Some(TimezonePolicy::FollowLocalClock);
+        }
+        let trimmed = self.timezone_zone_id.trim();
+        resolve_zone(trimmed).map(|_| TimezonePolicy::FixedZone {
+            zone_id: trimmed.to_string(),
+        })
     }
 }
 
@@ -168,6 +190,180 @@ pub struct EditingReminder {
     pub dosage: String,
     pub instructions: String,
     pub schedule: TimingForm,
+    pub timezone_fixed: bool,
+    pub timezone_zone_id: String,
+}
+
+impl EditingReminder {
+    pub fn resolved_timezone_policy(&self) -> Option<TimezonePolicy> {
+        if !self.timezone_fixed {
+            return Some(TimezonePolicy::FollowLocalClock);
+        }
+        let trimmed = self.timezone_zone_id.trim();
+        resolve_zone(trimmed).map(|_| TimezonePolicy::FixedZone {
+            zone_id: trimmed.to_string(),
+        })
+    }
+}
+
+/// Draft form for creating or editing a user-declared profile-scoped `SpacingRule` (ADR 0024).
+#[derive(Debug, Clone)]
+pub struct SpacingRuleDraft {
+    pub rule_id: Option<String>,
+    pub reminder_a_id: String,
+    pub reminder_b_id: String,
+    pub min_gap_minutes: String,
+    pub label: String,
+    pub active: bool,
+    pub error: Option<String>,
+}
+
+impl SpacingRuleDraft {
+    pub fn new() -> Self {
+        Self {
+            rule_id: None,
+            reminder_a_id: String::new(),
+            reminder_b_id: String::new(),
+            min_gap_minutes: "240".to_string(),
+            label: String::new(),
+            active: true,
+            error: None,
+        }
+    }
+
+    pub fn parsed_gap_minutes(&self) -> Option<i32> {
+        self.min_gap_minutes
+            .trim()
+            .parse::<i32>()
+            .ok()
+            .filter(|&m| m > 0)
+    }
+}
+
+impl Default for SpacingRuleDraft {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlanOffsetMode {
+    CivilDayTime,
+    MinutesFromAnchor,
+}
+
+impl PlanOffsetMode {
+    pub fn wire(self) -> &'static str {
+        match self {
+            Self::CivilDayTime => "civil_day_time",
+            Self::MinutesFromAnchor => "minutes_from_anchor",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct PlanStepDraft {
+    pub id: String,
+    pub reminder_id: String,
+    pub offset_mode: PlanOffsetMode,
+    pub offset_days: String,
+    pub time: String,
+    pub offset_minutes: String,
+    pub action: PlanStepAction,
+    pub label: String,
+}
+
+impl PlanStepDraft {
+    pub fn new_default(index: usize) -> Self {
+        Self {
+            id: format!("step-{}", index + 1),
+            reminder_id: String::new(),
+            offset_mode: PlanOffsetMode::CivilDayTime,
+            offset_days: "-1".to_string(),
+            time: "18:00".to_string(),
+            offset_minutes: "-60".to_string(),
+            action: PlanStepAction::UpdateSchedule,
+            label: String::new(),
+        }
+    }
+
+    pub fn to_step(&self, index: usize) -> Result<PlanStep, String> {
+        let id = if self.id.trim().is_empty() {
+            format!("step-{}", index + 1)
+        } else {
+            self.id.trim().to_string()
+        };
+        let reminder_id = self.reminder_id.trim().to_string();
+        if reminder_id.is_empty() {
+            return Err(format!("Step {} needs a reminder", index + 1));
+        }
+        let offset = match self.offset_mode {
+            PlanOffsetMode::CivilDayTime => {
+                let offset_days = self
+                    .offset_days
+                    .trim()
+                    .parse::<i32>()
+                    .map_err(|_| format!("Step {} day offset must be a whole number", index + 1))?;
+                let time = read_clock(&self.time)
+                    .ok_or_else(|| format!("Step {} time must be HH:MM (e.g. 18:00)", index + 1))?;
+                PlanStepOffset::CivilDayTime { offset_days, time }
+            }
+            PlanOffsetMode::MinutesFromAnchor => {
+                let offset_minutes = self.offset_minutes.trim().parse::<i64>().map_err(|_| {
+                    format!("Step {} minute offset must be a whole number", index + 1)
+                })?;
+                PlanStepOffset::MinutesFromAnchor { offset_minutes }
+            }
+        };
+        let label = {
+            let trimmed = self.label.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        };
+        Ok(PlanStep {
+            id,
+            reminder_id,
+            offset,
+            action: self.action,
+            label,
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct PlanDraft {
+    pub plan_id: Option<String>,
+    pub name: String,
+    pub anchor_date: String,
+    pub anchor_time: String,
+    pub steps: Vec<PlanStepDraft>,
+    pub error: Option<String>,
+}
+
+impl PlanDraft {
+    pub fn new_at(now: i64, zone: &TimeZone) -> Self {
+        let tomorrow = local_date(now, zone)
+            .checked_add(1.days())
+            .unwrap_or_else(|_| local_date(now, zone));
+        Self {
+            plan_id: None,
+            name: String::new(),
+            anchor_date: format!(
+                "{:04}-{:02}-{:02}",
+                tomorrow.year(),
+                tomorrow.month(),
+                tomorrow.day()
+            ),
+            anchor_time: "09:00".to_string(),
+            steps: vec![PlanStepDraft::new_default(0)],
+            error: None,
+        }
+    }
+}
+
+impl Default for PlanDraft {
+    fn default() -> Self {
+        Self::new_at(Timestamp::now().as_millisecond(), &TimeZone::system())
+    }
 }
 
 /// "Give it a time" on a Backlog item: which item, and the picker's fields as typed.
@@ -256,6 +452,12 @@ pub struct UiState {
     pub profiles_panel_open: bool,
     pub profile_draft: String,
     pub profile_error: Option<String>,
+    pub spacing_rules_panel_open: bool,
+    pub spacing_rule_draft: SpacingRuleDraft,
+    pub plans_panel_open: bool,
+    pub plan_draft: PlanDraft,
+    /// Dismissed `(plan_id, plan_updated_at, step_id)` entries so fresh anchor shifts resurface.
+    pub dismissed_plan_proposals: HashSet<(String, i64, String)>,
     pub reminders_tab: ReminderKind,
     pub reminders_med_filter: RemindersFilter,
     pub reminders_task_filter: RemindersFilter,
@@ -318,6 +520,11 @@ impl UiState {
             profiles_panel_open: false,
             profile_draft: String::new(),
             profile_error: None,
+            spacing_rules_panel_open: false,
+            spacing_rule_draft: SpacingRuleDraft::new(),
+            plans_panel_open: false,
+            plan_draft: PlanDraft::default(),
+            dismissed_plan_proposals: HashSet::new(),
             reminders_tab: ReminderKind::Medication,
             reminders_med_filter: RemindersFilter::All,
             reminders_task_filter: RemindersFilter::Recurring,
@@ -370,6 +577,8 @@ impl UiState {
         self.confirm_again = None;
         self.bulk_undo = None;
         self.kind = None;
+        self.spacing_rule_draft = SpacingRuleDraft::new();
+        self.plan_draft = PlanDraft::new_at(self.now(), &self.zone);
     }
 
     fn reconcile_active_profile(&mut self) {
@@ -566,6 +775,11 @@ impl UiState {
         self.profiles_panel_open = false;
         self.profile_draft.clear();
         self.profile_error = None;
+        self.spacing_rules_panel_open = false;
+        self.spacing_rule_draft = SpacingRuleDraft::new();
+        self.plans_panel_open = false;
+        self.plan_draft = PlanDraft::new_at(self.now(), &self.zone);
+        self.dismissed_plan_proposals.clear();
         self.screen = Screen::Today;
     }
 
@@ -761,24 +975,39 @@ impl UiState {
         let _ = self.send_moment(&moment, answer, done);
     }
 
-    /// Answers all answerable medication rows sharing `scheduled_time_ms` as one offline-first batch.
-    pub fn answer_batch_slot(&mut self, scheduled_time_ms: i64, action: BatchAction) {
+    /// Answers all answerable medication rows sharing `(scheduled_time_ms, batch_group)` as one
+    /// offline-first batch, respecting active `SpacingRule` splits (ADR 0024).
+    pub fn answer_batch_slot(
+        &mut self,
+        scheduled_time_ms: i64,
+        batch_group: Option<String>,
+        action: BatchAction,
+    ) {
         let Some(today) = self.today() else {
             self.say("Not signed in", true);
             return;
         };
-        let med_rows: Vec<TimelineRow> = today.medications.iter().map(|r| r.row.clone()).collect();
-        let Some(slot) = batch_slots(&med_rows)
-            .into_iter()
-            .find(|slot| slot.scheduled_time == scheduled_time_ms)
-        else {
-            return;
-        };
-        let rows = slot.rows;
         let (Some(data), Some(user)) = (self.data.as_ref(), self.user_id()) else {
             self.say("Not signed in", true);
             return;
         };
+        let profile_id = self.resolved_active_profile_id();
+        let spacing_rules = data.active_spacing_rules_for_profile(&profile_id);
+        let target_group = batch_group
+            .as_deref()
+            .map(str::trim)
+            .filter(|g| !g.is_empty())
+            .map(str::to_string);
+        let med_rows: Vec<TimelineRow> = today.medications.iter().map(|r| r.row.clone()).collect();
+        let Some(slot) = batch_slots_with_spacing(&med_rows, &spacing_rules)
+            .into_iter()
+            .find(|slot| {
+                slot.scheduled_time == scheduled_time_ms && slot.batch_group == target_group
+            })
+        else {
+            return;
+        };
+        let rows = slot.rows;
         let now = self.now();
         let snooze = self.snooze_until();
         let mut writes = Vec::with_capacity(rows.len());
@@ -1442,6 +1671,10 @@ impl UiState {
             return;
         };
         let schedule = form_from_schedule(&reminder.schedule, now, &self.zone);
+        let (timezone_fixed, timezone_zone_id) = match &reminder.timezone_policy {
+            TimezonePolicy::FollowLocalClock => (false, String::new()),
+            TimezonePolicy::FixedZone { zone_id } => (true, zone_id.clone()),
+        };
         self.editing = Some(EditingReminder {
             reminder_id: reminder.id,
             profile_id: reminder.profile_id,
@@ -1450,7 +1683,30 @@ impl UiState {
             dosage: reminder.dosage.unwrap_or_default(),
             instructions: reminder.instructions.unwrap_or_default(),
             schedule,
+            timezone_fixed,
+            timezone_zone_id,
         });
+    }
+
+    pub fn set_add_timezone_policy(&mut self, fixed: bool, zone_id: Option<String>) {
+        self.adding.timezone_fixed = fixed;
+        if let Some(z) = zone_id {
+            self.adding.timezone_zone_id = z;
+        } else if fixed && self.adding.timezone_zone_id.trim().is_empty() {
+            self.adding.timezone_zone_id = self.zone.iana_name().unwrap_or("UTC").to_string();
+        }
+    }
+
+    pub fn set_edit_timezone_policy(&mut self, fixed: bool, zone_id: Option<String>) {
+        let default_zone = self.zone.iana_name().unwrap_or("UTC").to_string();
+        if let Some(edit) = self.editing.as_mut() {
+            edit.timezone_fixed = fixed;
+            if let Some(z) = zone_id {
+                edit.timezone_zone_id = z;
+            } else if fixed && edit.timezone_zone_id.trim().is_empty() {
+                edit.timezone_zone_id = default_zone;
+            }
+        }
     }
 
     pub fn set_edit_schedule_kind(&mut self, kind: TimingKind) {
@@ -1473,6 +1729,9 @@ impl UiState {
             return false;
         }
         if edit.schedule.kind == TimingKind::AsNeeded && edit.kind != ReminderKind::Medication {
+            return false;
+        }
+        if edit.resolved_timezone_policy().is_none() {
             return false;
         }
         read_form(&edit.schedule, self.now(), &self.zone).is_ok()
@@ -1531,6 +1790,10 @@ impl UiState {
             }
         };
 
+        let Some(new_tz_policy) = edit.resolved_timezone_policy() else {
+            self.say("Enter a valid IANA timezone, like America/New_York", true);
+            return;
+        };
         let schedule = sanitize_schedule_for_kind(current.kind, schedule);
         let patch = ReminderPatch {
             name: (trimmed_name != current.name).then(|| trimmed_name.clone()),
@@ -1541,6 +1804,7 @@ impl UiState {
             },
             instructions: patch_field(new_instructions, &current.instructions),
             schedule: (schedule != current.schedule).then_some(schedule),
+            timezone_policy: (new_tz_policy != current.timezone_policy).then_some(new_tz_policy),
             ..ReminderPatch::default()
         };
 
@@ -1659,21 +1923,29 @@ impl UiState {
     }
 
     pub fn can_save(&self) -> bool {
-        self.draft().is_some_and(|d| is_savable_draft(&d))
+        self.adding.resolved_timezone_policy().is_some()
+            && self.draft().is_some_and(|d| is_savable_draft(&d))
     }
 
     pub fn save_new(&mut self) {
         if !self.can_save() {
+            if self.adding.resolved_timezone_policy().is_none() {
+                self.say("Enter a valid IANA timezone, like America/New_York", true);
+            }
             return;
         }
-        let (Some(draft), Some(user), Some(data)) =
-            (self.draft(), self.user_id(), self.data.as_ref())
-        else {
+        let (Some(draft), Some(user), Some(data), Some(tz_policy)) = (
+            self.draft(),
+            self.user_id(),
+            self.data.as_ref(),
+            self.adding.resolved_timezone_policy(),
+        ) else {
             self.say("Not signed in", true);
             return;
         };
         let mut new = NewReminder::from_draft(&draft);
         new.profile_id = data.resolve_active_profile_id(&self.adding.profile_id);
+        new.timezone_policy = tz_policy;
         let done = match new.kind {
             ReminderKind::Medication => format!("{} added", new.name),
             ReminderKind::Task => "Task added".to_string(),
@@ -1701,6 +1973,482 @@ impl UiState {
 
     pub fn snooze_until(&self) -> i64 {
         snooze_until(self.now(), snooze_minutes_or_default(None))
+    }
+
+    // --- Spacing Rules (ADR 0024) ---
+
+    pub fn toggle_spacing_rules_panel(&mut self, open: Option<bool>) {
+        let next = open.unwrap_or(!self.spacing_rules_panel_open);
+        self.spacing_rules_panel_open = next;
+        self.spacing_rule_draft.error = None;
+        if !next {
+            self.spacing_rule_draft = SpacingRuleDraft::new();
+        }
+    }
+
+    pub fn edit_spacing_rule(&mut self, rule_id: &str) {
+        let trimmed = rule_id.trim();
+        if trimmed.is_empty() {
+            self.spacing_rule_draft = SpacingRuleDraft::new();
+            return;
+        }
+        let Some(rule) = self
+            .data
+            .as_ref()
+            .and_then(|d| d.spacing_rule(trimmed))
+            .cloned()
+        else {
+            self.say("That spacing rule wasn't found", true);
+            return;
+        };
+        self.spacing_rule_draft = SpacingRuleDraft {
+            rule_id: Some(rule.id),
+            reminder_a_id: rule.reminder_a_id,
+            reminder_b_id: rule.reminder_b_id,
+            min_gap_minutes: rule.min_gap_minutes.to_string(),
+            label: rule.label.unwrap_or_default(),
+            active: rule.active,
+            error: None,
+        };
+    }
+
+    pub fn reset_spacing_rule_draft(&mut self) {
+        self.spacing_rule_draft = SpacingRuleDraft::new();
+    }
+
+    pub fn save_spacing_rule(&mut self) {
+        let (Some(data), Some(user)) = (self.data.as_ref(), self.user_id()) else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let Some(min_gap_minutes) = self.spacing_rule_draft.parsed_gap_minutes() else {
+            let msg = "Enter a positive gap in minutes (e.g. 240)".to_string();
+            self.spacing_rule_draft.error = Some(msg.clone());
+            self.say(msg, true);
+            return;
+        };
+        let profile_id = self.resolved_active_profile_id();
+        let draft = self.spacing_rule_draft.clone();
+        let is_edit = draft.rule_id.is_some();
+        let input = UpsertSpacingRuleInput {
+            rule_id: draft.rule_id,
+            profile_id,
+            reminder_a_id: draft.reminder_a_id,
+            reminder_b_id: draft.reminder_b_id,
+            min_gap_minutes,
+            label: (!draft.label.trim().is_empty()).then(|| draft.label.trim().to_string()),
+            active: draft.active,
+        };
+        let now = self.now();
+        match upsert_spacing_rule_events(data, &user, &input, now) {
+            Ok((_, events)) => {
+                let done = if is_edit {
+                    "Spacing rule saved".to_string()
+                } else {
+                    "Spacing rule added".to_string()
+                };
+                if self.execute_writes(vec![WriteAction::Events(events)], done) {
+                    self.spacing_rule_draft = SpacingRuleDraft::new();
+                }
+            }
+            Err(refusal) => {
+                let msg = refused(&refusal);
+                self.spacing_rule_draft.error = Some(msg.clone());
+                self.say(msg, true);
+            }
+        }
+    }
+
+    pub fn toggle_spacing_rule_active(&mut self, rule_id: &str) {
+        let (Some(data), Some(user)) = (self.data.as_ref(), self.user_id()) else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let Some(rule) = data.spacing_rule(rule_id.trim()).cloned() else {
+            self.say("That spacing rule wasn't found", true);
+            return;
+        };
+        let next_active = !rule.active;
+        let input = UpsertSpacingRuleInput {
+            rule_id: Some(rule.id),
+            profile_id: rule.profile_id,
+            reminder_a_id: rule.reminder_a_id,
+            reminder_b_id: rule.reminder_b_id,
+            min_gap_minutes: rule.min_gap_minutes,
+            label: rule.label,
+            active: next_active,
+        };
+        let now = self.now();
+        match upsert_spacing_rule_events(data, &user, &input, now) {
+            Ok((_, events)) => {
+                let msg = if next_active {
+                    "Spacing rule enabled".to_string()
+                } else {
+                    "Spacing rule paused".to_string()
+                };
+                let _ = self.execute_writes(vec![WriteAction::Events(events)], msg);
+            }
+            Err(refusal) => self.refuse(&refusal),
+        }
+    }
+
+    pub fn delete_spacing_rule(&mut self, rule_id: &str) {
+        let Some(data) = self.data.as_ref() else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let now = self.now();
+        match delete_spacing_rule_events(data, rule_id, now) {
+            Ok(events) => {
+                if self.execute_writes(
+                    vec![WriteAction::Events(events)],
+                    "Spacing rule deleted".to_string(),
+                ) && self.spacing_rule_draft.rule_id.as_deref() == Some(rule_id.trim())
+                {
+                    self.spacing_rule_draft = SpacingRuleDraft::new();
+                }
+            }
+            Err(refusal) => self.refuse(&refusal),
+        }
+    }
+
+    // --- Anchored Plans & Human-Approved Proposals (ADR 0024) ---
+
+    pub fn toggle_plans_panel(&mut self, open: Option<bool>) {
+        let next = open.unwrap_or(!self.plans_panel_open);
+        self.plans_panel_open = next;
+        self.plan_draft.error = None;
+        if !next
+            || (self.plan_draft.plan_id.is_none() && self.plan_draft.anchor_date.is_empty())
+        {
+            self.plan_draft = PlanDraft::new_at(self.now(), &self.zone);
+        }
+    }
+
+    pub fn reset_plan_draft(&mut self) {
+        self.plan_draft = PlanDraft::new_at(self.now(), &self.zone);
+    }
+
+    pub fn edit_plan(&mut self, plan_id: &str) {
+        let trimmed = plan_id.trim();
+        if trimmed.is_empty() {
+            self.reset_plan_draft();
+            return;
+        }
+        let Some(plan) = self.data.as_ref().and_then(|d| d.plan(trimmed)).cloned() else {
+            self.say("That plan wasn't found", true);
+            return;
+        };
+        let anchor_date = plan.anchor_date.clone().unwrap_or_else(|| {
+            let d = local_date(plan.anchor_at, &self.zone);
+            format!("{:04}-{:02}-{:02}", d.year(), d.month(), d.day())
+        });
+        let anchor_time = Timestamp::from_millisecond(plan.anchor_at)
+            .map(|t| {
+                let tm = t.to_zoned(self.zone.clone()).time();
+                format!("{:02}:{:02}", tm.hour(), tm.minute())
+            })
+            .unwrap_or_else(|_| "09:00".to_string());
+        let steps: Vec<PlanStepDraft> = if plan.steps.is_empty() {
+            vec![PlanStepDraft::new_default(0)]
+        } else {
+            plan.steps
+                .iter()
+                .map(|s| {
+                    let (offset_mode, offset_days, time, offset_minutes) = match &s.offset {
+                        PlanStepOffset::CivilDayTime { offset_days, time } => (
+                            PlanOffsetMode::CivilDayTime,
+                            offset_days.to_string(),
+                            time.clone(),
+                            "-60".to_string(),
+                        ),
+                        PlanStepOffset::MinutesFromAnchor { offset_minutes } => (
+                            PlanOffsetMode::MinutesFromAnchor,
+                            "-1".to_string(),
+                            "18:00".to_string(),
+                            offset_minutes.to_string(),
+                        ),
+                    };
+                    PlanStepDraft {
+                        id: s.id.clone(),
+                        reminder_id: s.reminder_id.clone(),
+                        offset_mode,
+                        offset_days,
+                        time,
+                        offset_minutes,
+                        action: s.action,
+                        label: s.label.clone().unwrap_or_default(),
+                    }
+                })
+                .collect()
+        };
+        self.plan_draft = PlanDraft {
+            plan_id: Some(plan.id),
+            name: plan.name,
+            anchor_date,
+            anchor_time,
+            steps,
+            error: None,
+        };
+    }
+
+    pub fn add_plan_step(&mut self) {
+        let idx = self.plan_draft.steps.len();
+        self.plan_draft.steps.push(PlanStepDraft::new_default(idx));
+        self.plan_draft.error = None;
+    }
+
+    pub fn remove_plan_step(&mut self, index: usize) {
+        if self.plan_draft.steps.len() > 1 && index < self.plan_draft.steps.len() {
+            self.plan_draft.steps.remove(index);
+            self.plan_draft.error = None;
+        }
+    }
+
+    fn parse_plan_anchor(
+        &self,
+        date_raw: &str,
+        time_raw: &str,
+    ) -> Result<(i64, String), String> {
+        let trimmed_date = date_raw.trim();
+        let date = parse_civil_date(trimmed_date)
+            .or_else(|| read_date(trimmed_date, self.now(), &self.zone))
+            .ok_or_else(|| "Anchor date must be YYYY-MM-DD".to_string())?;
+        let hh_mm = read_clock(time_raw)
+            .ok_or_else(|| "Anchor time must be HH:MM (e.g. 09:00)".to_string())?;
+        let (h_str, m_str) = hh_mm
+            .split_once(':')
+            .ok_or_else(|| "Anchor time must be HH:MM (e.g. 09:00)".to_string())?;
+        let h: i8 = h_str
+            .parse()
+            .map_err(|_| "Anchor time must be HH:MM (e.g. 09:00)".to_string())?;
+        let m: i8 = m_str
+            .parse()
+            .map_err(|_| "Anchor time must be HH:MM (e.g. 09:00)".to_string())?;
+        let anchor_at = instant_at(date, h, m, 0, 0, &self.zone);
+        let formatted_date = format!("{:04}-{:02}-{:02}", date.year(), date.month(), date.day());
+        Ok((anchor_at, formatted_date))
+    }
+
+    pub fn save_plan(&mut self) {
+        let (Some(data), Some(user)) = (self.data.as_ref(), self.user_id()) else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let draft = self.plan_draft.clone();
+        if draft.name.trim().is_empty() {
+            let msg = "Give the plan a name".to_string();
+            self.plan_draft.error = Some(msg.clone());
+            self.say(msg, true);
+            return;
+        }
+        let (anchor_at, anchor_date) = match self.parse_plan_anchor(&draft.anchor_date, &draft.anchor_time) {
+            Ok(pair) => pair,
+            Err(msg) => {
+                self.plan_draft.error = Some(msg.clone());
+                self.say(msg, true);
+                return;
+            }
+        };
+        let mut steps = Vec::with_capacity(draft.steps.len());
+        for (idx, step_draft) in draft.steps.iter().enumerate() {
+            match step_draft.to_step(idx) {
+                Ok(step) => steps.push(step),
+                Err(msg) => {
+                    self.plan_draft.error = Some(msg.clone());
+                    self.say(msg, true);
+                    return;
+                }
+            }
+        }
+        let profile_id = self.resolved_active_profile_id();
+        let is_edit = draft.plan_id.is_some();
+        let input = UpsertPlanInput {
+            plan_id: draft.plan_id.clone(),
+            profile_id,
+            name: draft.name.trim().to_string(),
+            anchor_at,
+            anchor_date: Some(anchor_date),
+            steps,
+            active: true,
+        };
+        let now = self.now();
+        match upsert_plan_events(data, &user, &input, now) {
+            Ok((saved_id, events)) => {
+                let done = if is_edit {
+                    "Plan saved — review proposals to apply changes".to_string()
+                } else {
+                    "Plan created — review proposals to apply changes".to_string()
+                };
+                if self.execute_writes(vec![WriteAction::Events(events)], done) {
+                    self.dismissed_plan_proposals
+                        .retain(|(pid, _, _)| pid != &saved_id);
+                    self.plan_draft = PlanDraft::new_at(self.now(), &self.zone);
+                }
+            }
+            Err(refusal) => {
+                let msg = refused(&refusal);
+                self.plan_draft.error = Some(msg.clone());
+                self.say(msg, true);
+            }
+        }
+    }
+
+    pub fn shift_plan_anchor(
+        &mut self,
+        plan_id: &str,
+        anchor_date: Option<String>,
+        anchor_time: Option<String>,
+        anchor_at_ms: Option<i64>,
+    ) {
+        let Some(data) = self.data.as_ref() else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let Some(plan) = data.plan(plan_id.trim()).cloned() else {
+            self.say("That plan wasn't found", true);
+            return;
+        };
+        let (new_anchor_at, new_anchor_date) = if let Some(ms) = anchor_at_ms {
+            let d = local_date(ms, &self.zone);
+            let formatted = format!("{:04}-{:02}-{:02}", d.year(), d.month(), d.day());
+            (ms, Some(anchor_date.unwrap_or(formatted)))
+        } else {
+            let date_str = anchor_date.unwrap_or_else(|| {
+                plan.anchor_date.clone().unwrap_or_else(|| {
+                    let d = local_date(plan.anchor_at, &self.zone);
+                    format!("{:04}-{:02}-{:02}", d.year(), d.month(), d.day())
+                })
+            });
+            let time_str = anchor_time.unwrap_or_else(|| {
+                Timestamp::from_millisecond(plan.anchor_at)
+                    .map(|t| {
+                        let tm = t.to_zoned(self.zone.clone()).time();
+                        format!("{:02}:{:02}", tm.hour(), tm.minute())
+                    })
+                    .unwrap_or_else(|_| "09:00".to_string())
+            });
+            match self.parse_plan_anchor(&date_str, &time_str) {
+                Ok((at, d)) => (at, Some(d)),
+                Err(msg) => {
+                    self.plan_draft.error = Some(msg.clone());
+                    self.say(msg, true);
+                    return;
+                }
+            }
+        };
+        let now = self.now();
+        match shift_plan_anchor_events(data, &plan.id, new_anchor_at, new_anchor_date, now) {
+            Ok(events) => {
+                if self.execute_writes(
+                    vec![WriteAction::Events(events)],
+                    format!(
+                        "{} anchor shifted — review proposals to apply",
+                        plan.name
+                    ),
+                ) {
+                    self.dismissed_plan_proposals
+                        .retain(|(pid, _, _)| pid != &plan.id);
+                    self.plan_draft.error = None;
+                }
+            }
+            Err(refusal) => self.refuse(&refusal),
+        }
+    }
+
+    pub fn delete_plan(&mut self, plan_id: &str) {
+        let Some(data) = self.data.as_ref() else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let trimmed = plan_id.trim();
+        let now = self.now();
+        match delete_plan_events(data, trimmed, now) {
+            Ok(events) => {
+                if self.execute_writes(vec![WriteAction::Events(events)], "Plan deleted".to_string()) {
+                    self.dismissed_plan_proposals
+                        .retain(|(pid, _, _)| pid != trimmed);
+                    if self.plan_draft.plan_id.as_deref() == Some(trimmed) {
+                        self.plan_draft = PlanDraft::new_at(self.now(), &self.zone);
+                    }
+                }
+            }
+            Err(refusal) => self.refuse(&refusal),
+        }
+    }
+
+    pub fn is_plan_proposal_dismissed(
+        &self,
+        plan_id: &str,
+        plan_updated_at: i64,
+        step_id: &str,
+    ) -> bool {
+        self.dismissed_plan_proposals.contains(&(
+            plan_id.to_string(),
+            plan_updated_at,
+            step_id.to_string(),
+        ))
+    }
+
+    pub fn approve_plan_proposal(&mut self, plan_id: &str, step_id: Option<&str>) {
+        let Some(data) = self.data.as_ref() else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let Some(plan) = data.plan(plan_id.trim()).cloned() else {
+            self.say("That plan wasn't found", true);
+            return;
+        };
+        let now = self.now();
+        let all = plan_proposals_for_plan(data, &plan, now, &self.zone);
+        let selected: Vec<PlanProposal> = all
+            .into_iter()
+            .filter(|p| p.applies())
+            .filter(|p| {
+                !self.is_plan_proposal_dismissed(&plan.id, plan.updated_at, &p.step_id)
+            })
+            .filter(|p| step_id.is_none_or(|sid| p.step_id == sid.trim()))
+            .collect();
+        if selected.is_empty() {
+            self.say("No applicable plan changes to apply", true);
+            return;
+        }
+        let count = selected.len();
+        match apply_plan_proposals_action(selected, now) {
+            Ok(action) => {
+                let done = if count == 1 {
+                    format!("{} proposal applied", plan.name)
+                } else {
+                    format!("{} ({count} changes applied)", plan.name)
+                };
+                let _ = self.execute_writes(vec![action], done);
+            }
+            Err(refusal) => self.refuse(&refusal),
+        }
+    }
+
+    pub fn dismiss_plan_proposal(&mut self, plan_id: &str, step_id: Option<&str>) {
+        let Some(data) = self.data.as_ref() else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let Some(plan) = data.plan(plan_id.trim()).cloned() else {
+            self.say("That plan wasn't found", true);
+            return;
+        };
+        match step_id.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(sid) => {
+                self.dismissed_plan_proposals
+                    .insert((plan.id, plan.updated_at, sid.to_string()));
+            }
+            None => {
+                for step in &plan.steps {
+                    self.dismissed_plan_proposals
+                        .insert((plan.id.clone(), plan.updated_at, step.id.clone()));
+                }
+            }
+        }
+        self.say("Plan proposal dismissed", false);
     }
 }
 
@@ -1798,6 +2546,7 @@ mod tests {
                 dosage: None,
                 instructions: None,
                 schedule,
+                timezone_policy: TimezonePolicy::default(),
                 priority: Priority::Normal,
                 tags: Vec::new(),
                 pills_remaining: None,
@@ -2056,6 +2805,8 @@ mod tests {
             dosage: String::new(),
             instructions: String::new(),
             schedule: form_for(TimingKind::Daily, NOW, &ui.zone),
+            timezone_fixed: false,
+            timezone_zone_id: String::new(),
         });
 
         ui.on_event(Event::Data {

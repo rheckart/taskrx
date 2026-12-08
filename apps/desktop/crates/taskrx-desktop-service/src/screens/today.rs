@@ -4,13 +4,14 @@
 //! desktop never records one. It runs the same planner and shows a past-grace moment as Missed,
 //! while the row underneath stays what the server holds, so answering it is still allowed.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use jiff::tz::TimeZone;
 use taskrx_core::asneeded::{AsNeededStatus, as_needed_of, as_needed_status, takings};
 use taskrx_core::domain::{
     InstanceStatus, Reminder, ReminderInstance, ReminderKind, ScheduleTimes, is_answerable,
 };
+use taskrx_core::spacing::{SpacingStatus, spacing_statuses_for_profile};
 use taskrx_core::sweep::{
     GRACE_PERIOD_MS, PlanMissedSweepInput, SWEEP_LOOKBACK_MS, plan_missed_sweep,
 };
@@ -34,6 +35,9 @@ pub struct Row {
     pub shown: InstanceStatus,
     /// The answer on it can be taken back from the row.
     pub undoable: bool,
+    /// Active user-declared spacing wait on this row's Reminder at `now` (ADR 0024).
+    /// Strictly arithmetic of user-declared gaps; zero clinical adjudication.
+    pub spacing_status: Option<SpacingStatus>,
 }
 
 impl Row {
@@ -69,6 +73,8 @@ pub struct Today {
     pub upcoming: Vec<TaskDay>,
     /// Active as-needed medications, by name.
     pub as_needed: Vec<AsNeeded>,
+    /// Active user-declared spacing waits for this Profile at `now` (ADR 0024).
+    pub spacing_statuses: Vec<SpacingStatus>,
     /// The tab to open on when the person has not picked one: Tasks for someone with no
     /// medication to take.
     pub opens_on: ReminderKind,
@@ -163,7 +169,18 @@ pub fn today(input: &TodayInput) -> Today {
         zone,
     );
     let missed = shown_missed(&reminders, &instances, now, zone);
-    let row = |r: &TimelineRow| draw(r, &missed, &undoable);
+    let spacing_rules = data.active_spacing_rules_for_profile(profile_id);
+    let spacing_statuses =
+        spacing_statuses_for_profile(&reminders, profile_id, &spacing_rules, &instances, now);
+    let spacing_by_reminder: HashMap<&str, &SpacingStatus> = if offset == 0 {
+        spacing_statuses
+            .iter()
+            .map(|s| (s.reminder_id.as_str(), s))
+            .collect()
+    } else {
+        HashMap::new()
+    };
+    let row = |r: &TimelineRow| draw(r, &missed, &undoable, &spacing_by_reminder);
 
     let medications: Vec<Row> = projected
         .iter()
@@ -190,6 +207,7 @@ pub fn today(input: &TodayInput) -> Today {
             .collect(),
         medications,
         as_needed: as_needed(&reminders, &instances, now),
+        spacing_statuses,
         opens_on: if no_medications {
             ReminderKind::Task
         } else {
@@ -199,8 +217,21 @@ pub fn today(input: &TodayInput) -> Today {
     }
 }
 
-fn draw(r: &TimelineRow, missed: &HashSet<String>, undoable: &BTreeSet<String>) -> Row {
+fn draw(
+    r: &TimelineRow,
+    missed: &HashSet<String>,
+    undoable: &BTreeSet<String>,
+    spacing_by_reminder: &HashMap<&str, &SpacingStatus>,
+) -> Row {
     let past_grace = missed.contains(&timeline_row_key(&r.reminder_id, r.scheduled_time));
+    let spacing_status = if is_answerable(r.status) {
+        spacing_by_reminder
+            .get(r.reminder_id.as_str())
+            .copied()
+            .cloned()
+    } else {
+        None
+    };
     Row {
         shown: if past_grace && is_answerable(r.status) {
             InstanceStatus::Missed
@@ -211,6 +242,7 @@ fn draw(r: &TimelineRow, missed: &HashSet<String>, undoable: &BTreeSet<String>) 
             .instance_id
             .as_ref()
             .is_some_and(|id| undoable.contains(id)),
+        spacing_status,
         row: r.clone(),
     }
 }
@@ -268,8 +300,8 @@ fn as_needed(reminders: &[Reminder], instances: &[ReminderInstance], now: i64) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use taskrx_core::domain::{Priority, default_profile_id};
-    use taskrx_core::events::{LegacyInstance, LegacyReminder, LegacySnapshot};
+    use taskrx_core::domain::{Priority, SpacingRule, TimezonePolicy, default_profile_id};
+    use taskrx_core::events::{EventStore, LegacyInstance, LegacyReminder, LegacySnapshot, MasterKey};
 
     fn at(local: &str) -> i64 {
         format!("{local}[America/New_York]")
@@ -290,6 +322,7 @@ mod tests {
             dosage: None,
             instructions: None,
             schedule,
+            timezone_policy: TimezonePolicy::default(),
             priority: Priority::Normal,
             tags: Vec::new(),
             pills_remaining: None,
@@ -542,5 +575,98 @@ mod tests {
         assert_eq!(mom_today.due_today.len(), 1);
         assert_eq!(mom_today.due_today[0].row.name, "Book PT");
         assert_eq!(mom_today.opens_on, ReminderKind::Task);
+    }
+
+    #[test]
+    fn today_attaches_spacing_status_to_waiting_partner_rows() {
+        let store = EventStore::open_in_memory(MasterKey::generate(), "dev_test").unwrap();
+        let now = at("2026-11-18T09:00");
+        store
+            .import_legacy_snapshot(
+                &LegacySnapshot {
+                    reminders: vec![
+                        reminder(
+                            "r_thyroid",
+                            ReminderKind::Medication,
+                            "Levothyroxine",
+                            ScheduleTimes::Daily {
+                                times: vec!["08:00".into()],
+                            },
+                        ),
+                        reminder(
+                            "r_calcium",
+                            ReminderKind::Medication,
+                            "Calcium",
+                            ScheduleTimes::Daily {
+                                times: vec!["10:00".into()],
+                            },
+                        ),
+                    ],
+                    instances: vec![instance(
+                        "i_thyroid",
+                        "r_thyroid",
+                        at("2026-11-18T08:00"),
+                        InstanceStatus::Completed,
+                        Some(at("2026-11-18T08:00")),
+                    )],
+                    ..LegacySnapshot::default()
+                },
+                now,
+            )
+            .unwrap();
+        store
+            .upsert_spacing_rule(
+                &SpacingRule {
+                    id: "sr1".into(),
+                    user_id: "user_1".into(),
+                    profile_id: "self".into(),
+                    reminder_a_id: "r_thyroid".into(),
+                    reminder_b_id: "r_calcium".into(),
+                    min_gap_minutes: 240,
+                    label: Some("4 hours apart".into()),
+                    active: true,
+                    created_at: now,
+                    updated_at: now,
+                },
+                now,
+            )
+            .unwrap();
+
+        let data = Data::from_store(&store, "user_1").unwrap();
+        let zone = TimeZone::get("America/New_York").unwrap();
+        let t = today(&TodayInput {
+            data: &data,
+            profile_id: "self",
+            now,
+            zone: &zone,
+            day_offset: 0,
+        });
+        assert_eq!(t.spacing_statuses.len(), 1);
+        let calcium_row = t
+            .medications
+            .iter()
+            .find(|r| r.row.reminder_id == "r_calcium")
+            .unwrap();
+        let status = calcium_row.spacing_status.as_ref().unwrap();
+        assert_eq!(status.ready_at, Some(at("2026-11-18T12:00")));
+
+        // After 12:00, wait has elapsed and clears.
+        let t_later = today(&TodayInput {
+            data: &data,
+            profile_id: "self",
+            now: at("2026-11-18T12:00"),
+            zone: &zone,
+            day_offset: 0,
+        });
+        assert!(t_later.spacing_statuses.is_empty());
+        assert!(
+            t_later
+                .medications
+                .iter()
+                .find(|r| r.row.reminder_id == "r_calcium")
+                .unwrap()
+                .spacing_status
+                .is_none()
+        );
     }
 }

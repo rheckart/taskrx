@@ -4,7 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 use taskrx_core::domain::{
-    InstanceStatus, NoticeResolution, Priority, ReminderKind, ScheduleTimes, default_profile_id,
+    InstanceStatus, NoticeResolution, Priority, ReminderKind, ScheduleTimes, TimezonePolicy,
+    default_profile_id,
 };
 use taskrx_core::events::{LegacyReminder, LegacySnapshot, MasterKey, generate_recovery_key};
 use taskrx_desktop_ffi::host::{Backend, SceneBackend, WriteOutcome};
@@ -513,6 +514,7 @@ fn dispatch_switch_screen_answer_and_batch_answer_round_trips() {
             schedule: ScheduleTimes::Daily {
                 times: vec![time.into()],
             },
+            timezone_policy: TimezonePolicy::default(),
             priority: Priority::Normal,
             tags: Vec::new(),
             pills_remaining: None,
@@ -1010,6 +1012,7 @@ fn reminders_tabs_and_schedule_filters_hide_one_time_tasks_by_default() {
             dosage: None,
             instructions: None,
             schedule,
+            timezone_policy: TimezonePolicy::default(),
             priority: Priority::Normal,
             tags: Vec::new(),
             pills_remaining: None,
@@ -1146,6 +1149,7 @@ fn ffi_variable_units_consumed_deducts_and_reopens_supply() {
                 dosage: Some("10mg".into()),
                 instructions: None,
                 schedule,
+                timezone_policy: TimezonePolicy::default(),
                 priority: Priority::Normal,
                 tags: Vec::new(),
                 pills_remaining: Some(remaining),
@@ -1392,6 +1396,7 @@ fn ffi_cycle_and_phased_editing_and_course_completed_lifecycle() {
                             dose_units: Some(2.0),
                         }],
                     },
+                    timezone_policy: TimezonePolicy::default(),
                     priority: Priority::Normal,
                     tags: Vec::new(),
                     pills_remaining: None,
@@ -1422,6 +1427,7 @@ fn ffi_cycle_and_phased_editing_and_course_completed_lifecycle() {
                             dose_units: Some(2.0),
                         }],
                     },
+                    timezone_policy: TimezonePolicy::default(),
                     priority: Priority::Normal,
                     tags: Vec::new(),
                     pills_remaining: None,
@@ -1497,6 +1503,7 @@ fn ffi_supply_check_and_custom_dose_override_surface_correctly() {
                 dosage: Some("10mg".into()),
                 instructions: None,
                 schedule,
+                timezone_policy: TimezonePolicy::default(),
                 priority: Priority::Normal,
                 tags: Vec::new(),
                 pills_remaining: rem,
@@ -1671,6 +1678,7 @@ fn ffi_multi_profile_lifecycle_isolation_and_defaults() {
                 dosage: None,
                 instructions: None,
                 schedule,
+                timezone_policy: TimezonePolicy::default(),
                 priority: Priority::Normal,
                 tags: Vec::new(),
                 pills_remaining: remaining,
@@ -1823,6 +1831,372 @@ fn ffi_multi_profile_lifecycle_isolation_and_defaults() {
         assert_eq!(s_after_arch["profiles"]["active_profile_name"], "Alex");
         assert_eq!(s_after_arch["profiles"]["multi_profile"], false);
         assert_eq!(s_after_arch["profiles"]["items"].as_array().unwrap().len(), 1);
+
+        taskrx_app_free(app);
+    }
+}
+
+#[test]
+fn phase4_fixed_zone_spacing_split_batches_and_anchored_plan_proposals() {
+    let now = "2026-11-18T08:00[America/New_York]"
+        .parse::<jiff::Zoned>()
+        .unwrap()
+        .timestamp()
+        .as_millisecond();
+    let make_med = |id: &str, name: &str, time: &str, tz_policy: TimezonePolicy| LegacyReminder {
+        id: id.into(),
+        user_id: "user_scene".into(),
+        profile_id: default_profile_id(),
+        kind: ReminderKind::Medication,
+        name: name.into(),
+        rxcui: None,
+        dosage: Some("10mg".into()),
+        instructions: None,
+        schedule: ScheduleTimes::Daily {
+            times: vec![time.into()],
+        },
+        timezone_policy: tz_policy,
+        priority: Priority::Normal,
+        tags: Vec::new(),
+        pills_remaining: Some(30.0),
+        pills_per_dose: Some(1.0),
+        refill_reminder_days: Some(7),
+        caregiver_ids: Vec::new(),
+        active: true,
+        created_at: now - 30 * 86_400_000,
+        updated_at: now - 30 * 86_400_000,
+        pauses: Vec::new(),
+        overrides: Vec::new(),
+        notice_rules: Vec::new(),
+    };
+    let make_task = |id: &str, name: &str| LegacyReminder {
+        id: id.into(),
+        user_id: "user_scene".into(),
+        profile_id: default_profile_id(),
+        kind: ReminderKind::Task,
+        name: name.into(),
+        rxcui: None,
+        dosage: None,
+        instructions: None,
+        schedule: ScheduleTimes::Daily {
+            times: vec!["09:00".into()],
+        },
+        timezone_policy: TimezonePolicy::FollowLocalClock,
+        priority: Priority::Normal,
+        tags: Vec::new(),
+        pills_remaining: None,
+        pills_per_dose: None,
+        refill_reminder_days: None,
+        caregiver_ids: Vec::new(),
+        active: true,
+        created_at: now - 30 * 86_400_000,
+        updated_at: now - 30 * 86_400_000,
+        pauses: Vec::new(),
+        overrides: Vec::new(),
+        notice_rules: Vec::new(),
+    };
+
+    let snap = LegacySnapshot {
+        reminders: vec![
+            make_med("m_a", "Aspirin", "08:00", TimezonePolicy::FollowLocalClock),
+            make_med(
+                "m_b",
+                "Levothyroxine",
+                "08:00",
+                TimezonePolicy::FixedZone {
+                    zone_id: "America/New_York".into(),
+                },
+            ),
+            make_med("m_c", "Calcium", "08:00", TimezonePolicy::FollowLocalClock),
+            make_med("m_d", "Vitamin D", "08:00", TimezonePolicy::FollowLocalClock),
+            make_task("t_prep", "Call clinic"),
+        ],
+        ..LegacySnapshot::default()
+    };
+
+    unsafe {
+        let app = taskrx_app_new();
+        {
+            let mut guard = (&*app).inner.state.lock().unwrap();
+            guard.fixed_now = Some(now);
+            guard.zone = jiff::tz::TimeZone::get("America/New_York").unwrap();
+        }
+        let backend = attach_recording(app, snap, now);
+
+        // 1. FixedZone label surfaces on Today row and Reminders item, and can be created/edited.
+        let s0 = snapshot(app);
+        let levo_row = s0["today"]["medications"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["reminder_id"] == "m_b")
+            .unwrap();
+        assert_eq!(levo_row["timezone_label"], "America/New_York");
+
+        dispatch(app, json!({ "type": "switch_screen", "screen": "add" }));
+        dispatch(app, json!({ "type": "set_add_field", "field": "name", "value": "Travel Med" }));
+        dispatch(
+            app,
+            json!({ "type": "set_add_schedule_field", "field": "times", "value": "9:00 AM" }),
+        );
+        dispatch(
+            app,
+            json!({
+                "type": "set_add_timezone_policy",
+                "mode": "fixed_zone",
+                "zone_id": "Not/Valid_Zone"
+            }),
+        );
+        assert_eq!(snapshot(app)["add"]["timezone_valid"], false);
+        assert_eq!(snapshot(app)["add"]["can_save"], false);
+
+        dispatch(
+            app,
+            json!({
+                "type": "set_add_timezone_policy",
+                "mode": "fixed_zone",
+                "zone_id": "Europe/London"
+            }),
+        );
+        assert_eq!(snapshot(app)["add"]["timezone_valid"], true);
+        assert_eq!(snapshot(app)["add"]["can_save"], true);
+        dispatch(app, json!({ "type": "save_add" }));
+
+        dispatch(app, json!({ "type": "switch_screen", "screen": "reminders" }));
+        let s_rem = snapshot(app);
+        let travel_item = s_rem["reminders"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "Travel Med")
+            .unwrap();
+        assert_eq!(travel_item["timezone_policy"], "fixed_zone");
+        assert_eq!(travel_item["timezone_label"], "Europe/London");
+        let travel_id = travel_item["id"].as_str().unwrap().to_string();
+
+        // Edit Travel Med back to follow_local_clock.
+        dispatch(
+            app,
+            json!({ "type": "toggle_edit_reminder", "reminder_id": travel_id }),
+        );
+        assert_eq!(
+            snapshot(app)["reminders"]["editing"]["timezone_policy"],
+            "fixed_zone"
+        );
+        dispatch(
+            app,
+            json!({ "type": "set_edit_timezone_policy", "mode": "follow_local_clock" }),
+        );
+        dispatch(app, json!({ "type": "save_edit_reminder" }));
+        let travel_after = snapshot(app)["reminders"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == travel_id)
+            .unwrap()
+            .clone();
+        assert_eq!(travel_after["timezone_policy"], "follow_local_clock");
+        assert!(travel_after["timezone_label"].is_null());
+
+        // 2. SpacingRule splits 4 meds at 08:00 into 2 groups, isolates BatchAnswer, and reports non-clinical wait.
+        dispatch(app, json!({ "type": "switch_screen", "screen": "today" }));
+        // Before any rule, all 4 meds at 08:00 form 1 batch.
+        assert_eq!(snapshot(app)["today"]["batch_slots"].as_array().unwrap().len(), 1);
+        assert_eq!(snapshot(app)["today"]["batch_slots"][0]["count"], 4);
+
+        // Add spacing rules so [m_a, m_b] and [m_c, m_d] are separated into 2 distinct groups:
+        // m_b <-> m_c (240 min), m_b <-> m_d (240 min), m_a <-> m_c (120 min), m_a <-> m_d (120 min).
+        dispatch(app, json!({ "type": "toggle_spacing_rules_panel", "open": true }));
+        for (a, b, gap, label) in [
+            ("m_b", "m_c", "240", "4 hours apart"),
+            ("m_b", "m_d", "240", "4 hours apart"),
+            ("m_a", "m_c", "120", "2 hours apart"),
+            ("m_a", "m_d", "120", "2 hours apart"),
+        ] {
+            dispatch(
+                app,
+                json!({
+                    "type": "set_spacing_rule_draft",
+                    "reminder_a_id": a,
+                    "reminder_b_id": b,
+                    "min_gap_minutes": gap,
+                    "label": label
+                }),
+            );
+            dispatch(app, json!({ "type": "save_spacing_rule" }));
+        }
+        dispatch(app, json!({ "type": "toggle_spacing_rules_panel", "open": false }));
+
+        let s_split = snapshot(app);
+        let slots = s_split["today"]["batch_slots"].as_array().unwrap();
+        assert_eq!(slots.len(), 2, "expected 2 split batches at 08:00: {slots:?}");
+        assert_ne!(slots[0]["batch_group"], slots[1]["batch_group"]);
+        for slot in slots {
+            let ids: Vec<&str> = slot["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r["reminder_id"].as_str().unwrap())
+                .collect();
+            assert!(!(ids.contains(&"m_b") && ids.contains(&"m_c")));
+        }
+
+        // Answer ONLY the batch containing Levothyroxine (m_b).
+        let levo_slot = slots
+            .iter()
+            .find(|slot| {
+                slot["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r["reminder_id"] == "m_b")
+            })
+            .unwrap();
+        dispatch(
+            app,
+            json!({
+                "type": "batch_answer",
+                "scheduled_time_ms": levo_slot["scheduled_time_ms"],
+                "batch_group": levo_slot["batch_group"],
+                "action": "take"
+            }),
+        );
+
+        // Verify m_b & m_a completed while m_c & m_d remain Pending in their own batch!
+        let s_after_batch = snapshot(app);
+        let remaining_slots = s_after_batch["today"]["batch_slots"].as_array().unwrap();
+        assert_eq!(remaining_slots.len(), 1);
+        let remaining_ids: Vec<&str> = remaining_slots[0]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["reminder_id"].as_str().unwrap())
+            .collect();
+        assert!(remaining_ids.contains(&"m_c"));
+        assert!(remaining_ids.contains(&"m_d"));
+
+        // Verify Calcium (m_c) displays non-clinical spacing_wait_text (no clinical/interaction wording).
+        let calcium_row = s_after_batch["today"]["medications"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["reminder_id"] == "m_c")
+            .unwrap();
+        let wait_text = calcium_row["spacing_wait_text"].as_str().unwrap();
+        assert!(wait_text.contains("Spacing rule: wait until 12:00 PM"), "got: {wait_text}");
+        assert!(wait_text.contains("4 hours after Levothyroxine"), "got: {wait_text}");
+        assert!(!wait_text.to_lowercase().contains("interaction"));
+        assert!(!wait_text.to_lowercase().contains("safe"));
+
+        // 3. Anchored Plan: create + shift anchor NEVER auto-mutates Reminders; explicit approval does.
+        dispatch(app, json!({ "type": "toggle_plans_panel", "open": true }));
+        dispatch(
+            app,
+            json!({ "type": "set_plan_draft_field", "field": "name", "value": "Procedure prep" }),
+        );
+        dispatch(
+            app,
+            json!({ "type": "set_plan_draft_field", "field": "anchor_date", "value": "2026-11-25" }),
+        );
+        dispatch(
+            app,
+            json!({ "type": "set_plan_draft_field", "field": "anchor_time", "value": "09:00" }),
+        );
+        dispatch(
+            app,
+            json!({ "type": "set_plan_step_field", "index": 0, "field": "reminder_id", "value": "m_c" }),
+        );
+        dispatch(
+            app,
+            json!({ "type": "set_plan_step_field", "index": 0, "field": "offset_days", "value": "-1" }),
+        );
+        dispatch(
+            app,
+            json!({ "type": "set_plan_step_field", "index": 0, "field": "time", "value": "18:00" }),
+        );
+        dispatch(app, json!({ "type": "add_plan_step" }));
+        dispatch(
+            app,
+            json!({ "type": "set_plan_step_field", "index": 1, "field": "reminder_id", "value": "t_prep" }),
+        );
+        dispatch(
+            app,
+            json!({ "type": "set_plan_step_field", "index": 1, "field": "offset_days", "value": "0" }),
+        );
+        dispatch(
+            app,
+            json!({ "type": "set_plan_step_field", "index": 1, "field": "time", "value": "14:00" }),
+        );
+        dispatch(
+            app,
+            json!({ "type": "set_plan_step_field", "index": 1, "field": "action", "value": "override_occurrence" }),
+        );
+        dispatch(app, json!({ "type": "save_plan" }));
+
+        let s_plan = snapshot(app);
+        assert_eq!(s_plan["plans"]["items"].as_array().unwrap().len(), 1);
+        let plan_id = s_plan["plans"]["items"][0]["id"].as_str().unwrap().to_string();
+        assert_eq!(s_plan["plans"]["pending_proposals_count"], 2);
+        assert_eq!(s_plan["proposals"]["notices"].as_array().unwrap().len(), 0);
+        assert_eq!(s_plan["proposals"]["plan_proposals"].as_array().unwrap().len(), 1);
+
+        // Neither m_c nor t_prep was mutated by Plan creation!
+        let stored_before =
+            taskrx_desktop_service::data::Data::from_store(&backend.inner.store, "user_scene")
+                .unwrap();
+        assert_eq!(
+            stored_before.reminder("m_c").unwrap().schedule,
+            ScheduleTimes::Daily {
+                times: vec!["08:00".into()]
+            }
+        );
+        assert!(stored_before.reminder("t_prep").unwrap().overrides.is_empty());
+
+        // Dismiss one proposal -> pending count drops to 1.
+        dispatch(
+            app,
+            json!({ "type": "dismiss_plan_proposal", "plan_id": plan_id, "step_id": "step-1" }),
+        );
+        assert_eq!(snapshot(app)["plans"]["pending_proposals_count"], 1);
+
+        // Shift anchor T0 -> resurfaces dismissed proposal AND still does NOT mutate reminders!
+        dispatch(
+            app,
+            json!({
+                "type": "shift_plan_anchor",
+                "plan_id": plan_id,
+                "anchor_date": "2026-11-27",
+                "anchor_time": "10:00"
+            }),
+        );
+        assert_eq!(snapshot(app)["plans"]["pending_proposals_count"], 2);
+        let stored_after_shift =
+            taskrx_desktop_service::data::Data::from_store(&backend.inner.store, "user_scene")
+                .unwrap();
+        assert_eq!(
+            stored_after_shift.reminder("m_c").unwrap().schedule,
+            ScheduleTimes::Daily {
+                times: vec!["08:00".into()]
+            }
+        );
+        assert!(stored_after_shift.reminder("t_prep").unwrap().overrides.is_empty());
+
+        // Explicitly approve all proposals for the plan -> ordinary ReminderFieldUpdated events written.
+        dispatch(
+            app,
+            json!({ "type": "approve_plan_proposal", "plan_id": plan_id }),
+        );
+        let stored_after_approve =
+            taskrx_desktop_service::data::Data::from_store(&backend.inner.store, "user_scene")
+                .unwrap();
+        assert_eq!(
+            stored_after_approve.reminder("m_c").unwrap().schedule,
+            ScheduleTimes::Daily {
+                times: vec!["18:00".into()]
+            }
+        );
+        assert_eq!(stored_after_approve.reminder("t_prep").unwrap().overrides.len(), 1);
+        assert_eq!(snapshot(app)["plans"]["pending_proposals_count"], 0);
 
         taskrx_app_free(app);
     }

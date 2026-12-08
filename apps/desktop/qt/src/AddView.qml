@@ -23,6 +23,8 @@ ColumnLayout {
             dosageField.text = a.dosage || ""
         if (instructionsField.text !== (a.instructions || ""))
             instructionsField.text = a.instructions || ""
+        if (tzZoneField.text !== (a.timezone_zone_id || ""))
+            tzZoneField.text = a.timezone_zone_id || ""
     }
 
     Component.onCompleted: syncFields()
@@ -225,6 +227,66 @@ ColumnLayout {
                 fieldAction: "set_add_schedule_field"
                 targetScope: "add"
                 previewObjectName: "addScheduleText"
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 6
+
+                Label {
+                    text: "Timezone"
+                    font.pixelSize: 12
+                    color: theme.textSecondary
+                }
+
+                RowLayout {
+                    spacing: 8
+
+                    StyledButton {
+                        objectName: "addTzLocalButton"
+                        compact: true
+                        primary: (root.add && root.add.timezone_policy ? root.add.timezone_policy : "follow_local_clock") === "follow_local_clock"
+                        text: "Follow local clock"
+                        onClicked: bridge.dispatch({
+                            type: "set_add_timezone_policy",
+                            mode: "follow_local_clock"
+                        })
+                    }
+
+                    StyledButton {
+                        objectName: "addTzFixedButton"
+                        compact: true
+                        primary: !!(root.add && root.add.timezone_policy === "fixed_zone")
+                        text: "Fixed timezone"
+                        onClicked: bridge.dispatch({
+                            type: "set_add_timezone_policy",
+                            mode: "fixed_zone"
+                        })
+                    }
+                }
+
+                StyledTextField {
+                    id: tzZoneField
+                    objectName: "addTzZoneInput"
+                    visible: !!(root.add && root.add.timezone_policy === "fixed_zone")
+                    Layout.fillWidth: true
+                    hint: "e.g. America/New_York, Europe/London, UTC"
+                    onTextEdited: bridge.dispatch({
+                        type: "set_add_timezone_policy",
+                        mode: "fixed_zone",
+                        zone_id: text
+                    })
+                }
+
+                Label {
+                    objectName: "addTzError"
+                    visible: !!(root.add && root.add.timezone_policy === "fixed_zone" && !root.add.timezone_valid)
+                    Layout.fillWidth: true
+                    text: "Enter a valid IANA timezone, like America/New_York."
+                    font.pixelSize: 12
+                    color: theme.warning
+                    wrapMode: Text.Wrap
+                }
             }
 
             Label {

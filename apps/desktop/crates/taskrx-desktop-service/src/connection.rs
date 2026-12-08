@@ -95,7 +95,7 @@ impl SnapshotTracker {
 enum Command {
     PushNeeded,
     SyncNow,
-    Emit(Event),
+    Emit(Box<Event>),
     Stop,
 }
 
@@ -135,21 +135,21 @@ impl Link {
         let (ticket, outcome) = self.write_now(writes, now);
         match outcome {
             Ok(local) => {
-                let _ = self.commands.send(Command::Emit(Event::Data {
+                let _ = self.commands.send(Command::Emit(Box::new(Event::Data {
                     data: local.data,
                     pending_count: local.pending_count,
                     seq: local.seq,
-                }));
-                let _ = self.commands.send(Command::Emit(Event::Wrote {
+                })));
+                let _ = self.commands.send(Command::Emit(Box::new(Event::Wrote {
                     ticket,
                     result: Ok(()),
-                }));
+                })));
             }
             Err(err) => {
-                let _ = self.commands.send(Command::Emit(Event::Wrote {
+                let _ = self.commands.send(Command::Emit(Box::new(Event::Wrote {
                     ticket,
                     result: Err(err),
-                }));
+                })));
             }
         }
         ticket
@@ -570,7 +570,7 @@ fn handle_sse_frame(
 fn drain_emit_or_stop(commands: &mut mpsc::UnboundedReceiver<Command>, emit: &Emit) -> bool {
     while let Ok(cmd) = commands.try_recv() {
         match cmd {
-            Command::Emit(ev) => emit(ev),
+            Command::Emit(ev) => emit(*ev),
             Command::Stop => return true,
             Command::PushNeeded | Command::SyncNow => {}
         }
@@ -591,7 +591,7 @@ async fn sleep_backoff(
             cmd = commands.recv() => match cmd {
                 Some(Command::Stop) | None => return false,
                 Some(Command::SyncNow) => return true,
-                Some(Command::Emit(ev)) => emit(ev),
+                Some(Command::Emit(ev)) => emit(*ev),
                 Some(Command::PushNeeded) => {}
             }
         }
@@ -746,7 +746,7 @@ async fn run(
                             }
                         }
                     }
-                    Some(Command::Emit(ev)) => emit(ev),
+                    Some(Command::Emit(ev)) => emit(*ev),
                     Some(Command::Stop) | None => return,
                 }
             }
@@ -986,6 +986,7 @@ mod tests {
             schedule: ScheduleTimes::Daily {
                 times: vec!["08:00".into()],
             },
+            timezone_policy: taskrx_core::domain::TimezonePolicy::default(),
             priority: Priority::Normal,
             tags: Vec::new(),
             pills_remaining: Some(30.0),

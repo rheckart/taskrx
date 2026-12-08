@@ -8,8 +8,9 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use reqwest::Client;
 use serde_json::{Value, json};
 use taskrx_core::domain::{
-    InstanceStatus, NoticeResolution, Priority, ReminderKind, ScheduleTimes, SourceKind,
-    default_profile_id, instance_id_for,
+    InstanceStatus, NoticeResolution, Plan, PlanStep, PlanStepAction, PlanStepOffset, Priority,
+    ReminderKind, ScheduleTimes, SourceKind, SpacingRule, TimezonePolicy, default_profile_id,
+    instance_id_for,
 };
 use taskrx_core::events::{DomainEvent, EventStore, MasterKey};
 use taskrx_core::events::store::AnswerOccurrenceInput;
@@ -496,6 +497,7 @@ async fn events_push_dedup_pagination_user_isolation_and_e2ee_sync() {
                     schedule: ScheduleTimes::Daily {
                         times: vec!["08:00".to_string()],
                     },
+                    timezone_policy: TimezonePolicy::default(),
                     priority: Priority::Normal,
                     tags: vec![],
                     pills_remaining: Some(30.0),
@@ -648,6 +650,191 @@ async fn events_push_dedup_pagination_user_isolation_and_e2ee_sync() {
     let rem = alice_phone.get_reminder("rem-1").unwrap().unwrap();
     assert_eq!(rem.name, "Lisinopril");
     assert_eq!(rem.pills_remaining, Some(28.0));
+}
+
+#[tokio::test]
+async fn e2ee_sync_preserves_fixed_zone_spacing_rules_and_anchored_plans() {
+    let srv = spawn_relay(RelayConfig {
+        dev_echo_code: true,
+        ..RelayConfig::default()
+    })
+    .await;
+
+    let desktop = login_device(&srv, "phase4@example.com", Some("desktop")).await;
+    let token = desktop["token"].as_str().unwrap();
+    let uid = desktop["userId"].as_str().unwrap();
+
+    let master_key = MasterKey::generate();
+    let device_a = EventStore::open_in_memory(master_key.clone(), "dev-desktop").unwrap();
+
+    let mut pushed = device_a
+        .append_local_batch(
+            vec![
+                DomainEvent::ReminderCreated {
+                    reminder_id: "rem-thyroid".to_string(),
+                    user_id: uid.to_string(),
+                    profile_id: default_profile_id(),
+                    kind: ReminderKind::Medication,
+                    name: "Levothyroxine".to_string(),
+                    rxcui: None,
+                    dosage: Some("50mcg".to_string()),
+                    instructions: None,
+                    schedule: ScheduleTimes::Daily {
+                        times: vec!["07:00".to_string()],
+                    },
+                    timezone_policy: TimezonePolicy::FixedZone {
+                        zone_id: "America/New_York".to_string(),
+                    },
+                    priority: Priority::Normal,
+                    tags: vec![],
+                    pills_remaining: Some(30.0),
+                    pills_per_dose: Some(1.0),
+                    refill_reminder_days: Some(7),
+                    caregiver_ids: vec![],
+                    active: true,
+                    pauses: vec![],
+                    overrides: vec![],
+                    notice_rules: vec![],
+                    created_at: 1_000,
+                    updated_at: 1_000,
+                },
+                DomainEvent::ReminderCreated {
+                    reminder_id: "rem-calcium".to_string(),
+                    user_id: uid.to_string(),
+                    profile_id: default_profile_id(),
+                    kind: ReminderKind::Medication,
+                    name: "Calcium".to_string(),
+                    rxcui: None,
+                    dosage: Some("500mg".to_string()),
+                    instructions: None,
+                    schedule: ScheduleTimes::Daily {
+                        times: vec!["07:00".to_string()],
+                    },
+                    timezone_policy: TimezonePolicy::FollowLocalClock,
+                    priority: Priority::Normal,
+                    tags: vec![],
+                    pills_remaining: None,
+                    pills_per_dose: Some(1.0),
+                    refill_reminder_days: None,
+                    caregiver_ids: vec![],
+                    active: true,
+                    pauses: vec![],
+                    overrides: vec![],
+                    notice_rules: vec![],
+                    created_at: 1_001,
+                    updated_at: 1_001,
+                },
+            ],
+            1_100,
+        )
+        .unwrap();
+
+    let rule_ev = device_a
+        .upsert_spacing_rule(
+            &SpacingRule {
+                id: "rule-thyroid-calcium".to_string(),
+                user_id: uid.to_string(),
+                profile_id: default_profile_id(),
+                reminder_a_id: "rem-thyroid".to_string(),
+                reminder_b_id: "rem-calcium".to_string(),
+                min_gap_minutes: 240,
+                label: Some("Take 4 hours apart".to_string()),
+                active: true,
+                created_at: 1_200,
+                updated_at: 1_200,
+            },
+            1_200,
+        )
+        .unwrap();
+    pushed.push(rule_ev);
+
+    let plan_ev = device_a
+        .upsert_plan(
+            &Plan {
+                id: "plan-prep".to_string(),
+                user_id: uid.to_string(),
+                profile_id: default_profile_id(),
+                name: "Procedure prep".to_string(),
+                anchor_at: 1_800_000_000_000,
+                anchor_date: Some("2027-01-15".to_string()),
+                steps: vec![PlanStep {
+                    id: "step-1".to_string(),
+                    reminder_id: "rem-calcium".to_string(),
+                    offset: PlanStepOffset::CivilDayTime {
+                        offset_days: -1,
+                        time: "18:00".to_string(),
+                    },
+                    action: PlanStepAction::UpdateSchedule,
+                    label: Some("Evening before".to_string()),
+                }],
+                active: true,
+                created_at: 1_300,
+                updated_at: 1_300,
+            },
+            1_300,
+        )
+        .unwrap();
+    pushed.push(plan_ev);
+
+    let push_res: Value = srv
+        .client
+        .post(format!("{}/v1/events", srv.base_url))
+        .bearer_auth(token)
+        .json(&json!({ "events": pushed }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(push_res["latestSeq"], 4);
+
+    let pull_res: Value = srv
+        .client
+        .get(format!("{}/v1/events?after=0", srv.base_url))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let pulled_wire: Vec<taskrx_core::events::WireEvent> =
+        serde_json::from_value(pull_res["events"].clone()).unwrap();
+    assert_eq!(pulled_wire.len(), 4);
+
+    let device_b = EventStore::open_in_memory(master_key, "dev-android").unwrap();
+    let ingest = device_b.ingest_remote(&pulled_wire).unwrap();
+    assert_eq!(ingest.accepted, 4);
+    assert_eq!(ingest.rejected, 0);
+
+    let thyroid = device_b.get_reminder("rem-thyroid").unwrap().unwrap();
+    assert_eq!(
+        thyroid.timezone_policy,
+        TimezonePolicy::FixedZone {
+            zone_id: "America/New_York".to_string()
+        }
+    );
+    let calcium = device_b.get_reminder("rem-calcium").unwrap().unwrap();
+    assert_eq!(calcium.timezone_policy, TimezonePolicy::FollowLocalClock);
+
+    let rules = device_b
+        .list_spacing_rules(uid, Some(&default_profile_id()), false)
+        .unwrap();
+    assert_eq!(rules.len(), 1);
+    assert_eq!(rules[0].id, "rule-thyroid-calcium");
+    assert_eq!(rules[0].min_gap_minutes, 240);
+    assert_eq!(rules[0].label.as_deref(), Some("Take 4 hours apart"));
+
+    let plans = device_b
+        .list_plans(uid, Some(&default_profile_id()), false)
+        .unwrap();
+    assert_eq!(plans.len(), 1);
+    assert_eq!(plans[0].id, "plan-prep");
+    assert_eq!(plans[0].name, "Procedure prep");
+    assert_eq!(plans[0].anchor_date.as_deref(), Some("2027-01-15"));
+    assert_eq!(plans[0].steps.len(), 1);
+    assert_eq!(plans[0].steps[0].reminder_id, "rem-calcium");
 }
 
 #[tokio::test]
