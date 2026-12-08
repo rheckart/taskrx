@@ -365,4 +365,28 @@ class AddViewModelTest {
         assertEquals("Task added", copyFor(ReminderKind.Task).savedToast)
         assertEquals(listOf("Urgent", "Important", "Normal", "Low"), Priority.entries.map(::priorityLabel))
     }
+
+    @Test
+    fun `saves reminder under activeProfileId by default and respects explicit profile selection`() =
+        withUi(NOW) {
+            container.profiles.create(USER, "Mom", id = "mom")
+            container.settings.setActiveProfileId("mom")
+
+            val vm = vm()
+            vm.setPhrase("vitamin d every morning")
+            vm.read()
+            vm.save().join()
+
+            val momMed = saved().single()
+            assertEquals("mom", momMed.profileId)
+
+            val second = vm()
+            second.setProfileId("self")
+            second.setPhrase("call dentist tomorrow 10am")
+            second.read()
+            second.save().join()
+
+            val selfTask = saved().single { it.name.contains("dentist", ignoreCase = true) }
+            assertEquals("self", selfTask.profileId)
+        }
 }

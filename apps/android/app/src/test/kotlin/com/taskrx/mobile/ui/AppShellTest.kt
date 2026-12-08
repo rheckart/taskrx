@@ -11,6 +11,7 @@ import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -666,5 +667,32 @@ class AppShellTest {
                     .toEpochMilli()
             assertEquals(onceTimes(expectedAt), saved.schedule)
         }
+    }
+
+    @Test
+    fun `single-profile hides profile switcher, multi-profile shows switcher and isolates Today`() {
+        runBlocking {
+            fx.reminder("self-med", ReminderKind.Medication, dailyTimes(listOf("09:00")), createdAt = NOW - 10 * DAY, name = "Self Med")
+        }
+        show()
+        awaitText("Self Med")
+        compose.onNodeWithTag("profile_switcher_bar").assertDoesNotExist()
+
+        runBlocking {
+            fx.container.profiles.create(USER, "Mom", id = "mom")
+            fx.reminder("mom-med", ReminderKind.Medication, dailyTimes(listOf("09:00")), createdAt = NOW - 10 * DAY, name = "Mom Med") {
+                it.copy(profileId = "mom")
+            }
+        }
+        awaitText("Mom")
+        compose.onNodeWithTag("profile_switcher_bar").assertExists()
+
+        compose.onNodeWithTag("profile_chip_mom").performClick()
+        awaitText("Mom Med")
+        compose.onAllNodesWithText("Self Med").assertCountEquals(0)
+
+        compose.onNodeWithTag("profile_chip_self").performClick()
+        awaitText("Self Med")
+        compose.onAllNodesWithText("Mom Med").assertCountEquals(0)
     }
 }

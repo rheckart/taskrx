@@ -3,6 +3,7 @@ package com.taskrx.mobile.notifications
 import com.taskrx.core.asneeded.takings
 import com.taskrx.core.domain.AsNeededTimes
 import com.taskrx.core.domain.InstanceStatus
+import com.taskrx.core.domain.Profile
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.isAnswerable
@@ -11,13 +12,14 @@ import com.taskrx.core.notifications.RearmCause
 import com.taskrx.core.notifications.ReschedulePlan
 import com.taskrx.core.notifications.Tier
 import com.taskrx.core.notifications.belongsToReminder
-import com.taskrx.core.notifications.desiredNotifications
+import com.taskrx.core.notifications.desiredNotificationsForProfiles
 import com.taskrx.core.notifications.planReschedule
-import com.taskrx.core.notifications.snoozeSpec
+import com.taskrx.core.notifications.snoozeSpecForProfiles
 import com.taskrx.core.notifications.snoozesToRearm
 import com.taskrx.core.notifications.tiersToRearm
 import com.taskrx.mobile.data.Clock
 import com.taskrx.mobile.data.InstanceFilter
+import com.taskrx.mobile.data.ProfilesRepository
 import com.taskrx.mobile.data.ReminderInstancesRepository
 import com.taskrx.mobile.data.RemindersRepository
 import java.time.ZoneId
@@ -45,6 +47,7 @@ class NotificationScheduler(
     private val exactAllowed: () -> Boolean,
     private val clock: Clock,
     private val zone: () -> ZoneId = { ZoneId.systemDefault() },
+    private val profiles: ProfilesRepository? = null,
 ) {
     private val lock = Mutex()
 
@@ -71,7 +74,18 @@ class NotificationScheduler(
 
     private suspend fun arm(userId: String, list: List<Reminder>, cause: RearmCause?): ReschedulePlan {
         val now = clock()
-        val rearm = if (cause == null) emptySet() else tiersToRearm(cause)
+        val profileList = profiles?.active(userId).orEmpty()
+        val sig = profileSignature(profileList)
+        val previousSig = snoozes.profileSignature()
+        val profilesChanged = previousSig != null && previousSig != sig
+        val rearm =
+            buildSet {
+                if (cause != null) addAll(tiersToRearm(cause))
+                if (profilesChanged) {
+                    add(Tier.Medication)
+                    add(Tier.Task)
+                }
+            }
 
         // A snooze that has fired is just a leftover record; cancelling it also
         // clears the ledger's claim on it. Only a dose's: a task's work request that is due
@@ -98,7 +112,7 @@ class NotificationScheduler(
                         (it.reminderKind == ReminderKind.Task && it.status == InstanceStatus.Snoozed && (it.snoozedUntil ?: 0L) > now)
                 }
                 .mapTo(HashSet()) { it.reminderId to it.scheduledTime }
-        val desired = desiredNotifications(list, now, zone(), answered, takingsOf(userId, list, now))
+        val desired = desiredNotificationsForProfiles(list, profileList, now, zone(), answered, takingsOf(userId, list, now))
         val armed = medication.armed() + tasks.armed()
         val plan = planReschedule(desired, armed, exactAllowed(), rearm)
 
@@ -109,10 +123,24 @@ class NotificationScheduler(
         // armed is the medication set.
         for (spec in plan.create) gateway(spec.tier).arm(spec)
 
+        if (profilesChanged) {
+            for (spec in snoozes.all().filter { it.fireAt > now }) {
+                val reminder = reminders.get(spec.reminderId) ?: continue
+                val updated = snoozeSpecForProfiles(reminder, profileList, spec.scheduledTime, spec.fireAt, now)
+                snoozes.put(updated)
+                if (cause == null) gateway(updated.tier).arm(updated)
+            }
+        }
         if (cause != null) {
             for (spec in snoozesToRearm(snoozes.all(), cause, now)) gateway(spec.tier).arm(spec)
         }
+        snoozes.setProfileSignature(sig)
         return plan
+    }
+
+    private fun profileSignature(profiles: List<Profile>): String {
+        val active = profiles.filter { it.active }
+        return if (active.size <= 1) "single" else active.sortedBy { it.id }.joinToString("|") { "${it.id}=${it.name}" }
     }
 
     /**
@@ -137,7 +165,8 @@ class NotificationScheduler(
      */
     suspend fun snooze(reminderId: String, scheduledTime: Long, snoozeUntil: Long): Boolean {
         val reminder = reminders.get(reminderId) ?: return false
-        val spec = snoozeSpec(reminder, scheduledTime, snoozeUntil, clock())
+        val profileList = profiles?.active(reminder.userId).orEmpty()
+        val spec = snoozeSpecForProfiles(reminder, profileList, scheduledTime, snoozeUntil, clock())
         lock.withLock {
             for (prior in snoozes.removeForOccurrence(reminderId, scheduledTime)) {
                 gateway(prior.tier).cancel(prior.id)

@@ -113,7 +113,7 @@ class SuppliesViewModel(
     private suspend fun load() {
         val userId = app.session.userId
         try {
-            val reading = app.refills.read(userId, app.clock())
+            val reading = app.refills.read(userId, app.clock(), app.activeProfileId.value)
             // No reschedule after the raise or withdrawal: a Refill Reminder has no Schedule, so
             // it never produces an Occurrence and arming cannot change.
             mutable.update {

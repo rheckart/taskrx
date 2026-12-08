@@ -1,7 +1,9 @@
 package com.taskrx.mobile.refill
 
+import com.taskrx.core.domain.DEFAULT_PROFILE_ID
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderKind
+import com.taskrx.core.domain.normalizeProfileId
 import com.taskrx.core.refill.ReconcileRefillsInput
 import com.taskrx.core.refill.RefillProjection
 import com.taskrx.core.refill.projectRefill
@@ -43,7 +45,8 @@ class RefillReader(
     private val mintId: IdGenerator = RandomUuid,
     private val zone: () -> ZoneId = { ZoneId.systemDefault() },
 ) {
-    suspend fun read(userId: String, now: Long): RefillReading {
+    suspend fun read(userId: String, now: Long, profileId: String = DEFAULT_PROFILE_ID): RefillReading {
+        val targetProfile = normalizeProfileId(profileId)
         // Stopped medications included, because reconcileRefills withdraws their standing
         // warnings; they are filtered out of `rows` below.
         val medications = reminders.list(userId, ReminderKind.Medication, includeInactive = true)
@@ -65,6 +68,7 @@ class RefillReader(
                     name = raised.name,
                     schedule = raised.schedule,
                     priority = raised.priority,
+                    profileId = raised.profileId,
                 ),
             )
         }
@@ -74,11 +78,15 @@ class RefillReader(
 
         val rows =
             medications
-                .filter { it.active }
+                .filter { it.active && it.profileId == targetProfile }
                 .map { RefillRow(it, projectRefill(it, now, zone())) }
                 .sortedBy(::daysUntilEmpty)
 
-        return RefillReading(rows, plan.raise.map { it.name }, plan.retire.map { it.name })
+        return RefillReading(
+            rows,
+            plan.raise.filter { it.profileId == targetProfile }.map { it.name },
+            plan.retire.filter { it.profileId == targetProfile }.map { it.name },
+        )
     }
 
     /**

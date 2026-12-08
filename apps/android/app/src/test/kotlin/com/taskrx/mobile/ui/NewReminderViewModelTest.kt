@@ -194,4 +194,25 @@ class NewReminderViewModelTest {
             assertEquals("", med.state.value.notes)
             assertIs<DailyTimes>(med.state.value.schedule)
         }
+
+    @Test
+    fun `defaults to activeProfileId and allows overriding target profile`() =
+        withUi(NOW) {
+            container.profiles.create(USER, "Mom", id = "mom")
+            container.settings.setActiveProfileId("mom")
+
+            val vm = vm(ReminderKind.Medication)
+            assertEquals("mom", vm.state.value.profileId)
+            assertEquals(listOf("self", "mom"), vm.state.value.profiles.map { it.id })
+
+            vm.setName("Lisinopril")
+            vm.save().join()
+            assertEquals("mom", saved().single().profileId)
+
+            val selfVm = vm(ReminderKind.Task)
+            selfVm.setProfileId("self")
+            selfVm.setName("Order refills")
+            selfVm.save().join()
+            assertEquals("self", saved().single { it.name == "Order refills" }.profileId)
+        }
 }

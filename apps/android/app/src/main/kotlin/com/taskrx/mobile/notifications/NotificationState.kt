@@ -83,6 +83,18 @@ class SnoozeStore(private val store: NotificationPrefs) {
     private fun write(specs: List<NotificationSpec>) {
         store.prefs.edit().putStringSet(key, specs.map(SpecCodec::encode).toSet()).commit()
     }
+
+    @Synchronized
+    fun profileSignature(): String? = store.prefs.getString(PROFILE_SIG_KEY, null)
+
+    @Synchronized
+    fun setProfileSignature(signature: String) {
+        store.prefs.edit().putString(PROFILE_SIG_KEY, signature).commit()
+    }
+
+    private companion object {
+        const val PROFILE_SIG_KEY = "profile_signature"
+    }
 }
 
 /**

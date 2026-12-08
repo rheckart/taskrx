@@ -1,6 +1,8 @@
 package com.taskrx.mobile.data
 
+import com.taskrx.core.domain.DEFAULT_PROFILE_ID
 import com.taskrx.core.domain.NoticeRule
+import com.taskrx.core.domain.normalizeProfileId
 import com.taskrx.core.domain.OccurrenceOverride
 import com.taskrx.core.domain.PauseWindow
 import com.taskrx.core.domain.Priority
@@ -41,6 +43,7 @@ data class CreateReminderInput(
     val pillsPerDose: Double? = null,
     val refillReminderDays: Int? = null,
     val caregiverIds: List<String>? = null,
+    val profileId: String = DEFAULT_PROFILE_ID,
 )
 
 /**
@@ -105,6 +108,7 @@ class RemindersRepository(
                 active = true,
                 createdAt = now,
                 updatedAt = now,
+                profileId = normalizeProfileId(input.profileId),
             )
         store.createReminder(reminder, input.rxcui, now)
         onWrite()
@@ -115,7 +119,9 @@ class RemindersRepository(
         userId: String,
         kind: ReminderKind? = null,
         includeInactive: Boolean = false,
-    ): List<Reminder> = store.listReminders(userId, kind, includeInactive)
+        profileId: String? = null,
+    ): List<Reminder> =
+        store.listRemindersForProfile(userId, profileId?.let(::normalizeProfileId), kind, includeInactive)
 
     suspend fun get(id: String): Reminder? = store.getReminder(id)
 

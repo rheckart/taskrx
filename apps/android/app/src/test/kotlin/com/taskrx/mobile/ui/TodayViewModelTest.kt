@@ -948,4 +948,26 @@ class TodayViewModelTest {
             assertEquals(1.5, updated.unitsConsumed)
             assertEquals(8.5, container.reminders.get("tylenol")!!.pillsRemaining)
         }
+
+    @Test
+    fun `scopes Today rows, Tasks tab sections, and as-needed meds to activeProfileId`() =
+        withUi(MIDNIGHT + 12 * HOUR) {
+            container.profiles.create(USER, "Mom", id = "mom")
+            reminder("self-med", schedule = dailyTimes(listOf("09:00")), createdAt = MIDNIGHT - DAY, name = "Self Med") { it.copy(profileId = "self") }
+            reminder("self-task", ReminderKind.Task, onceTimes(MIDNIGHT + 14 * HOUR), createdAt = MIDNIGHT - DAY, name = "Self Task") { it.copy(profileId = "self") }
+            reminder("mom-med", schedule = dailyTimes(listOf("09:00")), createdAt = MIDNIGHT - DAY, name = "Mom Med") { it.copy(profileId = "mom") }
+            reminder("mom-prn", schedule = asNeededTimes(240), createdAt = MIDNIGHT - DAY, name = "Mom PRN") { it.copy(profileId = "mom") }
+
+            val vm = vm()
+            vm.refresh().join()
+            assertEquals(listOf("Self Med"), vm.state.value.rows.filter { it.kind == ReminderKind.Medication }.map { it.name })
+            assertEquals(listOf("Self Task"), vm.state.value.sections.dueToday.map { it.name })
+            assertTrue(vm.state.value.asNeeded.isEmpty())
+
+            container.settings.setActiveProfileId("mom")
+            vm.refresh().join()
+            assertEquals(listOf("Mom Med"), vm.state.value.rows.filter { it.kind == ReminderKind.Medication }.map { it.name })
+            assertTrue(vm.state.value.sections.dueToday.isEmpty())
+            assertEquals(listOf("Mom PRN"), vm.state.value.asNeeded.map { it.reminder.name })
+        }
 }

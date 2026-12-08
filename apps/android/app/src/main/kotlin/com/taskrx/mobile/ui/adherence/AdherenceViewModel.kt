@@ -46,7 +46,7 @@ class AdherenceViewModel(private val app: AppContainer) : ViewModel() {
 
     private suspend fun load() {
         try {
-            val reading = app.adherence.read(app.session.userId, app.clock())
+            val reading = app.adherence.read(app.session.userId, app.clock(), app.activeProfileId.value)
             mutable.update { it.copy(reading = reading, error = null) }
         } catch (e: CancellationException) {
             throw e

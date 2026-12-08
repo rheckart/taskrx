@@ -424,4 +424,24 @@ class RemindersViewModelTest {
             vm.save().join()
             assertEquals(EditState.Loading, vm.state.value)
         }
+
+    @Test
+    fun `RemindersViewModel scopes to activeProfileId and EditReminderViewModel hides single-profile label`() =
+        withUi(NOW) {
+            reminder("self-r", name = "Self Med") { it.copy(profileId = "self") }
+
+            val remindersVm = RemindersViewModel(container)
+            remindersVm.refresh().join()
+            assertEquals(listOf("Self Med"), remindersVm.state.value.entries.map { it.reminder.name })
+            assertNull(editing("self-r").second.profileName)
+
+            container.profiles.create(USER, "Mom", id = "mom")
+            reminder("mom-r", name = "Mom Med") { it.copy(profileId = "mom") }
+
+            container.settings.setActiveProfileId("mom")
+            remindersVm.refresh().join()
+            assertEquals(listOf("Mom Med"), remindersVm.state.value.entries.map { it.reminder.name })
+            assertEquals("Mom", editing("mom-r").second.profileName)
+            assertEquals("Me", editing("self-r").second.profileName)
+        }
 }

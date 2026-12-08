@@ -19,6 +19,7 @@ import com.taskrx.core.domain.PauseWindow
 import com.taskrx.core.domain.PhaseRule
 import com.taskrx.core.domain.PhasedTimes
 import com.taskrx.core.domain.Priority
+import com.taskrx.core.domain.Profile
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderAction
 import com.taskrx.core.domain.ReminderInstance
@@ -47,6 +48,7 @@ import uniffi.taskrx_core.OccurrenceOverride as FfiOccurrenceOverride
 import uniffi.taskrx_core.PauseWindow as FfiPauseWindow
 import uniffi.taskrx_core.PhaseRule as FfiPhaseRule
 import uniffi.taskrx_core.Priority as FfiPriority
+import uniffi.taskrx_core.Profile as FfiProfile
 import uniffi.taskrx_core.Reminder as FfiReminder
 import uniffi.taskrx_core.ReminderAction as FfiReminderAction
 import uniffi.taskrx_core.ReminderInstance as FfiReminderInstance
@@ -267,6 +269,7 @@ internal fun Reminder.toFfi(): FfiReminder =
     FfiReminder(
         id = id,
         userId = userId,
+        profileId = profileId,
         kind = kind.toFfi(),
         name = name,
         dosage = dosage,
@@ -307,6 +310,7 @@ internal fun FfiReminder.toDomain(): Reminder =
         pauses = pauses.map(FfiPauseWindow::toDomain),
         overrides = overrides.map(FfiOccurrenceOverride::toDomain),
         noticeRules = noticeRules.map(FfiNoticeRule::toDomain),
+        profileId = profileId,
     )
 
 internal fun ReminderInstance.toFfi(): FfiReminderInstance =
@@ -410,6 +414,26 @@ internal fun FfiWatchedSource.toDomain(): WatchedSource =
         kind = kind.toDomain(),
         value = value,
         label = label,
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+    )
+
+internal fun Profile.toFfi(): FfiProfile =
+    FfiProfile(
+        id = id,
+        userId = userId,
+        name = name,
+        active = active,
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+    )
+
+internal fun FfiProfile.toDomain(): Profile =
+    Profile(
+        id = id,
+        userId = userId,
+        name = name,
+        active = active,
         createdAt = createdAt,
         updatedAt = updatedAt,
     )

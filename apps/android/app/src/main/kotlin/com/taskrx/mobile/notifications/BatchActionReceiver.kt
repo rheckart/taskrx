@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import com.taskrx.core.batch.BatchAction
+import com.taskrx.core.domain.DEFAULT_PROFILE_ID
+import com.taskrx.core.domain.normalizeProfileId
 import com.taskrx.mobile.TaskRxApplication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,13 +27,19 @@ class BatchActionReceiver : BroadcastReceiver() {
     internal fun handle(context: Context, intent: Intent): Job? {
         val action = BatchAction.fromWire(intent.getStringExtra(EXTRA_ACTION))
         val scheduledTime = intent.getLongExtra(EXTRA_TIME, -1L)
+        val profileId = normalizeProfileId(intent.getStringExtra(EXTRA_PROFILE_ID))
         val reminderIds = intent.getStringArrayListExtra(EXTRA_REMINDER_IDS)
         if (intent.action != ACTION_BATCH || action == null || scheduledTime < 0 || reminderIds.isNullOrEmpty()) {
             Log.w("batch", "ignored a batch intent that could not be read")
             return null
         }
-        // The batch button stands for the whole moment, so it answers what is in the shade now, not only what it was built with.
-        val ids = if (intent.getBooleanExtra(EXTRA_WHOLE_MOMENT, false)) (reminderIds + NotificationPoster.doseReminderIds(context, scheduledTime)).distinct() else reminderIds
+        // The batch button stands for the whole moment within its profile, so it never sweeps another profile's doses.
+        val ids =
+            if (intent.getBooleanExtra(EXTRA_WHOLE_MOMENT, false)) {
+                (reminderIds + NotificationPoster.doseReminderIds(context, scheduledTime, profileId)).distinct()
+            } else {
+                reminderIds
+            }
         val container = (context.applicationContext as TaskRxApplication).container
         return CoroutineScope(Dispatchers.Default).launch {
             val result = container.batch.answer(action, scheduledTime, ids)
@@ -42,6 +50,7 @@ class BatchActionReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_BATCH = "com.taskrx.mobile.action.BATCH_ANSWER"
         const val EXTRA_ACTION = "action"
+        const val EXTRA_PROFILE_ID = "profileId"
         const val EXTRA_TIME = "scheduledTime"
         /** Set on the batch notification's buttons only; a single dose's buttons answer that dose. */
         const val EXTRA_WHOLE_MOMENT = "wholeMoment"

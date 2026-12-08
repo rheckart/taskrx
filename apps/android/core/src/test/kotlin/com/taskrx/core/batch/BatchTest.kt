@@ -13,7 +13,8 @@ class BatchTest {
         at: Long = 100,
         status: InstanceStatus = InstanceStatus.Pending,
         kind: ReminderKind = ReminderKind.Medication,
-    ) = TimelineRow("r-$name", null, name, null, kind, at, status, null, false, null)
+        profileId: String = "self",
+    ) = TimelineRow("r-$name", null, name, null, kind, at, status, null, false, null, profileId = profileId)
 
     @Test
     fun `two doses at one moment are a batch`() {
@@ -75,5 +76,25 @@ class BatchTest {
     @Test
     fun `the words count the doses and name them in order`() {
         assertEquals(BatchText("3 doses due", "A, B, C"), batchText(listOf("C", "A", "B")))
+    }
+
+    @Test
+    fun `isolates batch slots, notification ids, and batch titles per profile`() {
+        val slots = batchSlotsByProfile(
+            listOf(
+                row("A", at = 100, profileId = "self"),
+                row("B", at = 100, profileId = "self"),
+                row("C", at = 100, profileId = "mom"),
+                row("D", at = 100, profileId = "mom"),
+            ),
+        )
+        assertEquals(2, slots.size)
+        assertEquals(listOf("A", "B"), slots.first { it.profileId == "self" }.rows.map { it.name })
+        assertEquals(listOf("C", "D"), slots.first { it.profileId == "mom" }.rows.map { it.name })
+
+        assertEquals("batch-100", batchNotificationIdForProfile("self", 100))
+        assertEquals("batch-mom-100", batchNotificationIdForProfile("mom", 100))
+        assertEquals(BatchText("2 doses due", "A, B"), batchTextForProfile(listOf("B", "A"), null))
+        assertEquals(BatchText("[Mom] 2 doses due", "A, B"), batchTextForProfile(listOf("B", "A"), "Mom"))
     }
 }

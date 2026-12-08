@@ -1,10 +1,17 @@
 package com.taskrx.mobile.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -13,8 +20,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +44,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.taskrx.core.domain.Profile
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.notices.readSharedMoment
 import com.taskrx.mobile.AppContainer
@@ -189,6 +200,20 @@ private fun AppShell(
     // slot is composed lazily and `previousBackStackEntry` is not state, so a read there
     // would never be redone when the stack changes.
     val canGoBack = backStack != null && navController.previousBackStackEntry != null
+    val activeProfileId by container.activeProfileId.collectAsState()
+    val profileVersion by container.profileVersion.collectAsState()
+    val syncVersion = container.sync?.syncVersion?.collectAsState()?.value ?: 0L
+    var activeProfiles by remember { mutableStateOf<List<Profile>>(emptyList()) }
+    val profileScope = rememberCoroutineScope()
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        profileScope.launch {
+            activeProfiles = runCatching { container.activeProfiles() }.getOrDefault(emptyList())
+        }
+    }
+    LaunchedEffect(profileVersion, syncVersion) {
+        activeProfiles = runCatching { container.activeProfiles() }.getOrDefault(emptyList())
+    }
 
     TaskRxTheme {
         Scaffold(
@@ -219,16 +244,52 @@ private fun AppShell(
                 )
             },
         ) { padding ->
-            Box(Modifier.padding(padding).imePadding()) {
-                AppNavHost(container, navController)
-                ToastHost(container.toaster, Modifier.align(Alignment.TopCenter).padding(top = 8.dp))
+            Column(Modifier.padding(padding).imePadding()) {
+                if (activeProfiles.size > 1) {
+                    ProfileSwitcherBar(
+                        profiles = activeProfiles,
+                        selectedId = activeProfileId,
+                        onSelect = container.settings::setActiveProfileId,
+                    )
+                }
+                Box(Modifier.weight(1f)) {
+                    AppNavHost(container, navController, activeProfileId, profileVersion)
+                    ToastHost(container.toaster, Modifier.align(Alignment.TopCenter).padding(top = 8.dp))
+                }
             }
         }
     }
 }
 
 @Composable
-private fun AppNavHost(container: AppContainer, navController: NavController) {
+private fun ProfileSwitcherBar(
+    profiles: List<Profile>,
+    selectedId: String,
+    onSelect: (String) -> Unit,
+) {
+    LazyRow(
+        modifier = Modifier.fillMaxWidth().testTag("profile_switcher_bar"),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(profiles, key = { it.id }) { profile ->
+            FilterChip(
+                selected = profile.id == selectedId,
+                onClick = { onSelect(profile.id) },
+                label = { Text(profile.name) },
+                modifier = Modifier.testTag("profile_chip_${profile.id}"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AppNavHost(
+    container: AppContainer,
+    navController: NavController,
+    activeProfileId: String,
+    profileVersion: Long,
+) {
     val host = navController as androidx.navigation.NavHostController
     val syncVersion = container.sync?.syncVersion?.collectAsState()?.value ?: 0L
 
@@ -248,6 +309,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             // still pending. This also picks up rows a background pull merged meanwhile.
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
             RefreshOnSync(syncVersion) { vm.refresh() }
+            RefreshOnProfile(activeProfileId) { vm.refresh() }
 
             TodayContent(
                 state = state,
@@ -326,6 +388,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             val snoozeMinutes by container.settings.snoozeMinutes.collectAsState()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
             RefreshOnSync(syncVersion) { vm.refresh() }
+            RefreshOnProfile(activeProfileId) { vm.refresh() }
             SettingsContent(
                 snoozeMinutes = snoozeMinutes,
                 onSnoozeMinutes = container.settings::setSnoozeMinutes,
@@ -359,6 +422,20 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
                 importKeyError = state.importKeyError,
                 importBusy = state.importBusy,
                 onSubmitImportKey = vm::importRecoveryKey,
+                profiles = state.profiles,
+                addingProfile = state.addingProfile,
+                onStartAddProfile = vm::startAddProfile,
+                onCancelAddProfile = vm::cancelAddProfile,
+                newProfileName = state.newProfileName,
+                onNewProfileName = vm::setNewProfileName,
+                onSaveNewProfile = vm::saveNewProfile,
+                renamingProfileId = state.renamingProfileId,
+                renameProfileName = state.renameProfileName,
+                onStartRenameProfile = vm::startRenameProfile,
+                onCancelRenameProfile = vm::cancelRenameProfile,
+                onRenameProfileName = vm::setRenameProfileName,
+                onSaveProfileRename = vm::saveProfileRename,
+                onArchiveProfile = vm::archiveProfile,
             )
         }
 
@@ -414,6 +491,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
         composable(Routes.ADD) {
             val vm = viewModel<AddViewModel>(factory = viewModelFactory { initializer { AddViewModel(container) } })
             val state by vm.state.collectAsState()
+            LaunchedEffect(activeProfileId, profileVersion) { vm.refreshProfiles(activeProfileId) }
             // To the day, for both Kinds. One with no time lands in the Backlog.
             LaunchedEffect(state.saved) { if (state.saved) backToToday() }
             AddContent(state, vm, now = container.clock::invoke)
@@ -432,6 +510,8 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
                 container,
                 ReminderKind.Task,
                 ::backToToday,
+                activeProfileId = activeProfileId,
+                profileVersion = profileVersion,
                 initialName = entry.arguments?.getString(Routes.ARG_NAME).orEmpty(),
                 initialNotes = entry.arguments?.getString(Routes.ARG_NOTES).orEmpty(),
                 initialAt = entry.arguments?.getString(Routes.ARG_AT)?.toLongOrNull(),
@@ -449,6 +529,8 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
                 container,
                 ReminderKind.Medication,
                 ::backToToday,
+                activeProfileId = activeProfileId,
+                profileVersion = profileVersion,
                 initialName = entry.arguments?.getString(Routes.ARG_NAME).orEmpty(),
                 rxcui = entry.arguments?.getString(Routes.ARG_RXCUI),
             )
@@ -459,6 +541,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             val state by vm.state.collectAsState()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
             RefreshOnSync(syncVersion) { vm.refresh() }
+            RefreshOnProfile(activeProfileId) { vm.refresh() }
             BacklogContent(
                 state,
                 BacklogActions(
@@ -475,6 +558,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             val state by vm.state.collectAsState()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
             RefreshOnSync(syncVersion) { vm.refresh() }
+            RefreshOnProfile(activeProfileId) { vm.refresh() }
             CatchUpContent(
                 state = state,
                 onRefresh = { vm.refresh(pulled = true) },
@@ -488,6 +572,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             val state by vm.state.collectAsState()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
             RefreshOnSync(syncVersion) { vm.refresh() }
+            RefreshOnProfile(activeProfileId) { vm.refresh() }
             HistoryContent(state, onRefresh = { vm.refresh(pulled = true) }, now = container.clock())
         }
 
@@ -503,6 +588,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             val state by vm.state.collectAsState()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
             RefreshOnSync(syncVersion) { vm.refresh() }
+            RefreshOnProfile(activeProfileId) { vm.refresh() }
             RemindersContent(
                 state,
                 RemindersActions(
@@ -536,6 +622,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             val state by vm.state.collectAsState()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
             RefreshOnSync(syncVersion) { vm.refresh() }
+            RefreshOnProfile(activeProfileId) { vm.refresh() }
             AdherenceContent(state, onRefresh = { vm.refresh(pulled = true) })
         }
 
@@ -543,6 +630,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             val vm = screenViewModel { AddDoseViewModel(container) }
             val state by vm.state.collectAsState()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+            RefreshOnProfile(activeProfileId) { vm.refresh() }
             LaunchedEffect(state.saved) { if (state.saved) host.popBackStack() }
             AddDoseContent(
                 state,
@@ -557,6 +645,7 @@ private fun AppNavHost(container: AppContainer, navController: NavController) {
             val state by vm.state.collectAsState()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
             RefreshOnSync(syncVersion) { vm.refresh() }
+            RefreshOnProfile(activeProfileId) { vm.refresh() }
             SuppliesContent(
                 state,
                 SuppliesActions(
@@ -594,6 +683,8 @@ private fun NewReminder(
     container: AppContainer,
     kind: ReminderKind,
     onSaved: () -> Unit,
+    activeProfileId: String,
+    profileVersion: Long,
     initialName: String = "",
     rxcui: String? = null,
     initialNotes: String = "",
@@ -601,6 +692,7 @@ private fun NewReminder(
 ) {
     val vm = screenViewModel { NewReminderViewModel(container, kind, initialName, rxcui, initialNotes, initialAt) }
     val state by vm.state.collectAsState()
+    LaunchedEffect(activeProfileId, profileVersion) { vm.refreshProfiles(activeProfileId) }
     LaunchedEffect(state.saved) { if (state.saved) onSaved() }
     NewReminderContent(state, vm, now = container.clock::invoke)
 }
@@ -613,6 +705,20 @@ private fun RefreshOnSync(
 ) {
     LaunchedEffect(syncVersion) {
         if (syncVersion > 0L) onRefresh()
+    }
+}
+
+@Composable
+private fun RefreshOnProfile(
+    activeProfileId: String,
+    onRefresh: () -> Unit,
+) {
+    var seen by remember { mutableStateOf(activeProfileId) }
+    LaunchedEffect(activeProfileId) {
+        if (activeProfileId != seen) {
+            seen = activeProfileId
+            onRefresh()
+        }
     }
 }
 

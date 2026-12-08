@@ -13,6 +13,8 @@ package com.taskrx.core.domain
  * identifiers and instants.
  */
 
+import uniffi.taskrx_core.normalizeProfileId as ffiNormalizeProfileId
+
 /** Anything with a last-write timestamp; what the sync conflict rules read. */
 interface Timestamped {
     val updatedAt: Long
@@ -22,6 +24,20 @@ interface Timestamped {
 interface StatusTracked : Timestamped {
     val status: InstanceStatus
 }
+
+const val DEFAULT_PROFILE_ID: String = "self"
+const val DEFAULT_PROFILE_NAME: String = "Me"
+
+fun normalizeProfileId(raw: String?): String = ffiNormalizeProfileId(raw)
+
+data class Profile(
+    val id: String,
+    val userId: String,
+    val name: String,
+    val active: Boolean,
+    val createdAt: Long,
+    override val updatedAt: Long,
+) : Timestamped
 
 data class Reminder(
     val id: String,
@@ -52,6 +68,7 @@ data class Reminder(
      * nothing is proposed, and the person can still apply a notice by hand.
      */
     val noticeRules: List<NoticeRule> = emptyList(),
+    val profileId: String = DEFAULT_PROFILE_ID,
 ) : Timestamped
 
 /**
@@ -82,6 +99,7 @@ fun createReminder(
     pauses: List<PauseWindow> = emptyList(),
     overrides: List<OccurrenceOverride> = emptyList(),
     noticeRules: List<NoticeRule> = emptyList(),
+    profileId: String = DEFAULT_PROFILE_ID,
 ): Reminder =
     Reminder(
         id = id,
@@ -103,6 +121,7 @@ fun createReminder(
         pauses = pauses.toList(),
         overrides = overrides.toList(),
         noticeRules = noticeRules.toList(),
+        profileId = profileId,
     )
 
 data class ReminderInstance(

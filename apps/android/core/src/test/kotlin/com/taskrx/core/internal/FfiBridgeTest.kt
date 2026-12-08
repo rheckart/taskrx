@@ -2,6 +2,7 @@ package com.taskrx.core.internal
 
 import com.taskrx.core.asneeded.asNeededOf
 import com.taskrx.core.domain.CycleTimes
+import com.taskrx.core.domain.DEFAULT_PROFILE_ID
 import com.taskrx.core.domain.InstanceStatus
 import com.taskrx.core.domain.Notice
 import com.taskrx.core.domain.NoticeResolution
@@ -9,6 +10,7 @@ import com.taskrx.core.domain.NoticeRule
 import com.taskrx.core.domain.PhaseRule
 import com.taskrx.core.domain.PhasedTimes
 import com.taskrx.core.domain.Priority
+import com.taskrx.core.domain.Profile
 import com.taskrx.core.domain.ReminderInstance
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.ReminderPhase
@@ -25,7 +27,9 @@ import com.taskrx.core.notices.occurrenceOptionsAround
 import com.taskrx.core.notices.proposalFor
 import com.taskrx.core.notices.proposalsFor
 import com.taskrx.core.notices.readNoticeDate
+import com.taskrx.core.notifications.NotificationSpec
 import com.taskrx.core.notifications.TapOutcome
+import com.taskrx.core.notifications.Tier
 import com.taskrx.core.notifications.asNeededReadySpec
 import com.taskrx.core.notifications.taskIdPrefixFor
 import com.taskrx.core.parser.jsTrim
@@ -177,11 +181,23 @@ class FfiBridgeTest {
             )
         assertEquals(2.5, answer.toFfi().unitsConsumed)
 
-        val need = FfiSupplyNeed("r1", "Prednisone", "5mg", 4L, 10.0, 6.0, 4.0).toDomain()
+        val need = FfiSupplyNeed("r1", DEFAULT_PROFILE_ID, "Prednisone", "5mg", 4L, 10.0, 6.0, 4.0).toDomain()
         assertEquals(
-            SupplyNeed("r1", "Prednisone", "5mg", 4L, 10.0, 6.0, 4.0),
+            SupplyNeed("r1", "Prednisone", "5mg", 4L, 10.0, 6.0, 4.0, DEFAULT_PROFILE_ID),
             need,
         )
+
+        val profile = Profile(id = "mom", userId = "u1", name = "Mom", active = true, createdAt = 1L, updatedAt = 2L)
+        assertEquals(profile, profile.toFfi().toDomain())
+
+        val momRem = createReminder(id = "r_mom", userId = "u1", kind = ReminderKind.Medication, name = "Vit D", createdAt = 1L, updatedAt = 2L, profileId = "mom")
+        assertEquals("mom", momRem.toFfi().toDomain().profileId)
+
+        val momOcc = ScheduledOccurrence("occ-mom", "r_mom", "Vit D", null, 3_000L, profileId = "mom")
+        assertEquals(momOcc, momOcc.toFfi().toDomain())
+
+        val momSpec = NotificationSpec("id", Tier.Medication, 3_000L, "Vit D", "Take", "r_mom", 3_000L, profileId = "mom")
+        assertEquals(momSpec, momSpec.toFfi().toDomain())
 
         val rowWithDose =
             TimelineRow(

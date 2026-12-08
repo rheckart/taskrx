@@ -112,15 +112,17 @@ class PostingTest {
 class SpecCodecTest {
     @Test
     fun `round trips both Tiers and the snooze flag`() {
-        for (spec in listOf(DOSE, TASK, TASK.copy(snoozed = true), DOSE.copy(asNeeded = true))) {
+        for (spec in listOf(DOSE, TASK, TASK.copy(snoozed = true), DOSE.copy(asNeeded = true), DOSE.copy(profileId = "mom"))) {
             assertEquals(spec, SpecCodec.decode(SpecCodec.encode(spec)))
         }
     }
 
     @Test
-    fun `decoding is total`() {
+    fun `decoding is total and defaults missing profileId to self`() {
         assertNull(SpecCodec.decode(null))
         assertNull(SpecCodec.decode("{"))
         assertNull(SpecCodec.decode("""{"id":"a","tier":"nope","fireAt":1,"title":"t","body":"b","reminderId":"r","scheduledTime":1}"""))
+        val legacy = SpecCodec.decode("""{"id":"a","tier":"medication","fireAt":1,"title":"t","body":"b","reminderId":"r","scheduledTime":1}""")
+        assertEquals("self", legacy?.profileId)
     }
 }

@@ -80,7 +80,7 @@ class RemindersViewModel(
         try {
             val now = app.clock()
             val entries =
-                app.reminders.list(userId).map {
+                app.reminders.list(userId, profileId = app.activeProfileId.value).map {
                     ReminderEntry(it, app.instances.lastCompletedFor(userId, it.id), reminderPhaseInZone(it, now, zone()))
                 }
             mutable.update { it.copy(entries = entries, error = null) }

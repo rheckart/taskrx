@@ -2,6 +2,7 @@ package com.taskrx.mobile.ui.history
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.taskrx.core.domain.DEFAULT_PROFILE_ID
 import com.taskrx.core.domain.ReminderInstance
 import com.taskrx.mobile.AppContainer
 import com.taskrx.mobile.data.InstanceFilter
@@ -50,13 +51,20 @@ class HistoryViewModel(private val app: AppContainer) : ViewModel() {
 
     private suspend fun load() {
         val userId = app.session.userId
+        val profileId = app.activeProfileId.value
         try {
             val instances = app.instances.list(InstanceFilter(userId))
             val parents = app.reminders.list(userId, includeInactive = true).associateBy { it.id }
             val items =
-                instances.map { instance ->
+                instances.mapNotNull { instance ->
                     val parent = parents[instance.reminderId]
-                    HistoryItem(instance, parent?.name ?: UNKNOWN_REMINDER, parent?.dosage)
+                    val matchesProfile =
+                        if (parent != null) parent.profileId == profileId else profileId == DEFAULT_PROFILE_ID
+                    if (matchesProfile) {
+                        HistoryItem(instance, parent?.name ?: UNKNOWN_REMINDER, parent?.dosage)
+                    } else {
+                        null
+                    }
                 }
             mutable.update { it.copy(items = items, error = null) }
         } catch (e: CancellationException) {

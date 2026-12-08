@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.taskrx.core.domain.ReminderKind
+import com.taskrx.mobile.ui.components.ChoiceRow
 import com.taskrx.mobile.ui.components.ErrorText
 import com.taskrx.mobile.ui.components.FieldLabel
 import com.taskrx.mobile.ui.components.HintText
@@ -39,6 +40,10 @@ fun NewReminderContent(
     val copy = copyFor(state.kind)
 
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        if (state.profiles.size > 1) {
+            FieldLabel("Profile", Modifier.padding(top = 0.dp))
+            ChoiceRow(state.profiles.map { it.id to it.name }, state.profileId, vm::setProfileId, Modifier.padding(bottom = 12.dp))
+        }
         ReminderFields(
             kind = state.kind,
             name = state.name,

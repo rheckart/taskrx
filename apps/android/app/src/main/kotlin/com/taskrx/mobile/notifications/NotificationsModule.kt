@@ -11,6 +11,7 @@ import com.taskrx.core.notifications.dueWhileAway
 import com.taskrx.core.sweep.GRACE_PERIOD_MS
 import com.taskrx.mobile.data.Clock
 import com.taskrx.mobile.data.InstanceFilter
+import com.taskrx.mobile.data.ProfilesRepository
 import com.taskrx.mobile.data.ReminderInstancesRepository
 import com.taskrx.mobile.data.RemindersRepository
 import android.util.Log
@@ -35,6 +36,7 @@ class NotificationsModule(
     workManager: () -> WorkManager = { WorkManager.getInstance(context) },
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val post: (NotificationSpec) -> Unit = { NotificationPoster.post(context, it) },
+    private val profiles: ProfilesRepository? = null,
 ) {
     private val prefs = NotificationPrefs(context)
     val currentUser = CurrentUser(prefs)
@@ -57,13 +59,14 @@ class NotificationsModule(
             snoozes = snoozes,
             exactAllowed = alarmApi::canScheduleExactAlarms,
             clock = clock,
+            profiles = profiles,
         )
 
     fun createChannels() = Channels.ensure(context)
 
     /** Takes these doses, and the batch notification for their moment, out of the shade. */
-    fun dismissPosted(scheduledTime: Long, reminderIds: List<String>) =
-        NotificationPoster.dismiss(context, scheduledTime, reminderIds)
+    fun dismissPosted(scheduledTime: Long, reminderIds: List<String>, profileId: String? = null) =
+        NotificationPoster.dismiss(context, scheduledTime, reminderIds, profileId)
 
     /**
      * Takes down what is showing for moments answered on another device and pulled here (ADR 0016),

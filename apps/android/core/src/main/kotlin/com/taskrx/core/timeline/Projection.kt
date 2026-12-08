@@ -1,5 +1,6 @@
 package com.taskrx.core.timeline
 
+import com.taskrx.core.domain.DEFAULT_PROFILE_ID
 import com.taskrx.core.domain.InstanceStatus
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderInstance
@@ -30,6 +31,7 @@ data class TimelineRow(
     val isNext: Boolean,
     val completedAt: Long? = null,
     val doseUnits: Double? = null,
+    val profileId: String = DEFAULT_PROFILE_ID,
 )
 
 data class ProjectTimelineInput(
