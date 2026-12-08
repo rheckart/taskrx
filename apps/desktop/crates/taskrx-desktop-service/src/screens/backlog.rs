@@ -50,9 +50,9 @@ pub fn just_recorded(data: &Data, reminder_id: &str, now: i64) -> Option<(String
     (now - at < RECORD_AGAIN_MS).then_some((id, at))
 }
 
-pub fn backlog(data: &Data) -> Vec<BacklogEntry> {
-    data.reminders
-        .iter()
+pub fn backlog(data: &Data, profile_id: &str) -> Vec<BacklogEntry> {
+    data.reminders_for_profile(profile_id)
+        .into_iter()
         .filter(|r| r.active && is_backlog(r))
         .map(|r| {
             let last = last_record(data, &r.id);
@@ -68,7 +68,7 @@ pub fn backlog(data: &Data) -> Vec<BacklogEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use taskrx_core::domain::{Priority, ReminderKind, ScheduleTimes};
+    use taskrx_core::domain::{Priority, ReminderKind, ScheduleTimes, default_profile_id};
     use taskrx_core::events::{LegacyInstance, LegacyReminder, LegacySnapshot};
 
     fn reminder(
@@ -80,6 +80,7 @@ mod tests {
         LegacyReminder {
             id: id.into(),
             user_id: "u".into(),
+            profile_id: default_profile_id(),
             kind,
             name: id.into(),
             rxcui: None,
@@ -142,7 +143,7 @@ mod tests {
             10,
         )
         .unwrap();
-        let entries = backlog(&data);
+        let entries = backlog(&data, "self");
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].reminder.id, "loose");
         assert_eq!(entries[0].last_done, Some(9));
@@ -166,11 +167,36 @@ mod tests {
             1_000_001,
         )
         .unwrap();
-        let entry = &backlog(&data)[0];
+        let entry = &backlog(&data, "self")[0];
         assert_eq!(
             entry.just_recorded(1_000_000 + 60_000),
             Some(("i1", 1_000_000))
         );
         assert_eq!(entry.just_recorded(1_000_000 + RECORD_AGAIN_MS), None);
+    }
+
+    #[test]
+    fn backlog_is_isolated_per_profile() {
+        let mut mom_loose = reminder("mom_loose", ReminderKind::Medication, ScheduleTimes::None, true);
+        mom_loose.profile_id = "mom".into();
+        let data = Data::from_legacy_snapshot(
+            &LegacySnapshot {
+                reminders: vec![
+                    reminder("self_loose", ReminderKind::Task, ScheduleTimes::None, true),
+                    mom_loose,
+                ],
+                ..LegacySnapshot::default()
+            },
+            "u",
+            10,
+        )
+        .unwrap();
+        let self_entries = backlog(&data, "self");
+        assert_eq!(self_entries.len(), 1);
+        assert_eq!(self_entries[0].reminder.id, "self_loose");
+
+        let mom_entries = backlog(&data, "mom");
+        assert_eq!(mom_entries.len(), 1);
+        assert_eq!(mom_entries[0].reminder.id, "mom_loose");
     }
 }

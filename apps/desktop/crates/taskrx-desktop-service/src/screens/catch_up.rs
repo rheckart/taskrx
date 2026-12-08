@@ -7,7 +7,7 @@
 
 use jiff::tz::TimeZone;
 use taskrx_core::catchup::{CATCH_UP_WINDOW_MS, catch_up_days, needs_catch_up};
-use taskrx_core::domain::{InstanceStatus, is_answerable};
+use taskrx_core::domain::{InstanceStatus, Reminder, ReminderInstance, is_answerable};
 use taskrx_core::timeline::{
     DEFAULT_MAX_OCCURRENCES_PER_REMINDER, ProjectTimelineInput, TimelineRow, TimelineWindow,
     project_timeline, timeline_row_key,
@@ -24,20 +24,29 @@ pub struct CatchUpDay {
 
 /// The days with something to answer, newest first. A row's `status` is Missed whether the
 /// server holds it so or the sweep would; `instance_id` is what the server holds, if anything.
-pub fn catch_up(data: &Data, now: i64, zone: &TimeZone) -> Vec<CatchUpDay> {
+pub fn catch_up(data: &Data, profile_id: &str, now: i64, zone: &TimeZone) -> Vec<CatchUpDay> {
     let window = TimelineWindow {
         start: now - CATCH_UP_WINDOW_MS,
         end: now,
     };
-    let stored: Vec<_> = data
-        .instances
+    let reminders: Vec<Reminder> = data
+        .reminders_for_profile(profile_id)
+        .into_iter()
+        .cloned()
+        .collect();
+    let profile_instances: Vec<ReminderInstance> = data
+        .instances_for_profile(profile_id)
+        .into_iter()
+        .cloned()
+        .collect();
+    let stored: Vec<_> = profile_instances
         .iter()
         .filter(|i| i.scheduled_time >= window.start && i.scheduled_time <= window.end)
         .cloned()
         .collect();
-    let missed = shown_missed(data, now, zone);
+    let missed = shown_missed(&reminders, &profile_instances, now, zone);
     let rows: Vec<TimelineRow> = project_timeline(&ProjectTimelineInput {
-        reminders: &data.reminders,
+        reminders: &reminders,
         instances: &stored,
         window,
         now,
@@ -72,7 +81,7 @@ pub fn total(days: &[CatchUpDay]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use taskrx_core::domain::{Priority, ReminderKind, ScheduleTimes};
+    use taskrx_core::domain::{Priority, ReminderKind, ScheduleTimes, default_profile_id};
     use taskrx_core::events::{LegacyInstance, LegacyReminder, LegacySnapshot};
 
     fn at(local: &str) -> i64 {
@@ -87,6 +96,7 @@ mod tests {
         LegacyReminder {
             id: "r1".into(),
             user_id: "u".into(),
+            profile_id: default_profile_id(),
             kind: ReminderKind::Medication,
             name: "Zinc".into(),
             rxcui: None,
@@ -139,14 +149,14 @@ mod tests {
         let zone = TimeZone::get("America/New_York").unwrap();
         // 10:30 on the 18th: today's 09:00 is inside its grace, the 17th's is answered, and
         // the 16th's was never answered.
-        let days = catch_up(&data, at("2026-11-18T10:30"), &zone);
+        let days = catch_up(&data, "self", at("2026-11-18T10:30"), &zone);
         assert_eq!(days.len(), 1);
         assert_eq!(days[0].day_start, at("2026-11-16T00:00"));
         assert_eq!(days[0].rows[0].status, InstanceStatus::Missed);
         assert_eq!(days[0].rows[0].instance_id, None);
         assert_eq!(total(&days), 1);
         // Past today's grace, it joins, on a newer day first.
-        let later = catch_up(&data, at("2026-11-18T11:30"), &zone);
+        let later = catch_up(&data, "self", at("2026-11-18T11:30"), &zone);
         assert_eq!(later[0].day_start, at("2026-11-18T00:00"));
         assert_eq!(total(&later), 2);
     }
@@ -183,7 +193,32 @@ mod tests {
         )
         .unwrap();
         let zone = TimeZone::get("America/New_York").unwrap();
-        let days = catch_up(&data, at("2026-11-16T12:00"), &zone);
+        let days = catch_up(&data, "self", at("2026-11-16T12:00"), &zone);
         assert_eq!(total(&days), 0, "{days:?}");
+    }
+
+    #[test]
+    fn catch_up_is_scoped_per_profile() {
+        let mut mom = reminder(at("2026-11-16T00:00"));
+        mom.id = "r_mom".into();
+        mom.profile_id = "mom".into();
+        mom.name = "Aspirin".into();
+        let data = Data::from_legacy_snapshot(
+            &LegacySnapshot {
+                reminders: vec![reminder(at("2026-11-17T00:00")), mom],
+                ..LegacySnapshot::default()
+            },
+            "u",
+            at("2026-11-17T12:00"),
+        )
+        .unwrap();
+        let zone = TimeZone::get("America/New_York").unwrap();
+        let self_days = catch_up(&data, "self", at("2026-11-17T12:00"), &zone);
+        assert_eq!(total(&self_days), 1);
+        assert_eq!(self_days[0].rows[0].reminder_id, "r1");
+
+        let mom_days = catch_up(&data, "mom", at("2026-11-17T12:00"), &zone);
+        assert_eq!(total(&mom_days), 2);
+        assert!(mom_days.iter().all(|d| d.rows.iter().all(|r| r.reminder_id == "r_mom")));
     }
 }

@@ -3,7 +3,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
-use taskrx_core::domain::{InstanceStatus, NoticeResolution, Priority, ReminderKind, ScheduleTimes};
+use taskrx_core::domain::{
+    InstanceStatus, NoticeResolution, Priority, ReminderKind, ScheduleTimes, default_profile_id,
+};
 use taskrx_core::events::{LegacyReminder, LegacySnapshot, MasterKey, generate_recovery_key};
 use taskrx_desktop_ffi::host::{Backend, SceneBackend, WriteOutcome};
 use taskrx_desktop_ffi::scenes::SCENE_NAMES;
@@ -502,6 +504,7 @@ fn dispatch_switch_screen_answer_and_batch_answer_round_trips() {
         let make_daily_med = |id: &str, name: &str, time: &str| LegacyReminder {
             id: id.into(),
             user_id: "user_scene".into(),
+            profile_id: default_profile_id(),
             kind: ReminderKind::Medication,
             name: name.into(),
             rxcui: None,
@@ -1000,6 +1003,7 @@ fn reminders_tabs_and_schedule_filters_hide_one_time_tasks_by_default() {
         let make = |id: &str, kind: ReminderKind, name: &str, schedule: ScheduleTimes| LegacyReminder {
             id: id.into(),
             user_id: "user_scene".into(),
+            profile_id: default_profile_id(),
             kind,
             name: name.into(),
             rxcui: None,
@@ -1135,6 +1139,7 @@ fn ffi_variable_units_consumed_deducts_and_reopens_supply() {
             LegacyReminder {
                 id: id.into(),
                 user_id: "user_scene".into(),
+                profile_id: default_profile_id(),
                 kind: ReminderKind::Medication,
                 name: name.into(),
                 rxcui: None,
@@ -1373,6 +1378,7 @@ fn ffi_cycle_and_phased_editing_and_course_completed_lifecycle() {
                 LegacyReminder {
                     id: "p_done".into(),
                     user_id: "user_scene".into(),
+                    profile_id: default_profile_id(),
                     kind: ReminderKind::Medication,
                     name: "Finished Taper".into(),
                     rxcui: None,
@@ -1402,6 +1408,7 @@ fn ffi_cycle_and_phased_editing_and_course_completed_lifecycle() {
                 LegacyReminder {
                     id: "p_override".into(),
                     user_id: "user_scene".into(),
+                    profile_id: default_profile_id(),
                     kind: ReminderKind::Medication,
                     name: "Moved Final Dose".into(),
                     rxcui: None,
@@ -1483,6 +1490,7 @@ fn ffi_supply_check_and_custom_dose_override_surface_correctly() {
             LegacyReminder {
                 id: id.into(),
                 user_id: "user_scene".into(),
+                profile_id: default_profile_id(),
                 kind: ReminderKind::Medication,
                 name: name.into(),
                 rxcui: None,
@@ -1635,6 +1643,186 @@ fn ffi_supply_check_and_custom_dose_override_surface_correctly() {
         assert_eq!(bad_sc["reminders"]["supply_check"]["days_valid"], false);
         assert!(bad_sc["reminders"]["supply_check"]["error_text"].is_string());
         assert!(bad_sc["reminders"]["supply_check"]["items"].as_array().unwrap().is_empty());
+
+        taskrx_app_free(app);
+    }
+}
+
+#[test]
+fn ffi_multi_profile_lifecycle_isolation_and_defaults() {
+    unsafe {
+        let app = taskrx_app_new();
+        assert!(load_scene(app, "day"));
+        let now = snapshot(app)["now_ms"].as_i64().unwrap();
+        let zone = jiff::tz::TimeZone::get("America/New_York").unwrap();
+        let soon_z = jiff::Timestamp::from_millisecond(now + 1_800_000)
+            .unwrap()
+            .to_zoned(zone);
+        let soon_clock = format!("{:02}:{:02}", soon_z.hour(), soon_z.minute());
+
+        let make_rem = |id: &str, profile_id: &str, kind: ReminderKind, name: &str, schedule: ScheduleTimes, remaining: Option<f64>| {
+            LegacyReminder {
+                id: id.into(),
+                user_id: "user_scene".into(),
+                profile_id: profile_id.into(),
+                kind,
+                name: name.into(),
+                rxcui: None,
+                dosage: None,
+                instructions: None,
+                schedule,
+                priority: Priority::Normal,
+                tags: Vec::new(),
+                pills_remaining: remaining,
+                pills_per_dose: (kind == ReminderKind::Medication).then_some(1.0),
+                refill_reminder_days: None,
+                caregiver_ids: Vec::new(),
+                active: true,
+                created_at: now - 3 * 86_400_000,
+                updated_at: now - 3 * 86_400_000,
+                pauses: Vec::new(),
+                overrides: Vec::new(),
+                notice_rules: Vec::new(),
+            }
+        };
+
+        let seed = LegacySnapshot {
+            reminders: vec![
+                make_rem(
+                    "self_med_1",
+                    "self",
+                    ReminderKind::Medication,
+                    "Calcium",
+                    ScheduleTimes::Daily {
+                        times: vec![soon_clock.clone()],
+                    },
+                    Some(20.0),
+                ),
+                make_rem(
+                    "self_med_2",
+                    "self",
+                    ReminderKind::Medication,
+                    "Iron",
+                    ScheduleTimes::Daily {
+                        times: vec![soon_clock.clone()],
+                    },
+                    Some(20.0),
+                ),
+                make_rem("self_bl", "self", ReminderKind::Task, "Self backlog", ScheduleTimes::None, None),
+            ],
+            ..LegacySnapshot::default()
+        };
+        let backend = attach_recording(app, seed, now);
+
+        // 1. Single-profile default: multi_profile is false, only "self" ("Me") is present.
+        let s0 = snapshot(app);
+        assert_eq!(s0["profiles"]["active_profile_id"], "self");
+        assert_eq!(s0["profiles"]["active_profile_name"], "Me");
+        assert_eq!(s0["profiles"]["multi_profile"], false);
+        assert_eq!(s0["profiles"]["panel_open"], false);
+        assert_eq!(s0["profiles"]["items"].as_array().unwrap().len(), 1);
+        assert_eq!(s0["profiles"]["items"][0]["is_default"], true);
+        assert_eq!(s0["profiles"]["items"][0]["active"], true);
+        assert_eq!(s0["today"]["batch_slots"].as_array().unwrap().len(), 1);
+
+        // 2. Toggle panel, refuse empty name & archiving "self", then add "Mom" and rename "self".
+        dispatch(app, json!({ "type": "toggle_profiles_panel" }));
+        assert_eq!(snapshot(app)["profiles"]["panel_open"], true);
+
+        dispatch(app, json!({ "type": "add_profile", "name": "   " }));
+        assert_eq!(snapshot(app)["toast"]["failed"], true);
+        assert!(snapshot(app)["profiles"]["error"].is_string());
+
+        dispatch(app, json!({ "type": "archive_profile", "profile_id": "self" }));
+        assert_eq!(snapshot(app)["toast"]["failed"], true);
+
+        dispatch(app, json!({ "type": "add_profile", "name": "Mom" }));
+        dispatch(app, json!({ "type": "rename_profile", "profile_id": "self", "name": "Alex" }));
+
+        let s1 = snapshot(app);
+        assert_eq!(s1["profiles"]["multi_profile"], true);
+        assert_eq!(s1["profiles"]["active_profile_name"], "Alex");
+        assert!(s1["profiles"]["error"].is_null());
+        let items = s1["profiles"]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        let mom_id = items
+            .iter()
+            .find(|p| p["name"] == "Mom")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // 3. Add a scheduled medication for Mom via set_add_profile while active profile is still "self",
+        //    then add a backlog med after switching to Mom.
+        dispatch(app, json!({ "type": "switch_screen", "screen": "add" }));
+        dispatch(app, json!({ "type": "set_add_profile", "profile_id": mom_id }));
+        dispatch(app, json!({ "type": "set_add_field", "field": "name", "value": "Atorvastatin" }));
+        dispatch(app, json!({ "type": "set_add_schedule_kind", "kind": "daily" }));
+        dispatch(app, json!({ "type": "set_add_schedule_field", "field": "times", "value": "8:00 AM" }));
+        dispatch(app, json!({ "type": "save_add" }));
+
+        // Active profile stayed "self": Today/Backlog/Reminders/Supply check only show "self".
+        let s_self = snapshot(app);
+        assert_eq!(s_self["profiles"]["active_profile_id"], "self");
+        assert_eq!(s_self["badges"]["backlog"], 1);
+        assert_eq!(s_self["reminders"]["items"].as_array().unwrap().len(), 2);
+        assert!(!s_self["reminders"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["name"] == "Atorvastatin"));
+
+        // Switch to Mom: Today, Catch up, Backlog, Reminders, Supply check, and badges isolate to Mom.
+        dispatch(app, json!({ "type": "switch_profile", "profile_id": mom_id }));
+        dispatch(app, json!({ "type": "switch_screen", "screen": "add" }));
+        assert_eq!(snapshot(app)["add"]["profile_id"], mom_id);
+        dispatch(app, json!({ "type": "set_add_field", "field": "name", "value": "Mom PRN" }));
+        dispatch(app, json!({ "type": "set_add_schedule_kind", "kind": "none" }));
+        dispatch(app, json!({ "type": "save_add" }));
+
+        dispatch(app, json!({ "type": "switch_screen", "screen": "reminders" }));
+        dispatch(app, json!({ "type": "toggle_supply_check" }));
+        let s_mom = snapshot(app);
+        assert_eq!(s_mom["profiles"]["active_profile_id"], mom_id);
+        assert_eq!(s_mom["profiles"]["active_profile_name"], "Mom");
+        assert_eq!(s_mom["badges"]["backlog"], 1);
+        assert_eq!(s_mom["backlog"]["items"][0]["name"], "Mom PRN");
+        // No cross-profile batch slot leakage: Mom has 0 batch slots while self had 1.
+        assert!(s_mom["today"]["batch_slots"].as_array().unwrap().is_empty());
+        assert_eq!(s_mom["reminders"]["items"].as_array().unwrap().len(), 2);
+        let sc_items = s_mom["reminders"]["supply_check"]["items"].as_array().unwrap();
+        assert_eq!(sc_items.len(), 1);
+        assert_eq!(sc_items[0]["name"], "Atorvastatin");
+
+        // 4. Edit reminder surfaces read-only profile_id / profile_name and keeps profile_id immutable.
+        let atorv_id = s_mom["reminders"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "Atorvastatin")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        dispatch(app, json!({ "type": "toggle_edit_reminder", "reminder_id": atorv_id }));
+        let edit_snap = snapshot(app);
+        assert_eq!(edit_snap["reminders"]["editing"]["profile_id"], mom_id);
+        assert_eq!(edit_snap["reminders"]["editing"]["profile_name"], "Mom");
+        dispatch(app, json!({ "type": "set_edit_field", "field": "name", "value": "Atorvastatin Calcium" }));
+        dispatch(app, json!({ "type": "save_edit_reminder" }));
+
+        let stored = taskrx_desktop_service::data::Data::from_store(&backend.inner.store, "user_scene").unwrap();
+        assert_eq!(stored.reminder(&atorv_id).unwrap().profile_id, mom_id);
+        assert_eq!(stored.reminder(&atorv_id).unwrap().name, "Atorvastatin Calcium");
+
+        // 5. Archiving the currently active profile falls back to "self" and returns multi_profile=false.
+        dispatch(app, json!({ "type": "archive_profile", "profile_id": mom_id }));
+        let s_after_arch = snapshot(app);
+        assert_eq!(s_after_arch["profiles"]["active_profile_id"], "self");
+        assert_eq!(s_after_arch["profiles"]["active_profile_name"], "Alex");
+        assert_eq!(s_after_arch["profiles"]["multi_profile"], false);
+        assert_eq!(s_after_arch["profiles"]["items"].as_array().unwrap().len(), 1);
 
         taskrx_app_free(app);
     }

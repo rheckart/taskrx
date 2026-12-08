@@ -5,6 +5,7 @@ import QtQuick.Layouts
 ColumnLayout {
     id: root
     property var reminders: ({})
+    property bool multiProfile: false
     property bool connected: false
 
     readonly property var supplyCheck: (root.reminders && root.reminders.supply_check)
@@ -357,6 +358,15 @@ ColumnLayout {
                         if (reminderEditor.visible)
                             reminderEditor.syncAll()
                     }
+                }
+
+                Label {
+                    objectName: reminderEditor.visible ? "editProfileLabel" : ""
+                    visible: root.multiProfile && !!(reminderEditor.edit.profile_name)
+                    Layout.fillWidth: true
+                    text: "Profile: " + (reminderEditor.edit.profile_name || "")
+                    font.pixelSize: 12
+                    color: theme.textSecondary
                 }
 
                 Label {

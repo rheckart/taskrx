@@ -10,9 +10,10 @@
 
 use jiff::tz::TimeZone;
 use taskrx_core::domain::{
-    InstanceStatus, NoticeResolution, NoticeRule, OccurrenceOverride, PauseWindow, Priority,
-    Reminder, ReminderAction, ReminderKind, ScheduleTimes, add_pause, allows_instance_transition,
-    instance_id_for, reminder_actions, reminder_phase_in_zone, resume_pause,
+    DEFAULT_PROFILE_ID, InstanceStatus, NoticeResolution, NoticeRule, OccurrenceOverride,
+    PauseWindow, Priority, Reminder, ReminderAction, ReminderKind, ScheduleTimes, add_pause,
+    allows_instance_transition, default_profile_id, instance_id_for, normalize_profile_id,
+    reminder_actions, reminder_phase_in_zone, resume_pause,
 };
 use taskrx_core::events::store::AnswerOccurrenceInput;
 use taskrx_core::events::{DomainEvent, EventStore, PatchField, ReminderEventPatch};
@@ -352,6 +353,7 @@ pub fn reminder_patch_events(
 /// A new Reminder, as the phone's `RemindersRepository.create` creates one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewReminder {
+    pub profile_id: String,
     pub kind: ReminderKind,
     pub name: String,
     pub dosage: Option<String>,
@@ -374,6 +376,7 @@ impl NewReminder {
                 .map(str::to_string)
         };
         NewReminder {
+            profile_id: default_profile_id(),
             kind: draft.kind,
             name: draft.name.trim().to_string(),
             dosage: trimmed(&draft.dosage),
@@ -390,6 +393,7 @@ impl NewReminder {
     /// A one-off task, as a notice makes one.
     pub fn task(name: String, instructions: Option<String>, at: i64) -> NewReminder {
         NewReminder {
+            profile_id: default_profile_id(),
             kind: ReminderKind::Task,
             name,
             dosage: None,
@@ -420,6 +424,7 @@ pub fn reminder_create_events(
     let event = DomainEvent::ReminderCreated {
         reminder_id: id.clone(),
         user_id: user_id.to_string(),
+        profile_id: normalize_profile_id(Some(&new.profile_id)),
         kind: new.kind,
         name: new.name.clone(),
         rxcui: new.rxcui.clone(),
@@ -486,6 +491,72 @@ pub fn notice_resolve_events(
     }])
 }
 
+/// Emits `ProfileUpserted` to create a profile (`profile_id == None`) or update/rename one.
+pub fn upsert_profile_events(
+    data: &Data,
+    user_id: &str,
+    profile_id: Option<&str>,
+    name: &str,
+    now: i64,
+) -> Result<(String, Vec<DomainEvent>), Refusal> {
+    let trimmed_user = user_id.trim();
+    if trimmed_user.is_empty() {
+        return Err(Refusal::Rejected("Missing user_id".into()));
+    }
+    let trimmed_name = name.trim();
+    if trimmed_name.is_empty() {
+        return Err(Refusal::Rejected("Profile name cannot be empty".into()));
+    }
+    let (id, created_at) = match profile_id {
+        Some(raw) => {
+            let trimmed_id = raw.trim();
+            if trimmed_id.is_empty() {
+                return Err(Refusal::Rejected("Profile id cannot be empty".into()));
+            }
+            let existing_created = data
+                .profile(trimmed_id)
+                .map(|p| p.created_at)
+                .filter(|&ts| ts > 0)
+                .unwrap_or(now);
+            (trimmed_id.to_string(), existing_created)
+        }
+        None => (uuid::Uuid::new_v4().to_string(), now),
+    };
+    Ok((
+        id.clone(),
+        vec![DomainEvent::ProfileUpserted {
+            profile_id: id,
+            user_id: trimmed_user.to_string(),
+            name: trimmed_name.to_string(),
+            created_at,
+            updated_at: now,
+        }],
+    ))
+}
+
+/// Emits `ProfileArchived` for a non-default profile; refuses archiving `"self"`.
+pub fn archive_profile_events(
+    data: &Data,
+    profile_id: &str,
+    now: i64,
+) -> Result<Vec<DomainEvent>, Refusal> {
+    let trimmed = profile_id.trim();
+    if trimmed.is_empty() {
+        return Err(Refusal::Rejected("Profile id cannot be empty".into()));
+    }
+    if trimmed == DEFAULT_PROFILE_ID {
+        return Err(Refusal::NotAllowed);
+    }
+    let profile = data.profile(trimmed).ok_or(Refusal::NotFound)?;
+    if !profile.active {
+        return Err(Refusal::NotAllowed);
+    }
+    Ok(vec![DomainEvent::ProfileArchived {
+        profile_id: trimmed.to_string(),
+        archived_at: now,
+    }])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -502,6 +573,7 @@ mod tests {
             reminders: vec![LegacyReminder {
                 id: "r1".into(),
                 user_id: "user_1".into(),
+                profile_id: default_profile_id(),
                 kind: ReminderKind::Medication,
                 name: "Flonase".into(),
                 rxcui: None,
@@ -882,6 +954,7 @@ mod tests {
         let (med_id, create_events) = reminder_create_events(
             "user_1",
             &NewReminder {
+                profile_id: default_profile_id(),
                 kind: ReminderKind::Medication,
                 name: "Prednisone".into(),
                 dosage: Some("5mg".into()),
@@ -1055,6 +1128,7 @@ mod tests {
         let (med_id, create_events) = reminder_create_events(
             "user_1",
             &NewReminder {
+                profile_id: default_profile_id(),
                 kind: ReminderKind::Medication,
                 name: "Drops".into(),
                 dosage: None,
@@ -1117,6 +1191,7 @@ mod tests {
         let (unset_med_id, unset_ev) = reminder_create_events(
             "user_1",
             &NewReminder {
+                profile_id: default_profile_id(),
                 kind: ReminderKind::Medication,
                 name: "Vitamin C".into(),
                 dosage: None,
@@ -1136,6 +1211,7 @@ mod tests {
         let (med_id, med_ev) = reminder_create_events(
             "user_1",
             &NewReminder {
+                profile_id: default_profile_id(),
                 kind: ReminderKind::Medication,
                 name: "Zinc".into(),
                 dosage: None,
@@ -1255,6 +1331,7 @@ mod tests {
         let (phased_id, create_phased) = reminder_create_events(
             "user_1",
             &NewReminder {
+                profile_id: default_profile_id(),
                 kind: ReminderKind::Medication,
                 name: "Prednisone Taper".into(),
                 dosage: Some("10mg".into()),
@@ -1394,6 +1471,90 @@ mod tests {
                 .unwrap()
                 .active,
             Some(false)
+        );
+    }
+
+    #[test]
+    fn profile_lifecycle_and_immutable_reminder_profile_id() {
+        let (store, data) = store_and_data();
+
+        // Refuses empty name and archiving default "self" profile.
+        assert!(matches!(
+            upsert_profile_events(&data, "user_1", None, "   ", AT),
+            Err(Refusal::Rejected(_))
+        ));
+        assert_eq!(
+            archive_profile_events(&data, "self", AT),
+            Err(Refusal::NotAllowed)
+        );
+        assert_eq!(
+            archive_profile_events(&data, "missing", AT),
+            Err(Refusal::NotFound)
+        );
+
+        // Create "Mom", rename "self" -> "Alex", and verify in projected Data.
+        let (mom_id, create_mom) =
+            upsert_profile_events(&data, "user_1", None, "  Mom  ", AT + 10).unwrap();
+        let (self_id, rename_self) =
+            upsert_profile_events(&data, "user_1", Some("self"), "Alex", AT + 20).unwrap();
+        assert_eq!(self_id, "self");
+        execute_writes(
+            &store,
+            &[
+                WriteAction::Events(create_mom),
+                WriteAction::Events(rename_self),
+            ],
+            AT + 20,
+        )
+        .unwrap();
+
+        let with_profiles = Data::from_store(&store, "user_1").unwrap();
+        assert_eq!(with_profiles.active_profile_name("self"), "Alex");
+        assert_eq!(with_profiles.active_profile_name(&mom_id), "Mom");
+
+        // Rename Mom -> Mother (preserving created_at).
+        let (renamed_id, rename_mom) =
+            upsert_profile_events(&with_profiles, "user_1", Some(&mom_id), "Mother", AT + 30)
+                .unwrap();
+        assert_eq!(renamed_id, mom_id);
+        execute_writes(&store, &[WriteAction::Events(rename_mom)], AT + 30).unwrap();
+        let after_rename = Data::from_store(&store, "user_1").unwrap();
+        let mom_profile = after_rename.profile(&mom_id).unwrap();
+        assert_eq!(mom_profile.name, "Mother");
+        assert_eq!(mom_profile.created_at, AT + 10);
+
+        // Create a reminder on Mother's profile and verify patching does not alter profile_id.
+        let mut new_med = NewReminder::task("Call doctor".into(), None, AT + 100);
+        new_med.profile_id = mom_id.clone();
+        let (med_id, create_med) = reminder_create_events("user_1", &new_med, AT + 40).unwrap();
+        execute_writes(&store, &[WriteAction::Events(create_med)], AT + 40).unwrap();
+        let with_med = Data::from_store(&store, "user_1").unwrap();
+        assert_eq!(with_med.reminder(&med_id).unwrap().profile_id, mom_id);
+
+        let patch_evs = reminder_patch_events(
+            &with_med,
+            &med_id,
+            &ReminderPatch {
+                name: Some("Call cardiologist".into()),
+                ..ReminderPatch::default()
+            },
+            AT + 50,
+        )
+        .unwrap();
+        execute_writes(&store, &[WriteAction::Events(patch_evs)], AT + 50).unwrap();
+        let after_patch = Data::from_store(&store, "user_1").unwrap();
+        assert_eq!(after_patch.reminder(&med_id).unwrap().name, "Call cardiologist");
+        assert_eq!(after_patch.reminder(&med_id).unwrap().profile_id, mom_id);
+
+        // Archive Mother; archiving again is refused.
+        let arch = archive_profile_events(&after_patch, &mom_id, AT + 60).unwrap();
+        execute_writes(&store, &[WriteAction::Events(arch)], AT + 60).unwrap();
+        let after_arch = Data::from_store(&store, "user_1").unwrap();
+        assert!(!after_arch.profile(&mom_id).unwrap().active);
+        assert_eq!(after_arch.active_profiles().len(), 1);
+        assert_eq!(
+            archive_profile_events(&after_arch, &mom_id, AT + 70),
+            Err(Refusal::NotAllowed)
         );
     }
 }

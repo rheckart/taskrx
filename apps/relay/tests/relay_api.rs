@@ -9,7 +9,7 @@ use reqwest::Client;
 use serde_json::{Value, json};
 use taskrx_core::domain::{
     InstanceStatus, NoticeResolution, Priority, ReminderKind, ScheduleTimes, SourceKind,
-    instance_id_for,
+    default_profile_id, instance_id_for,
 };
 use taskrx_core::events::{DomainEvent, EventStore, MasterKey};
 use taskrx_core::events::store::AnswerOccurrenceInput;
@@ -487,6 +487,7 @@ async fn events_push_dedup_pagination_user_isolation_and_e2ee_sync() {
                 DomainEvent::ReminderCreated {
                     reminder_id: "rem-1".to_string(),
                     user_id: alice_uid.to_string(),
+                    profile_id: default_profile_id(),
                     kind: ReminderKind::Medication,
                     name: "Lisinopril".to_string(),
                     rxcui: Some("29046".to_string()),

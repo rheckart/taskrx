@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashSet};
 use jiff::tz::TimeZone;
 use taskrx_core::asneeded::{AsNeededStatus, as_needed_of, as_needed_status, takings};
 use taskrx_core::domain::{
-    InstanceStatus, Reminder, ReminderKind, ScheduleTimes, is_answerable,
+    InstanceStatus, Reminder, ReminderInstance, ReminderKind, ScheduleTimes, is_answerable,
 };
 use taskrx_core::sweep::{
     GRACE_PERIOD_MS, PlanMissedSweepInput, SWEEP_LOOKBACK_MS, plan_missed_sweep,
@@ -94,6 +94,7 @@ impl Today {
 
 pub struct TodayInput<'a> {
     pub data: &'a Data,
+    pub profile_id: &'a str,
     pub now: i64,
     pub zone: &'a TimeZone,
     pub day_offset: i32,
@@ -101,15 +102,28 @@ pub struct TodayInput<'a> {
 
 pub fn today(input: &TodayInput) -> Today {
     let TodayInput {
-        data, now, zone, ..
+        data,
+        profile_id,
+        now,
+        zone,
+        ..
     } = *input;
     let offset = input.day_offset.min(0);
     let day = local_day_bounds(now, offset, zone);
-    let reminders = &data.reminders;
+    let reminders: Vec<Reminder> = data
+        .reminders_for_profile(profile_id)
+        .into_iter()
+        .cloned()
+        .collect();
+    let instances: Vec<ReminderInstance> = data
+        .instances_for_profile(profile_id)
+        .into_iter()
+        .cloned()
+        .collect();
 
     let projected = project_timeline(&ProjectTimelineInput {
-        reminders,
-        instances: &data.instances,
+        reminders: &reminders,
+        instances: &instances,
         window: TimelineWindow {
             start: day.start,
             end: day.end,
@@ -121,20 +135,18 @@ pub fn today(input: &TodayInput) -> Today {
 
     // The phone's two reads: the Instances inside the fortnight, and the task rows before it.
     let window = task_window(now, zone);
-    let inside: Vec<_> = data
-        .instances
+    let inside: Vec<_> = instances
         .iter()
         .filter(|i| i.scheduled_time >= window.start && i.scheduled_time <= window.end)
         .cloned()
         .collect();
-    let older: Vec<_> = data
-        .instances
+    let older: Vec<_> = instances
         .iter()
         .filter(|i| i.reminder_kind == ReminderKind::Task && i.scheduled_time < window.start)
         .cloned()
         .collect();
     let sections = assemble_tasks_tab(&TasksTabInput {
-        reminders,
+        reminders: &reminders,
         instances: &inside,
         older_instances: &older,
         now,
@@ -147,10 +159,10 @@ pub fn today(input: &TodayInput) -> Today {
             .chain(&sections.overdue)
             .chain(&sections.due_today)
             .chain(sections.upcoming.iter().flat_map(|d| &d.rows)),
-        reminders,
+        &reminders,
         zone,
     );
-    let missed = shown_missed(data, now, zone);
+    let missed = shown_missed(&reminders, &instances, now, zone);
     let row = |r: &TimelineRow| draw(r, &missed, &undoable);
 
     let medications: Vec<Row> = projected
@@ -177,7 +189,7 @@ pub fn today(input: &TodayInput) -> Today {
             })
             .collect(),
         medications,
-        as_needed: as_needed(reminders, data, now),
+        as_needed: as_needed(&reminders, &instances, now),
         opens_on: if no_medications {
             ReminderKind::Task
         } else {
@@ -204,15 +216,19 @@ fn draw(r: &TimelineRow, missed: &HashSet<String>, undoable: &BTreeSet<String>) 
 }
 
 /// The moments the phone's sweep would record as Missed, read and never written.
-pub(crate) fn shown_missed(data: &Data, now: i64, zone: &TimeZone) -> HashSet<String> {
-    let recent: Vec<_> = data
-        .instances
+pub(crate) fn shown_missed(
+    reminders: &[Reminder],
+    instances: &[ReminderInstance],
+    now: i64,
+    zone: &TimeZone,
+) -> HashSet<String> {
+    let recent: Vec<_> = instances
         .iter()
         .filter(|i| i.scheduled_time >= now - SWEEP_LOOKBACK_MS && i.scheduled_time <= now)
         .cloned()
         .collect();
     plan_missed_sweep(&PlanMissedSweepInput {
-        reminders: &data.reminders,
+        reminders,
         instances: &recent,
         now,
         grace_period_ms: GRACE_PERIOD_MS,
@@ -224,10 +240,9 @@ pub(crate) fn shown_missed(data: &Data, now: i64, zone: &TimeZone) -> HashSet<St
     .collect()
 }
 
-fn as_needed(reminders: &[Reminder], data: &Data, now: i64) -> Vec<AsNeeded> {
+fn as_needed(reminders: &[Reminder], instances: &[ReminderInstance], now: i64) -> Vec<AsNeeded> {
     // Two days back by the Instance's own moment, as on the phone: room for a time moved later.
-    let recent: Vec<_> = data
-        .instances
+    let recent: Vec<_> = instances
         .iter()
         .filter(|i| i.scheduled_time >= now - 2 * DAY_MS)
         .cloned()
@@ -253,7 +268,7 @@ fn as_needed(reminders: &[Reminder], data: &Data, now: i64) -> Vec<AsNeeded> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use taskrx_core::domain::Priority;
+    use taskrx_core::domain::{Priority, default_profile_id};
     use taskrx_core::events::{LegacyInstance, LegacyReminder, LegacySnapshot};
 
     fn at(local: &str) -> i64 {
@@ -268,6 +283,7 @@ mod tests {
         LegacyReminder {
             id: local_id.into(),
             user_id: "user_1".into(),
+            profile_id: default_profile_id(),
             kind,
             name: name.into(),
             rxcui: None,
@@ -371,6 +387,7 @@ mod tests {
         let zone = TimeZone::get("America/New_York").unwrap();
         today(&TodayInput {
             data: &data(),
+            profile_id: "self",
             now,
             zone: &zone,
             day_offset,
@@ -454,5 +471,76 @@ mod tests {
                 .all(|r| r.shown == InstanceStatus::Missed
                     || r.row.status != InstanceStatus::Pending)
         );
+    }
+
+    #[test]
+    fn today_projects_each_profile_independently() {
+        let mut mom_task = reminder(
+            "r_mom_task",
+            ReminderKind::Task,
+            "Book PT",
+            ScheduleTimes::Daily {
+                times: vec!["11:00".into()],
+            },
+        );
+        mom_task.profile_id = "mom".into();
+        let mut mom_prn = reminder(
+            "r_mom_prn",
+            ReminderKind::Medication,
+            "Tylenol",
+            ScheduleTimes::AsNeeded {
+                min_gap_minutes: 240,
+                max_per_24h: None,
+            },
+        );
+        mom_prn.profile_id = "mom".into();
+        mom_prn.active = false;
+
+        let d = Data::from_legacy_snapshot(
+            &LegacySnapshot {
+                reminders: vec![
+                    reminder(
+                        "r_self",
+                        ReminderKind::Medication,
+                        "Flonase",
+                        ScheduleTimes::Daily {
+                            times: vec!["09:00".into()],
+                        },
+                    ),
+                    mom_task,
+                    mom_prn,
+                ],
+                ..LegacySnapshot::default()
+            },
+            "user_1",
+            at("2026-11-18T10:00"),
+        )
+        .unwrap();
+
+        let zone = TimeZone::get("America/New_York").unwrap();
+        let now = at("2026-11-18T10:00");
+        let self_today = today(&TodayInput {
+            data: &d,
+            profile_id: "self",
+            now,
+            zone: &zone,
+            day_offset: 0,
+        });
+        assert_eq!(self_today.medications.len(), 1);
+        assert_eq!(self_today.medications[0].row.name, "Flonase");
+        assert!(self_today.due_today.is_empty());
+        assert_eq!(self_today.opens_on, ReminderKind::Medication);
+
+        let mom_today = today(&TodayInput {
+            data: &d,
+            profile_id: "mom",
+            now,
+            zone: &zone,
+            day_offset: 0,
+        });
+        assert!(mom_today.medications.is_empty());
+        assert_eq!(mom_today.due_today.len(), 1);
+        assert_eq!(mom_today.due_today[0].row.name, "Book PT");
+        assert_eq!(mom_today.opens_on, ReminderKind::Task);
     }
 }

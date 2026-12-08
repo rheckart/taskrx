@@ -999,6 +999,165 @@ private slots:
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
+
+    void multiProfileDialogSwitcherAndIsolationWorkWithoutWarnings() {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        Bridge bridge;
+        QVERIFY(bridge.loadScene("day"));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("bridge", &bridge);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        window->resize(980, 900);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        // 1. Single-profile default: Profiles button visible, switcher bar and Add profile selector hidden.
+        auto *profilesBtn = findItem(window->contentItem(), "profilesButton");
+        auto *switcherBar = findItem(window->contentItem(), "profileSwitcherBar");
+        QVERIFY(profilesBtn && profilesBtn->isVisible());
+        QVERIFY(switcherBar && !switcherBar->isVisible());
+
+        bridge.switchScreen("add");
+        auto *addProfileSelector = findItem(window->contentItem(), "addProfileSelector");
+        QVERIFY(addProfileSelector && !addProfileSelector->isVisible());
+        bridge.switchScreen("today");
+
+        // 2. Open Profiles dialog, verify self cannot be archived, add "Mom", rename "self" -> "Alex".
+        clickItem(window, profilesBtn);
+        auto *profilesDialog = window->findChild<QObject *>("profilesDialog");
+        QVERIFY(profilesDialog);
+        QTRY_VERIFY(profilesDialog->property("opened").toBool());
+        auto *dialogRoot = profilesDialog->property("contentItem").value<QQuickItem *>();
+        QVERIFY(dialogRoot);
+
+        auto *archiveSelfBtn = findItem(dialogRoot, "archiveProfileButton_self");
+        QVERIFY(archiveSelfBtn && !archiveSelfBtn->isVisible());
+
+        auto *newProfileInput = findItem(dialogRoot, "newProfileInput");
+        auto *addProfileBtn = findItem(dialogRoot, "addProfileButton");
+        QVERIFY(newProfileInput && addProfileBtn);
+        newProfileInput->setProperty("text", QString("Mom"));
+        QTRY_VERIFY(addProfileBtn->isEnabled());
+        clickItem(window, addProfileBtn);
+
+        QTRY_VERIFY(bridge.state().value("profiles").toMap().value("multi_profile").toBool());
+        QTRY_VERIFY(switcherBar->isVisible());
+
+        const QVariantList items = bridge.state().value("profiles").toMap().value("items").toList();
+        QCOMPARE(items.size(), 2);
+        QString momId;
+        for (const QVariant &item : items) {
+            const QVariantMap m = item.toMap();
+            if (m.value("name").toString() == "Mom")
+                momId = m.value("id").toString();
+        }
+        QVERIFY(!momId.isEmpty());
+
+        auto *renameSelfBtn = findItem(dialogRoot, "renameProfileButton_self");
+        QVERIFY(renameSelfBtn);
+        clickItem(window, renameSelfBtn);
+        auto *renameInput = findItem(dialogRoot, "renameProfileInput_self");
+        auto *saveRenameBtn = findItem(dialogRoot, "saveRenameProfileButton_self");
+        QVERIFY(renameInput && saveRenameBtn);
+        renameInput->setProperty("text", QString("Alex"));
+        QTRY_VERIFY(saveRenameBtn->isEnabled());
+        clickItem(window, saveRenameBtn);
+
+        auto *alexPill = findItem(window->contentItem(), "profilePill_self");
+        auto *momPill = findItem(window->contentItem(), "profilePill_" + momId);
+        QVERIFY(alexPill && momPill);
+        QTRY_COMPARE(alexPill->property("text").toString(), QString("Alex"));
+        QTRY_COMPARE(momPill->property("text").toString(), QString("Mom"));
+
+        auto *closeDialogBtn = findItem(dialogRoot, "closeProfilesDialogButton");
+        QVERIFY(closeDialogBtn);
+        clickItem(window, closeDialogBtn);
+        QTRY_VERIFY(!profilesDialog->property("visible").toBool());
+        QTRY_VERIFY(!bridge.state().value("profiles").toMap().value("panel_open").toBool());
+
+        // 3. Switch to Mom via quick pill, verify isolated Today, add a med for Mom, and check Edit label.
+        momPill = findItem(window->contentItem(), "profilePill_" + momId);
+        QVERIFY(momPill);
+        clickItem(window, momPill);
+        QTRY_COMPARE(bridge.state().value("profiles").toMap().value("active_profile_id").toString(), momId);
+        QTRY_COMPARE(bridge.state().value("today").toMap().value("tab").toString(), QString("task"));
+        auto *tasksEmpty = findItem(window->contentItem(), "tasksEmpty");
+        QVERIFY(tasksEmpty && tasksEmpty->isVisible());
+
+        auto *tabMeds = findItem(window->contentItem(), "tabMedications");
+        QVERIFY(tabMeds);
+        clickItem(window, tabMeds);
+        auto *medsEmpty = findItem(window->contentItem(), "medicationsEmpty");
+        QVERIFY(medsEmpty);
+        QTRY_VERIFY(medsEmpty->isVisible());
+
+        bridge.switchScreen("add");
+        QTRY_VERIFY(addProfileSelector->isVisible());
+        auto *nameInput = findItem(window->contentItem(), "addNameInput");
+        QVERIFY(nameInput);
+        nameInput->setProperty("text", QString("Atorvastatin"));
+        bridge.dispatch({{"type", "set_add_field"}, {"field", "name"}, {"value", "Atorvastatin"}});
+        bridge.dispatch({{"type", "set_add_schedule_field"}, {"field", "times"}, {"value", "3:00 PM"}});
+        auto *saveAddBtn = findItem(window->contentItem(), "saveAddButton");
+        QVERIFY(saveAddBtn);
+        QTRY_VERIFY(saveAddBtn->isVisible());
+        clickItem(window, saveAddBtn);
+
+        QTRY_COMPARE(bridge.screen(), QString("today"));
+        QTRY_COMPARE(bridge.state().value("today").toMap().value("medications").toList().size(), 1);
+
+        bridge.switchScreen("reminders");
+        QQuickItem *editBtn = nullptr;
+        QTRY_VERIFY((editBtn = findButtonByText(window->contentItem(), "Edit")) != nullptr);
+        clickItem(window, editBtn);
+        auto *editProfileLabel = findItem(window->contentItem(), "editProfileLabel");
+        QVERIFY(editProfileLabel);
+        QTRY_VERIFY(editProfileLabel->isVisible());
+        QCOMPARE(editProfileLabel->property("text").toString(), QString("Profile: Mom"));
+
+        // Switch back to Alex and confirm Mom's medication is not in Alex's Reminders.
+        alexPill = findItem(window->contentItem(), "profilePill_self");
+        QVERIFY(alexPill);
+        clickItem(window, alexPill);
+        QTRY_COMPARE(bridge.state().value("profiles").toMap().value("active_profile_id").toString(), QString("self"));
+        const QVariantList alexReminders = bridge.state().value("reminders").toMap().value("items").toList();
+        for (const QVariant &r : alexReminders) {
+            QVERIFY(r.toMap().value("name").toString() != "Atorvastatin");
+        }
+
+        // 4. Switch back to Mom, open Profiles dialog, archive Mom -> falls back to Alex & single-profile UI.
+        momPill = findItem(window->contentItem(), "profilePill_" + momId);
+        QVERIFY(momPill);
+        clickItem(window, momPill);
+        QTRY_COMPARE(bridge.state().value("profiles").toMap().value("active_profile_id").toString(), momId);
+        clickItem(window, profilesBtn);
+        QTRY_VERIFY(profilesDialog->property("visible").toBool());
+        auto *archiveMomBtn = findItem(dialogRoot, "archiveProfileButton_" + momId);
+        QVERIFY(archiveMomBtn && archiveMomBtn->isVisible());
+        clickItem(window, archiveMomBtn);
+
+        QTRY_COMPARE(bridge.state().value("profiles").toMap().value("active_profile_id").toString(), QString("self"));
+        QTRY_VERIFY(!bridge.state().value("profiles").toMap().value("multi_profile").toBool());
+        QTRY_VERIFY(!switcherBar->isVisible());
+
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!profilesDialog->property("visible").toBool());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
 };
 
 QTEST_MAIN(TaskRxUiTests)

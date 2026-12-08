@@ -1,15 +1,20 @@
 //! The desktop Companion's projected state, built directly from the local encrypted
 //! `taskrx_core::events::EventStore` (offline-first).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use jiff::tz::TimeZone;
-use taskrx_core::domain::{Notice, NoticeResolution, Reminder, ReminderInstance};
+use taskrx_core::domain::{
+    DEFAULT_PROFILE_NAME, Notice, NoticeResolution, Profile, Reminder, ReminderInstance,
+    default_profile_id, normalize_profile_id,
+};
 use taskrx_core::events::{EventStore, LegacySnapshot, MasterKey};
 pub use taskrx_core::refill::{SupplyNeed, project_supply_needed};
 
 #[derive(Debug, Clone, Default)]
 pub struct Data {
+    /// Active and archived Profiles for `user_id` (ordered with `"self"` first).
+    pub profiles: Vec<Profile>,
     /// Every Reminder, stopped ones included: their recorded Instances are still history.
     pub reminders: Vec<Reminder>,
     /// Projected Instances; `reminder_id` is the parent's local id.
@@ -19,8 +24,11 @@ pub struct Data {
 }
 
 impl Data {
-    /// Projects all Reminders, Instances, Notices, and RxCUIs for `user_id` from `EventStore`.
+    /// Projects all Profiles, Reminders, Instances, Notices, and RxCUIs for `user_id` from `EventStore`.
     pub fn from_store(store: &EventStore, user_id: &str) -> Result<Data, String> {
+        let profiles = store
+            .list_profiles(user_id, true)
+            .map_err(|e| format!("profiles: {e}"))?;
         let reminders = store
             .list_reminders(user_id, None, true)
             .map_err(|e| format!("reminders: {e}"))?;
@@ -42,6 +50,7 @@ impl Data {
         }
 
         Ok(Data {
+            profiles,
             reminders,
             instances,
             notices,
@@ -62,6 +71,54 @@ impl Data {
             .import_legacy_snapshot(snapshot, now_ms)
             .map_err(|e| format!("import_legacy_snapshot: {e}"))?;
         Data::from_store(&store, user_id)
+    }
+
+    pub fn active_profiles(&self) -> Vec<&Profile> {
+        self.profiles.iter().filter(|p| p.active).collect()
+    }
+
+    pub fn profile(&self, profile_id: &str) -> Option<&Profile> {
+        let trimmed = profile_id.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        self.profiles.iter().find(|p| p.id == trimmed)
+    }
+
+    /// Resolves `profile_id` to an active profile in `self.profiles`, falling back to `"self"`.
+    pub fn resolve_active_profile_id(&self, profile_id: &str) -> String {
+        let trimmed = profile_id.trim();
+        if !trimmed.is_empty() && self.profiles.iter().any(|p| p.active && p.id == trimmed) {
+            trimmed.to_string()
+        } else {
+            default_profile_id()
+        }
+    }
+
+    pub fn active_profile_name(&self, profile_id: &str) -> String {
+        let resolved = self.resolve_active_profile_id(profile_id);
+        self.profile(&resolved)
+            .map_or_else(|| DEFAULT_PROFILE_NAME.to_string(), |p| p.name.clone())
+    }
+
+    pub fn reminders_for_profile(&self, profile_id: &str) -> Vec<&Reminder> {
+        let target = normalize_profile_id(Some(profile_id));
+        self.reminders
+            .iter()
+            .filter(|r| normalize_profile_id(Some(&r.profile_id)) == target)
+            .collect()
+    }
+
+    pub fn instances_for_profile(&self, profile_id: &str) -> Vec<&ReminderInstance> {
+        let reminder_ids: HashSet<&str> = self
+            .reminders_for_profile(profile_id)
+            .into_iter()
+            .map(|r| r.id.as_str())
+            .collect();
+        self.instances
+            .iter()
+            .filter(|i| reminder_ids.contains(i.reminder_id.as_str()))
+            .collect()
     }
 
     pub fn reminder(&self, local_id: &str) -> Option<&Reminder> {
@@ -92,6 +149,22 @@ impl Data {
     pub fn supply_needed(&self, from_ms: i64, to_ms: i64, tz: &TimeZone) -> Vec<SupplyNeed> {
         project_supply_needed(&self.reminders, from_ms, to_ms, tz)
     }
+
+    /// Projects how much supply is needed over `[from_ms, to_ms]` for one Profile's active scheduled medications.
+    pub fn supply_needed_for_profile(
+        &self,
+        profile_id: &str,
+        from_ms: i64,
+        to_ms: i64,
+        tz: &TimeZone,
+    ) -> Vec<SupplyNeed> {
+        let scoped: Vec<Reminder> = self
+            .reminders_for_profile(profile_id)
+            .into_iter()
+            .cloned()
+            .collect();
+        project_supply_needed(&scoped, from_ms, to_ms, tz)
+    }
 }
 
 #[cfg(test)]
@@ -119,6 +192,7 @@ mod tests {
         LegacyReminder {
             id: id.into(),
             user_id: "u1".into(),
+            profile_id: default_profile_id(),
             kind: ReminderKind::Medication,
             name: name.into(),
             rxcui: None,
@@ -266,5 +340,108 @@ mod tests {
         .unwrap();
         assert_eq!(task_occs.len(), 2);
         assert!(task_occs.iter().all(|o| o.dose_units.is_none()));
+    }
+
+    #[test]
+    fn profiles_and_supply_needed_are_isolated_per_profile() {
+        let store = EventStore::open_in_memory(MasterKey::generate(), "dev_test").unwrap();
+        let now = at("2026-11-18T00:00");
+        store
+            .upsert_profile(
+                &Profile {
+                    id: "mom".into(),
+                    user_id: "u1".into(),
+                    name: "Mom".into(),
+                    active: true,
+                    created_at: now,
+                    updated_at: now,
+                },
+                now,
+            )
+            .unwrap();
+        store
+            .upsert_profile(
+                &Profile {
+                    id: "leo".into(),
+                    user_id: "u1".into(),
+                    name: "Leo".into(),
+                    active: true,
+                    created_at: now,
+                    updated_at: now,
+                },
+                now,
+            )
+            .unwrap();
+        store.archive_profile("leo", now + 10, now + 10).unwrap();
+
+        let mut self_med = med(
+            "m_self",
+            "Metformin",
+            ScheduleTimes::Daily {
+                times: vec!["08:00".into()],
+            },
+            Some(10.0),
+            Some(1.0),
+            true,
+        );
+        self_med.profile_id = "self".into();
+        let mut mom_med = med(
+            "m_mom",
+            "Metformin",
+            ScheduleTimes::Daily {
+                times: vec!["08:00".into(), "20:00".into()],
+            },
+            Some(2.0),
+            Some(2.0),
+            true,
+        );
+        mom_med.profile_id = "mom".into();
+        store
+            .import_legacy_snapshot(
+                &LegacySnapshot {
+                    reminders: vec![self_med, mom_med],
+                    ..LegacySnapshot::default()
+                },
+                now + 20,
+            )
+            .unwrap();
+
+        let data = Data::from_store(&store, "u1").unwrap();
+        assert_eq!(data.profiles.len(), 3);
+        let active_ids: Vec<&str> = data.active_profiles().iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(active_ids, vec!["self", "mom"]);
+        assert_eq!(data.resolve_active_profile_id("mom"), "mom");
+        assert_eq!(data.resolve_active_profile_id("leo"), "self");
+        assert_eq!(data.resolve_active_profile_id("missing"), "self");
+
+        assert_eq!(
+            data.reminders_for_profile("self")
+                .iter()
+                .map(|r| r.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["m_self"]
+        );
+        assert_eq!(
+            data.reminders_for_profile("mom")
+                .iter()
+                .map(|r| r.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["m_mom"]
+        );
+
+        let tz = TimeZone::get("America/New_York").unwrap();
+        let from_ms = at("2026-11-18T00:00");
+        let to_ms = at("2026-11-19T23:59:59");
+        let self_needs = data.supply_needed_for_profile("self", from_ms, to_ms, &tz);
+        assert_eq!(self_needs.len(), 1);
+        assert_eq!(self_needs[0].reminder_id, "m_self");
+        assert_eq!(self_needs[0].units_needed, 2.0);
+        assert_eq!(self_needs[0].shortfall_units, Some(0.0));
+
+        let mom_needs = data.supply_needed_for_profile("mom", from_ms, to_ms, &tz);
+        assert_eq!(mom_needs.len(), 1);
+        assert_eq!(mom_needs[0].reminder_id, "m_mom");
+        assert_eq!(mom_needs[0].units_needed, 8.0);
+        assert_eq!(mom_needs[0].shortfall_units, Some(6.0));
     }
 }

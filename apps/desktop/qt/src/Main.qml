@@ -21,10 +21,20 @@ ApplicationWindow {
     readonly property bool rightToLeft: theme.rightToLeft
     readonly property var snap: bridge.state || ({})
     readonly property var badges: snap.badges || ({})
+    readonly property var profiles: snap.profiles || ({})
+    readonly property bool multiProfile: !!(profiles.multi_profile)
+    readonly property bool profilesOpen: !!(profiles.panel_open)
     readonly property bool signedIn: bridge.phase === "signed_in"
     readonly property bool typing: win.activeFocusItem !== null
                                    && (win.activeFocusItem instanceof TextInput
                                        || win.activeFocusItem instanceof TextEdit)
+
+    onProfilesOpenChanged: {
+        if (profilesOpen && !profilesDialog.opened)
+            profilesDialog.open()
+        else if (!profilesOpen && profilesDialog.opened)
+            profilesDialog.close()
+    }
 
     function counted(label, count) {
         return count > 0 ? (label + " " + count) : label
@@ -35,15 +45,15 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+R"; onActivated: { theme.refresh(); bridge.tick() } }
     Shortcut { sequence: "F1"; onActivated: helpOverlay.opened ? helpOverlay.close() : helpOverlay.open() }
     Shortcut { sequence: "?"; enabled: !win.typing; onActivated: helpOverlay.opened ? helpOverlay.close() : helpOverlay.open() }
-    Shortcut { sequence: "1"; enabled: win.signedIn && !win.typing && !helpOverlay.opened && !recoveryDialog.opened; onActivated: bridge.switchScreen("today") }
-    Shortcut { sequence: "2"; enabled: win.signedIn && !win.typing && !helpOverlay.opened && !recoveryDialog.opened; onActivated: bridge.switchScreen("catch_up") }
-    Shortcut { sequence: "3"; enabled: win.signedIn && !win.typing && !helpOverlay.opened && !recoveryDialog.opened; onActivated: bridge.switchScreen("backlog") }
-    Shortcut { sequence: "4"; enabled: win.signedIn && !win.typing && !helpOverlay.opened && !recoveryDialog.opened; onActivated: bridge.switchScreen("proposals") }
-    Shortcut { sequence: "5"; enabled: win.signedIn && !win.typing && !helpOverlay.opened && !recoveryDialog.opened; onActivated: bridge.switchScreen("reminders") }
-    Shortcut { sequence: "6"; enabled: win.signedIn && !win.typing && !helpOverlay.opened && !recoveryDialog.opened; onActivated: bridge.switchScreen("add") }
+    Shortcut { sequence: "1"; enabled: win.signedIn && !win.typing && !helpOverlay.opened && !recoveryDialog.opened && !profilesDialog.opened; onActivated: bridge.switchScreen("today") }
+    Shortcut { sequence: "2"; enabled: win.signedIn && !win.typing && !helpOverlay.opened && !recoveryDialog.opened && !profilesDialog.opened; onActivated: bridge.switchScreen("catch_up") }
+    Shortcut { sequence: "3"; enabled: win.signedIn && !win.typing && !helpOverlay.opened && !recoveryDialog.opened && !profilesDialog.opened; onActivated: bridge.switchScreen("backlog") }
+    Shortcut { sequence: "4"; enabled: win.signedIn && !win.typing && !helpOverlay.opened && !recoveryDialog.opened && !profilesDialog.opened; onActivated: bridge.switchScreen("proposals") }
+    Shortcut { sequence: "5"; enabled: win.signedIn && !win.typing && !helpOverlay.opened && !recoveryDialog.opened && !profilesDialog.opened; onActivated: bridge.switchScreen("reminders") }
+    Shortcut { sequence: "6"; enabled: win.signedIn && !win.typing && !helpOverlay.opened && !recoveryDialog.opened && !profilesDialog.opened; onActivated: bridge.switchScreen("add") }
     Shortcut {
         sequence: "Escape"
-        enabled: !helpOverlay.opened && !rescheduleDialog.opened && !recoveryDialog.opened
+        enabled: !helpOverlay.opened && !rescheduleDialog.opened && !recoveryDialog.opened && !profilesDialog.opened
                  && (win.typing
                      || (bridge.screen === "backlog" && !!(win.snap.backlog && win.snap.backlog.timing))
                      || (bridge.screen === "reminders" && !!(win.snap.reminders && win.snap.reminders.editing)))
@@ -138,6 +148,15 @@ ApplicationWindow {
                 Item { Layout.fillWidth: true }
 
                 StyledButton {
+                    objectName: "profilesButton"
+                    visible: bridge.hasData
+                    compact: true
+                    primary: win.profilesOpen
+                    text: "Profiles"
+                    onClicked: bridge.dispatch({ type: "toggle_profiles_panel" })
+                }
+
+                StyledButton {
                     objectName: "recoveryKeyButton"
                     compact: true
                     text: "Recovery key"
@@ -155,6 +174,47 @@ ApplicationWindow {
                     objectName: "signOutButton"
                     text: "Sign out"
                     onClicked: bridge.signOut()
+                }
+            }
+
+            // Quick profile switcher pills (only shown when > 1 active profile exists)
+            RowLayout {
+                id: profileSwitcherBar
+                objectName: "profileSwitcherBar"
+                visible: win.signedIn && bridge.hasData && win.multiProfile
+                Layout.fillWidth: true
+                Layout.leftMargin: 24
+                Layout.rightMargin: 24
+                Layout.bottomMargin: 8
+                spacing: 8
+
+                Label {
+                    text: "Profile"
+                    font.pixelSize: 12
+                    color: theme.textSecondary
+                }
+
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 6
+
+                    Repeater {
+                        model: (win.profiles && win.profiles.items) ? win.profiles.items.length : 0
+                        delegate: StyledButton {
+                            required property int index
+                            readonly property var profileItem: (win.profiles && win.profiles.items && index < win.profiles.items.length)
+                                                               ? win.profiles.items[index]
+                                                               : ({})
+                            objectName: "profilePill_" + (profileItem.id || "")
+                            compact: true
+                            primary: !!profileItem.active
+                            text: profileItem.name || ""
+                            onClicked: bridge.dispatch({
+                                type: "switch_profile",
+                                profile_id: profileItem.id
+                            })
+                        }
+                    }
                 }
             }
 
@@ -308,6 +368,7 @@ ApplicationWindow {
                             visible: bridge.screen === "reminders"
                             Layout.fillWidth: true
                             reminders: win.snap.reminders || ({})
+                            multiProfile: win.multiProfile
                             connected: bridge.connected
                         }
 
@@ -315,6 +376,7 @@ ApplicationWindow {
                             visible: bridge.screen === "add"
                             Layout.fillWidth: true
                             add: win.snap.add || ({})
+                            profiles: win.profiles
                             connected: bridge.connected
                         }
                     }
@@ -365,6 +427,12 @@ ApplicationWindow {
     RescheduleDialog {
         id: rescheduleDialog
         rightToLeft: win.rightToLeft
+    }
+
+    ProfilesDialog {
+        id: profilesDialog
+        rightToLeft: win.rightToLeft
+        profiles: win.profiles
     }
 
     Popup {

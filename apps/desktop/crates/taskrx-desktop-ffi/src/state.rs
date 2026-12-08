@@ -8,8 +8,9 @@ use std::time::Instant;
 use jiff::tz::TimeZone;
 use taskrx_core::batch::{BatchAction, batch_slots};
 use taskrx_core::domain::{
-    InstanceStatus, NoticeResolution, OccurrenceOverride, Priority, ReminderAction, ReminderKind,
-    ScheduleTimes, with_override,
+    DEFAULT_PROFILE_ID, InstanceStatus, NoticeResolution, OccurrenceOverride, Priority,
+    ReminderAction, ReminderKind, ScheduleTimes, default_profile_id, normalize_profile_id,
+    with_override,
 };
 use taskrx_core::events::{DomainEvent, MasterKey, PatchField};
 use taskrx_core::parser::{
@@ -32,8 +33,8 @@ use taskrx_desktop_service::screens::timing::{
 use taskrx_desktop_service::screens::today::{Row, Today, TodayInput, today};
 use taskrx_desktop_service::writes::{
     Answer, Moment, NewReminder, Refusal, ReminderPatch, WriteAction, answer_events,
-    notice_resolve_events, reminder_action_patch, reminder_create_events, reminder_patch_events,
-    take_back_record_events,
+    archive_profile_events, notice_resolve_events, reminder_action_patch, reminder_create_events,
+    reminder_patch_events, take_back_record_events, upsert_profile_events,
 };
 
 use crate::host::Backend;
@@ -123,6 +124,7 @@ impl RemindersFilter {
 /// The Add screen: optional quick-fill phrase plus the always-editable form and schedule.
 #[derive(Debug)]
 pub struct Adding {
+    pub profile_id: String,
     pub phrase: String,
     pub reading: Option<PhraseReading>,
     pub kind: ReminderKind,
@@ -135,6 +137,7 @@ pub struct Adding {
 impl Adding {
     pub fn new_at(now: i64, zone: &TimeZone) -> Adding {
         Adding {
+            profile_id: default_profile_id(),
             phrase: String::new(),
             reading: None,
             kind: ReminderKind::Medication,
@@ -159,6 +162,7 @@ impl Default for Adding {
 #[derive(Debug, Clone)]
 pub struct EditingReminder {
     pub reminder_id: String,
+    pub profile_id: String,
     pub kind: ReminderKind,
     pub name: String,
     pub dosage: String,
@@ -248,6 +252,10 @@ pub struct UiState {
     pub problem: Option<String>,
     pub sync_warning: Option<String>,
     pub screen: Screen,
+    pub active_profile_id: String,
+    pub profiles_panel_open: bool,
+    pub profile_draft: String,
+    pub profile_error: Option<String>,
     pub reminders_tab: ReminderKind,
     pub reminders_med_filter: RemindersFilter,
     pub reminders_task_filter: RemindersFilter,
@@ -306,6 +314,10 @@ impl UiState {
             problem: None,
             sync_warning: None,
             screen: Screen::Today,
+            active_profile_id: default_profile_id(),
+            profiles_panel_open: false,
+            profile_draft: String::new(),
+            profile_error: None,
             reminders_tab: ReminderKind::Medication,
             reminders_med_filter: RemindersFilter::All,
             reminders_task_filter: RemindersFilter::Recurring,
@@ -344,10 +356,39 @@ impl UiState {
             .unwrap_or_else(|| jiff::Timestamp::now().as_millisecond())
     }
 
+    pub fn resolved_active_profile_id(&self) -> String {
+        match self.data.as_ref() {
+            Some(data) => data.resolve_active_profile_id(&self.active_profile_id),
+            None => normalize_profile_id(Some(&self.active_profile_id)),
+        }
+    }
+
+    fn clear_profile_transient_state(&mut self) {
+        self.editing = None;
+        self.timing = Timing::closed();
+        self.confirm_stop = None;
+        self.confirm_again = None;
+        self.bulk_undo = None;
+        self.kind = None;
+    }
+
+    fn reconcile_active_profile(&mut self) {
+        let resolved = self.resolved_active_profile_id();
+        if self.active_profile_id != resolved {
+            self.active_profile_id = resolved.clone();
+            self.clear_profile_transient_state();
+        }
+        if let Some(data) = self.data.as_ref() {
+            self.adding.profile_id = data.resolve_active_profile_id(&self.adding.profile_id);
+        }
+    }
+
     pub fn today(&self) -> Option<Today> {
         let data = self.data.as_ref()?;
+        let profile_id = self.resolved_active_profile_id();
         Some(today(&TodayInput {
             data,
+            profile_id: &profile_id,
             now: self.now(),
             zone: &self.zone,
             day_offset: self.day_offset,
@@ -398,6 +439,7 @@ impl UiState {
                     self.pending_count = pending_count;
                     self.data = Some(data);
                     self.problem = None;
+                    self.reconcile_active_profile();
                 }
             }
             Event::SyncWarning(warning) => self.sync_warning = warning,
@@ -520,6 +562,10 @@ impl UiState {
         self.reminders_task_filter = RemindersFilter::Recurring;
         self.supply_check_open = false;
         self.supply_check_days = "7".to_string();
+        self.active_profile_id = default_profile_id();
+        self.profiles_panel_open = false;
+        self.profile_draft.clear();
+        self.profile_error = None;
         self.screen = Screen::Today;
     }
 
@@ -541,6 +587,7 @@ impl UiState {
                     self.pending_count = outcome.pending_count;
                     self.data = Some(outcome.data);
                     self.problem = None;
+                    self.reconcile_active_profile();
                 }
                 if !done.is_empty() {
                     self.say(done, false);
@@ -552,6 +599,156 @@ impl UiState {
                 false
             }
         }
+    }
+
+    pub fn switch_profile(&mut self, profile_id: &str) {
+        let Some(data) = self.data.as_ref() else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let Some(target) = data.profile(profile_id).filter(|p| p.active) else {
+            self.say("That profile wasn't found", true);
+            return;
+        };
+        let target_id = target.id.clone();
+        self.profile_error = None;
+        if self.active_profile_id != target_id {
+            self.active_profile_id = target_id.clone();
+            self.clear_profile_transient_state();
+        }
+        self.adding.profile_id = target_id;
+    }
+
+    pub fn toggle_profiles_panel(&mut self, open: Option<bool>) {
+        let next = open.unwrap_or(!self.profiles_panel_open);
+        self.profiles_panel_open = next;
+        self.profile_error = None;
+        if !next {
+            self.profile_draft.clear();
+        }
+    }
+
+    pub fn add_profile(&mut self, name: Option<String>) {
+        let Some(user) = self.user_id() else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let Some(data) = self.data.as_ref() else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let candidate = name.unwrap_or_else(|| self.profile_draft.clone());
+        let trimmed = candidate.trim().to_string();
+        if trimmed.is_empty() {
+            let msg = "Enter a profile name".to_string();
+            self.profile_error = Some(msg.clone());
+            self.say(msg, true);
+            return;
+        }
+        let now = self.now();
+        match upsert_profile_events(data, &user, None, &trimmed, now) {
+            Ok((_, events)) => {
+                if self.execute_writes(vec![WriteAction::Events(events)], format!("{trimmed} added")) {
+                    self.profile_draft.clear();
+                    self.profile_error = None;
+                }
+            }
+            Err(refusal) => {
+                let msg = refused(&refusal);
+                self.profile_error = Some(msg.clone());
+                self.say(msg, true);
+            }
+        }
+    }
+
+    pub fn rename_profile(&mut self, profile_id: &str, name: &str) {
+        let Some(user) = self.user_id() else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let Some(data) = self.data.as_ref() else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let trimmed_name = name.trim().to_string();
+        if trimmed_name.is_empty() {
+            let msg = "Enter a profile name".to_string();
+            self.profile_error = Some(msg.clone());
+            self.say(msg, true);
+            return;
+        }
+        let Some(existing) = data.profile(profile_id).filter(|p| p.active) else {
+            let msg = "That profile wasn't found".to_string();
+            self.profile_error = Some(msg.clone());
+            self.say(msg, true);
+            return;
+        };
+        let id = existing.id.clone();
+        let now = self.now();
+        match upsert_profile_events(data, &user, Some(&id), &trimmed_name, now) {
+            Ok((_, events)) => {
+                if self.execute_writes(
+                    vec![WriteAction::Events(events)],
+                    format!("Renamed to {trimmed_name}"),
+                ) {
+                    self.profile_error = None;
+                }
+            }
+            Err(refusal) => {
+                let msg = refused(&refusal);
+                self.profile_error = Some(msg.clone());
+                self.say(msg, true);
+            }
+        }
+    }
+
+    pub fn archive_profile(&mut self, profile_id: &str) {
+        let Some(data) = self.data.as_ref() else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let trimmed = profile_id.trim();
+        if trimmed == DEFAULT_PROFILE_ID {
+            let msg = "The default profile can't be archived".to_string();
+            self.profile_error = Some(msg.clone());
+            self.say(msg, true);
+            return;
+        }
+        let Some(existing) = data.profile(trimmed).filter(|p| p.active) else {
+            let msg = "That profile wasn't found".to_string();
+            self.profile_error = Some(msg.clone());
+            self.say(msg, true);
+            return;
+        };
+        let name = existing.name.clone();
+        let now = self.now();
+        match archive_profile_events(data, trimmed, now) {
+            Ok(events) => {
+                if self.execute_writes(
+                    vec![WriteAction::Events(events)],
+                    format!("{name} archived"),
+                ) {
+                    self.profile_error = None;
+                }
+            }
+            Err(refusal) => {
+                let msg = refused(&refusal);
+                self.profile_error = Some(msg.clone());
+                self.say(msg, true);
+            }
+        }
+    }
+
+    pub fn set_add_profile(&mut self, profile_id: &str) {
+        let Some(data) = self.data.as_ref() else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let Some(target) = data.profile(profile_id).filter(|p| p.active) else {
+            self.say("That profile wasn't found", true);
+            return;
+        };
+        self.adding.profile_id = target.id.clone();
     }
 
     /// Answers one row immediately in the local `EventStore`.
@@ -571,12 +768,13 @@ impl UiState {
             return;
         };
         let med_rows: Vec<TimelineRow> = today.medications.iter().map(|r| r.row.clone()).collect();
-        let Some((_, rows)) = batch_slots(&med_rows)
+        let Some(slot) = batch_slots(&med_rows)
             .into_iter()
-            .find(|(t, _)| *t == scheduled_time_ms)
+            .find(|slot| slot.scheduled_time == scheduled_time_ms)
         else {
             return;
         };
+        let rows = slot.rows;
         let (Some(data), Some(user)) = (self.data.as_ref(), self.user_id()) else {
             self.say("Not signed in", true);
             return;
@@ -1048,7 +1246,8 @@ impl UiState {
         let Some(data) = self.data.as_ref() else {
             return;
         };
-        let rows: Vec<TimelineRow> = catch_up(data, self.now(), &self.zone)
+        let profile_id = self.resolved_active_profile_id();
+        let rows: Vec<TimelineRow> = catch_up(data, &profile_id, self.now(), &self.zone)
             .into_iter()
             .flat_map(|d| d.rows)
             .collect();
@@ -1061,7 +1260,8 @@ impl UiState {
         let Some(data) = self.data.as_ref() else {
             return;
         };
-        let rows: Vec<TimelineRow> = catch_up(data, self.now(), &self.zone)
+        let profile_id = self.resolved_active_profile_id();
+        let rows: Vec<TimelineRow> = catch_up(data, &profile_id, self.now(), &self.zone)
             .into_iter()
             .find(|d| d.day_start == day_start_ms)
             .map(|d| d.rows)
@@ -1075,7 +1275,8 @@ impl UiState {
         let Some(data) = self.data.as_ref() else {
             return;
         };
-        let row = catch_up(data, self.now(), &self.zone)
+        let profile_id = self.resolved_active_profile_id();
+        let row = catch_up(data, &profile_id, self.now(), &self.zone)
             .into_iter()
             .flat_map(|d| d.rows)
             .find(|r| r.reminder_id == reminder_id && r.scheduled_time == scheduled_time_ms);
@@ -1090,7 +1291,8 @@ impl UiState {
             self.say("Not signed in", true);
             return;
         };
-        let views = proposals(data, now, &self.zone);
+        let profile_id = self.resolved_active_profile_id();
+        let views = proposals(data, &profile_id, now, &self.zone);
         let Some(offer) = views
             .iter()
             .find(|v| v.notice.id == notice_id)
@@ -1135,7 +1337,8 @@ impl UiState {
             self.say("Not signed in", true);
             return;
         };
-        let views = proposals(data, now, &self.zone);
+        let profile_id = self.resolved_active_profile_id();
+        let views = proposals(data, &profile_id, now, &self.zone);
         let Some(view) = views.iter().find(|v| v.notice.id == notice_id) else {
             return;
         };
@@ -1144,7 +1347,8 @@ impl UiState {
         } else {
             view.notice.title.trim().to_string()
         };
-        let new = NewReminder::task(name, view.notice.sentence.clone(), view.new_task_at);
+        let mut new = NewReminder::task(name, view.notice.sentence.clone(), view.new_task_at);
+        new.profile_id = profile_id;
         let events: Result<Vec<DomainEvent>, Refusal> =
             reminder_create_events(&user, &new, now).and_then(|(_, mut evs)| {
                 evs.extend(notice_resolve_events(
@@ -1240,6 +1444,7 @@ impl UiState {
         let schedule = form_from_schedule(&reminder.schedule, now, &self.zone);
         self.editing = Some(EditingReminder {
             reminder_id: reminder.id,
+            profile_id: reminder.profile_id,
             kind: reminder.kind,
             name: reminder.name,
             dosage: reminder.dosage.unwrap_or_default(),
@@ -1461,11 +1666,14 @@ impl UiState {
         if !self.can_save() {
             return;
         }
-        let (Some(draft), Some(user)) = (self.draft(), self.user_id()) else {
+        let (Some(draft), Some(user), Some(data)) =
+            (self.draft(), self.user_id(), self.data.as_ref())
+        else {
             self.say("Not signed in", true);
             return;
         };
-        let new = NewReminder::from_draft(&draft);
+        let mut new = NewReminder::from_draft(&draft);
+        new.profile_id = data.resolve_active_profile_id(&self.adding.profile_id);
         let done = match new.kind {
             ReminderKind::Medication => format!("{} added", new.name),
             ReminderKind::Task => "Task added".to_string(),
@@ -1473,7 +1681,9 @@ impl UiState {
         match reminder_create_events(&user, &new, self.now()) {
             Ok((_, events)) => {
                 if self.execute_writes(vec![WriteAction::Events(events)], done) {
+                    let active_profile = self.resolved_active_profile_id();
                     self.adding = Adding::new_at(self.now(), &self.zone);
+                    self.adding.profile_id = active_profile;
                     self.screen = Screen::Today;
                 }
             }
@@ -1581,6 +1791,7 @@ mod tests {
             reminders: vec![LegacyReminder {
                 id: "r1".into(),
                 user_id: "u".into(),
+                profile_id: default_profile_id(),
                 kind,
                 name: "Meclizine".into(),
                 rxcui: None,
@@ -1811,5 +2022,49 @@ mod tests {
         ui.fixed_now = Some(NOW + SETTLE_MS);
         assert!(ui.stop_confirmed("r1"));
         assert!(ui.confirm_stop.is_none());
+    }
+
+    #[test]
+    fn remote_archive_of_active_profile_falls_back_to_self_and_clears_transient_state() {
+        let mut ui = backlog_ui(None);
+        ui.add_profile(Some("Mom".into()));
+        let mom_id = ui
+            .data
+            .as_ref()
+            .unwrap()
+            .active_profiles()
+            .into_iter()
+            .find(|p| p.id != "self")
+            .unwrap()
+            .id
+            .clone();
+        ui.switch_profile(&mom_id);
+        assert_eq!(ui.active_profile_id, mom_id);
+
+        // Simulate another device archiving Mom and pushing a fresh Data snapshot.
+        let mut stale = ui.data.clone().unwrap();
+        for p in &mut stale.profiles {
+            if p.id == mom_id {
+                p.active = false;
+            }
+        }
+        ui.editing = Some(EditingReminder {
+            reminder_id: "r_mom".into(),
+            profile_id: mom_id.clone(),
+            kind: ReminderKind::Medication,
+            name: "Aspirin".into(),
+            dosage: String::new(),
+            instructions: String::new(),
+            schedule: form_for(TimingKind::Daily, NOW, &ui.zone),
+        });
+
+        ui.on_event(Event::Data {
+            data: stale,
+            pending_count: 0,
+            seq: ui.last_data_seq + 1,
+        });
+        assert_eq!(ui.active_profile_id, "self");
+        assert!(ui.editing.is_none());
+        assert_eq!(ui.adding.profile_id, "self");
     }
 }
