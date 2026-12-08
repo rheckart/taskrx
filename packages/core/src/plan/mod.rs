@@ -9,18 +9,17 @@
 
 use std::collections::{HashMap, HashSet};
 
-use jiff::ToSpan;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use jiff::{Span, ToSpan};
 
 use crate::domain::{
     InstanceStatus, MAX_MOMENT_MS, MoveRefusal, OccurrenceOverride, Plan, PlanStepAction,
     PlanStepOffset, Reminder, ReminderInstance, ReminderKind, ScheduleTimes, is_paused_at,
     move_refusal, normalize_profile_id, parse_civil_date,
 };
-use crate::schedule::{effective_zone, next_occurrences};
+use crate::schedule::{effective_zone, is_base_scheduled_moment, next_occurrences};
 use crate::sweep::GRACE_PERIOD_MS;
-use crate::time::{instant_at, local_date};
 
 const MINUTE_MS: i64 = 60_000;
 const OVERRIDE_WINDOW_MS: i64 = 35 * 24 * 60 * 60_000;
@@ -180,11 +179,20 @@ fn resolve_step_target(
                     if !(-MAX_MOMENT_MS..=MAX_MOMENT_MS).contains(&plan.anchor_at) {
                         return None;
                     }
-                    local_date(plan.anchor_at, tz)
+                    jiff::Timestamp::from_millisecond(plan.anchor_at)
+                        .ok()?
+                        .to_zoned(tz.clone())
+                        .date()
                 }
             };
-            let target_day = base_day.checked_add((*offset_days).days()).ok()?;
-            let target_ms = instant_at(target_day, hour, minute, 0, 0, tz);
+            let span = Span::new().try_days(*offset_days).ok()?;
+            let target_day = base_day.checked_add(span).ok()?;
+            let target_ms = target_day
+                .at(hour, minute, 0, 0)
+                .to_zoned(tz.clone())
+                .ok()?
+                .timestamp()
+                .as_millisecond();
             if !(-MAX_MOMENT_MS..=MAX_MOMENT_MS).contains(&target_ms) {
                 return None;
             }
@@ -285,25 +293,35 @@ pub fn plan_proposals(
 
     let mut out = Vec::with_capacity(plan.steps.len());
     for step in &plan.steps {
+        let trimmed_step_id = step.id.trim().to_string();
+        let trimmed_reminder_id = step.reminder_id.trim().to_string();
+        let trimmed_label = step
+            .label
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
         let base = |reminder: Option<&Reminder>,
                     proposed_at: Option<i64>,
                     proposed_date: Option<String>,
                     change: Option<PlanProposedChange>,
                     refusal: Option<PlanProposalRefusal>| PlanProposal {
-            plan_id: plan.id.clone(),
+            plan_id: plan.id.trim().to_string(),
             profile_id: plan_profile.clone(),
-            step_id: step.id.clone(),
-            reminder_id: step.reminder_id.clone(),
+            step_id: trimmed_step_id.clone(),
+            reminder_id: reminder
+                .map(|r| r.id.clone())
+                .unwrap_or_else(|| trimmed_reminder_id.clone()),
             reminder_name: reminder.map(|r| r.name.clone()),
             reminder_kind: reminder.map(|r| r.kind),
-            label: step.label.clone(),
+            label: trimmed_label.clone(),
             proposed_at,
             proposed_date,
             change,
             refusal,
         };
 
-        let Some(&reminder) = by_id.get(step.reminder_id.trim()) else {
+        let Some(&reminder) = by_id.get(trimmed_reminder_id.as_str()) else {
             out.push(base(
                 None,
                 None,
@@ -422,7 +440,15 @@ pub fn plan_proposals(
                     }
                 };
 
-                if proposed_schedule == reminder.schedule {
+                if !crate::parser::is_well_formed_schedule(&proposed_schedule) {
+                    out.push(base(
+                        Some(reminder),
+                        Some(proposed_at),
+                        Some(proposed_date),
+                        None,
+                        Some(PlanProposalRefusal::UnsupportedSchedule),
+                    ));
+                } else if proposed_schedule == reminder.schedule {
                     out.push(base(
                         Some(reminder),
                         Some(proposed_at),
@@ -455,12 +481,18 @@ pub fn plan_proposals(
                     ));
                     continue;
                 }
-                // Already aligned via an existing live override targeting `proposed_at`.
-                if reminder.overrides.iter().any(|o| {
-                    o.to == proposed_at
+                let is_live_override = |o: &OccurrenceOverride| {
+                    o.to > o.from
                         && !is_paused_at(&reminder.pauses, o.from)
                         && !is_paused_at(&reminder.pauses, o.to)
-                }) {
+                        && is_base_scheduled_moment(reminder, o.from, &eff_tz)
+                };
+                // Already aligned via an existing live (non-orphaned) override targeting `proposed_at`.
+                if reminder
+                    .overrides
+                    .iter()
+                    .any(|o| o.to == proposed_at && is_live_override(o))
+                {
                     out.push(base(
                         Some(reminder),
                         Some(proposed_at),
@@ -502,16 +534,13 @@ pub fn plan_proposals(
                     ));
                     continue;
                 }
-                // If `chosen_moment` is already the target of a live override, unwrap back to the
-                // underlying base scheduled moment so shifting a Plan replaces the override cleanly.
+                // If `chosen_moment` is already the target of a live (non-orphaned) override,
+                // unwrap back to the underlying base scheduled moment so shifting a Plan replaces
+                // the override cleanly without creating an inert override.
                 let from = reminder
                     .overrides
                     .iter()
-                    .find(|o| {
-                        o.to == chosen_moment
-                            && !is_paused_at(&reminder.pauses, o.from)
-                            && !is_paused_at(&reminder.pauses, o.to)
-                    })
+                    .find(|o| o.to == chosen_moment && is_live_override(o))
                     .map_or(chosen_moment, |o| o.from);
                 if proposed_at <= now {
                     out.push(base(

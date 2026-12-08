@@ -1917,3 +1917,302 @@ fn plan_shift_t0_rejection_schedule_variants_and_refusal_edge_cases() {
         Err(EventError::InvalidArgument(_))
     ));
 }
+
+#[test]
+fn plan_regression_extreme_offsets_orphaned_overrides_trimming_and_malformed_schedules() {
+    let ny = tz("America/New_York");
+    let tokyo = tz("Asia/Tokyo");
+    let now = at_tz(2026, 11, 1, 8, 0, &ny);
+    let t0 = at_tz(2026, 11, 10, 9, 0, &ny);
+
+    // 1. Extreme offset_days (|offset_days| > 7_304_484) & Date::MAX/MIN with non-zero TZ must NOT panic
+    let simple_task = make_reminder(
+        "t-ext",
+        "self",
+        ReminderKind::Task,
+        "Extreme test",
+        ScheduleTimes::Once { at: t0 },
+        TimezonePolicy::FixedZone {
+            zone_id: "America/New_York".into(),
+        },
+    );
+    let extreme_plan = Plan {
+        id: "p-ext".into(),
+        user_id: "u1".into(),
+        profile_id: "self".into(),
+        name: "Extreme".into(),
+        anchor_at: t0,
+        anchor_date: Some("9999-12-31".into()),
+        steps: vec![
+            PlanStep {
+                id: "s-huge-pos".into(),
+                reminder_id: "t-ext".into(),
+                offset: PlanStepOffset::CivilDayTime {
+                    offset_days: i32::MAX,
+                    time: "09:00".into(),
+                },
+                action: PlanStepAction::UpdateSchedule,
+                label: None,
+            },
+            PlanStep {
+                id: "s-huge-neg".into(),
+                reminder_id: "t-ext".into(),
+                offset: PlanStepOffset::CivilDayTime {
+                    offset_days: i32::MIN,
+                    time: "09:00".into(),
+                },
+                action: PlanStepAction::UpdateSchedule,
+                label: None,
+            },
+            PlanStep {
+                id: "s-max-date-ny".into(),
+                reminder_id: "t-ext".into(),
+                offset: PlanStepOffset::CivilDayTime {
+                    offset_days: 0,
+                    time: "23:59".into(),
+                },
+                action: PlanStepAction::UpdateSchedule,
+                label: None,
+            },
+        ],
+        active: true,
+        created_at: now,
+        updated_at: now,
+    };
+    let ext_props = plan_proposals(&extreme_plan, std::slice::from_ref(&simple_task), &[], now, &tokyo);
+    assert_eq!(ext_props.len(), 3);
+    assert!(ext_props.iter().all(|p| p.refusal == Some(PlanProposalRefusal::InvalidOffset)));
+
+    // 2. Orphaned overrides (whose `from` is NOT produced by the schedule) are inert (ADR 0013)
+    // Task is Weekly Tuesday 09:00 NY; 2026-11-10 is Tuesday.
+    // Orphan A: from = 2026-11-09 07:00 (Monday, NOT a scheduled moment!), to = 2026-11-10 15:00 (proposed_at)
+    // Orphan B: from = 2026-11-09 06:00 (Monday, NOT a scheduled moment!), to = 2026-11-10 09:00 (chosen_moment)
+    let mut task_with_orphans = make_reminder(
+        "t-orphan",
+        "self",
+        ReminderKind::Task,
+        "Weekly task",
+        ScheduleTimes::Weekly {
+            days_of_week: vec![2],
+            times: vec!["09:00".into()],
+        },
+        TimezonePolicy::FixedZone {
+            zone_id: "America/New_York".into(),
+        },
+    );
+    task_with_orphans.overrides = vec![
+        OccurrenceOverride {
+            from: at_tz(2026, 11, 9, 7, 0, &ny),
+            to: at_tz(2026, 11, 10, 15, 0, &ny),
+            notice_id: None,
+        },
+        OccurrenceOverride {
+            from: at_tz(2026, 11, 9, 6, 0, &ny),
+            to: at_tz(2026, 11, 10, 9, 0, &ny),
+            notice_id: None,
+        },
+    ];
+    let orphan_plan = Plan {
+        id: "p-orphan".into(),
+        user_id: "u1".into(),
+        profile_id: "self".into(),
+        name: "Orphan check".into(),
+        anchor_at: t0,
+        anchor_date: Some("2026-11-10".into()),
+        steps: vec![PlanStep {
+            id: "s-ov".into(),
+            reminder_id: "t-orphan".into(),
+            offset: PlanStepOffset::CivilDayTime {
+                offset_days: 0,
+                time: "15:00".into(),
+            },
+            action: PlanStepAction::OverrideOccurrence,
+            label: None,
+        }],
+        active: true,
+        created_at: now,
+        updated_at: now,
+    };
+    let orphan_props =
+        plan_proposals(&orphan_plan, std::slice::from_ref(&task_with_orphans), &[], now, &ny);
+    assert!(orphan_props[0].applies());
+    // Must propose from the genuine Tue 09:00 moment (neither NoChange nor dead Mon 06:00!)
+    assert_eq!(
+        orphan_props[0].change,
+        Some(PlanProposedChange::AddOverride {
+            occurrence_override: OccurrenceOverride {
+                from: at_tz(2026, 11, 10, 9, 0, &ny),
+                to: at_tz(2026, 11, 10, 15, 0, &ny),
+                notice_id: None,
+            },
+        })
+    );
+
+    // 3a. Trimmed step ids / reminder_ids / labels across plan_proposals, upsert_plan, apply_plan_proposals
+    let key = MasterKey::generate();
+    let store = EventStore::open_in_memory(key, "dev-trim").unwrap();
+    let target_med = make_reminder(
+        "med-trim",
+        "self",
+        ReminderKind::Medication,
+        "Trimmed Med",
+        ScheduleTimes::Once {
+            at: at_tz(2026, 11, 5, 8, 0, &ny),
+        },
+        TimezonePolicy::FixedZone {
+            zone_id: "America/New_York".into(),
+        },
+    );
+    store
+        .append_local(
+            DomainEvent::ReminderCreated {
+                reminder_id: target_med.id.clone(),
+                user_id: target_med.user_id.clone(),
+                profile_id: target_med.profile_id.clone(),
+                kind: target_med.kind,
+                name: target_med.name.clone(),
+                rxcui: None,
+                dosage: target_med.dosage.clone(),
+                instructions: None,
+                schedule: target_med.schedule.clone(),
+                timezone_policy: target_med.timezone_policy.clone(),
+                priority: target_med.priority,
+                tags: vec![],
+                pills_remaining: target_med.pills_remaining,
+                pills_per_dose: target_med.pills_per_dose,
+                refill_reminder_days: target_med.refill_reminder_days,
+                caregiver_ids: vec![],
+                active: true,
+                pauses: vec![],
+                overrides: vec![],
+                notice_rules: vec![],
+                created_at: now,
+                updated_at: now,
+            },
+            now,
+        )
+        .unwrap();
+
+    let untrimmed_plan = Plan {
+        id: "  p-trim  ".into(),
+        user_id: "u1".into(),
+        profile_id: " self ".into(),
+        name: "  Trim Plan  ".into(),
+        anchor_at: t0,
+        anchor_date: Some(" 2026-11-10 ".into()),
+        steps: vec![PlanStep {
+            id: "  st-1  ".into(),
+            reminder_id: "  med-trim  ".into(),
+            offset: PlanStepOffset::CivilDayTime {
+                offset_days: -1,
+                time: " 18:00 ".into(),
+            },
+            action: PlanStepAction::UpdateSchedule,
+            label: Some("  Prep  ".into()),
+        }],
+        active: true,
+        created_at: now + 1,
+        updated_at: now + 1,
+    };
+    // Pure plan_proposals directly on untrimmed Plan emits trimmed reminder_id and applies cleanly!
+    let rems = store.list_reminders("u1", None, true).unwrap();
+    let trim_props = plan_proposals(&untrimmed_plan, &rems, &[], now + 2, &ny);
+    assert!(trim_props[0].applies());
+    assert_eq!(trim_props[0].reminder_id, "med-trim");
+    assert_eq!(trim_props[0].step_id, "st-1");
+    assert_eq!(trim_props[0].label, Some("Prep".into()));
+    store
+        .apply_plan_proposals(&trim_props, now + 3, now + 3)
+        .unwrap();
+    assert_eq!(
+        store.get_reminder("med-trim").unwrap().unwrap().schedule,
+        ScheduleTimes::Once {
+            at: at_tz(2026, 11, 9, 18, 0, &ny),
+        }
+    );
+
+    // upsert_plan persists normalized/trimmed PlanStep fields
+    store.upsert_plan(&untrimmed_plan, now + 4).unwrap();
+    let stored_plan = store.get_plan("p-trim").unwrap().unwrap();
+    assert_eq!(stored_plan.steps[0].id, "st-1");
+    assert_eq!(stored_plan.steps[0].reminder_id, "med-trim");
+    assert_eq!(stored_plan.steps[0].label, Some("Prep".into()));
+    assert_eq!(
+        stored_plan.steps[0].offset,
+        PlanStepOffset::CivilDayTime {
+            offset_days: -1,
+            time: "18:00".into(),
+        }
+    );
+
+    // 3b. Malformed Cycle / Phased schedules are rejected in plan_proposals with UnsupportedSchedule
+    let bad_cycle = make_reminder(
+        "med-bad-cycle",
+        "self",
+        ReminderKind::Medication,
+        "BadCycle",
+        ScheduleTimes::Cycle {
+            anchor_date: "2026-11-01".into(),
+            active_days: 0,
+            off_days: 7,
+            times: vec!["08:00".into()],
+            dose_units: None,
+        },
+        TimezonePolicy::FollowLocalClock,
+    );
+    let bad_phased = make_reminder(
+        "med-bad-phased",
+        "self",
+        ReminderKind::Medication,
+        "BadPhased",
+        ScheduleTimes::Phased {
+            anchor_date: "2026-11-01".into(),
+            phases: vec![],
+        },
+        TimezonePolicy::FollowLocalClock,
+    );
+    let malformed_plan = Plan {
+        id: "p-mal".into(),
+        user_id: "u1".into(),
+        profile_id: "self".into(),
+        name: "Malformed".into(),
+        anchor_at: t0,
+        anchor_date: Some("2026-11-10".into()),
+        steps: vec![
+            PlanStep {
+                id: "s-bc".into(),
+                reminder_id: "med-bad-cycle".into(),
+                offset: PlanStepOffset::CivilDayTime {
+                    offset_days: 0,
+                    time: "08:00".into(),
+                },
+                action: PlanStepAction::UpdateSchedule,
+                label: None,
+            },
+            PlanStep {
+                id: "s-bp".into(),
+                reminder_id: "med-bad-phased".into(),
+                offset: PlanStepOffset::CivilDayTime {
+                    offset_days: 0,
+                    time: "08:00".into(),
+                },
+                action: PlanStepAction::UpdateSchedule,
+                label: None,
+            },
+        ],
+        active: true,
+        created_at: now,
+        updated_at: now,
+    };
+    let mal_props = plan_proposals(&malformed_plan, &[bad_cycle, bad_phased], &[], now, &ny);
+    assert_eq!(
+        mal_props[0].refusal,
+        Some(PlanProposalRefusal::UnsupportedSchedule)
+    );
+    assert!(!mal_props[0].applies());
+    assert_eq!(
+        mal_props[1].refusal,
+        Some(PlanProposalRefusal::UnsupportedSchedule)
+    );
+    assert!(!mal_props[1].applies());
+}

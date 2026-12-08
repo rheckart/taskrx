@@ -1285,6 +1285,13 @@ pub(crate) fn has_live_override_after(reminder: &Reminder, now: i64, tz: &TimeZo
     !live_overrides(reminder, now, &zone).is_empty()
 }
 
+/// Whether `moment` is a genuine base occurrence produced by `reminder.schedule` (ignoring pauses
+/// and overrides), evaluated in `reminder`'s effective timezone.
+pub(crate) fn is_base_scheduled_moment(reminder: &Reminder, moment: i64, tz: &TimeZone) -> bool {
+    let zone = effective_zone(reminder, tz);
+    scheduled_moment_at(reminder, moment, &zone).is_some()
+}
+
 /// Resolves the exact `dose_units` for a medication at `scheduled_time` (checking overrides and
 /// scheduled occurrences at `scheduled_time`, falling back to `reminder.pills_per_dose` for
 /// unscheduled or as-needed doses; `None` for tasks).

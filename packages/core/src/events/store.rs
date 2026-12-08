@@ -9,8 +9,9 @@ use uuid::Uuid;
 
 use crate::domain::{
     DEFAULT_PROFILE_ID, InstanceStatus, Notice, NoticeResolution, OccurrenceOverride, Plan,
-    Profile, Reminder, ReminderInstance, ReminderKind, SpacingRule, WatchedSource,
-    allows_instance_transition, instance_transition_problem, normalize_profile_id, with_override,
+    PlanStep, PlanStepOffset, Profile, Reminder, ReminderInstance, ReminderKind, SpacingRule,
+    WatchedSource, allows_instance_transition, instance_transition_problem, normalize_profile_id,
+    with_override,
 };
 use crate::plan::{PlanProposal, PlanProposedChange, validate_plan};
 
@@ -1083,6 +1084,35 @@ impl EventStore {
             }
         }
 
+        let normalized_steps: Vec<PlanStep> = plan
+            .steps
+            .iter()
+            .map(|step| PlanStep {
+                id: step.id.trim().to_string(),
+                reminder_id: step.reminder_id.trim().to_string(),
+                offset: match &step.offset {
+                    PlanStepOffset::MinutesFromAnchor { offset_minutes } => {
+                        PlanStepOffset::MinutesFromAnchor {
+                            offset_minutes: *offset_minutes,
+                        }
+                    }
+                    PlanStepOffset::CivilDayTime { offset_days, time } => {
+                        PlanStepOffset::CivilDayTime {
+                            offset_days: *offset_days,
+                            time: time.trim().to_string(),
+                        }
+                    }
+                },
+                action: step.action,
+                label: step
+                    .label
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+            })
+            .collect();
+
         let event = DomainEvent::PlanUpserted {
             plan_id: plan.id.trim().to_string(),
             user_id: plan.user_id.trim().to_string(),
@@ -1090,7 +1120,7 @@ impl EventStore {
             name: plan.name.trim().to_string(),
             anchor_at: plan.anchor_at,
             anchor_date,
-            steps: plan.steps.clone(),
+            steps: normalized_steps,
             active: plan.active,
             created_at: plan.created_at,
             updated_at: plan.updated_at,
@@ -1190,9 +1220,11 @@ impl EventStore {
                     proposal.step_id
                 )));
             };
-            let reminder = projection.get_reminder(&proposal.reminder_id).ok_or_else(|| {
-                EventError::NotFound(format!("Reminder not found: {}", proposal.reminder_id))
-            })?;
+            let reminder = projection
+                .get_reminder(proposal.reminder_id.trim())
+                .ok_or_else(|| {
+                    EventError::NotFound(format!("Reminder not found: {}", proposal.reminder_id))
+                })?;
             if !reminder.active {
                 return Err(EventError::InvalidState(format!(
                     "Reminder '{}' is stopped and cannot be updated by a Plan proposal",
