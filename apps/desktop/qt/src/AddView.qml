@@ -6,6 +6,7 @@ import QtQuick.Layouts
 ColumnLayout {
     id: root
     property var add: ({})
+    property var profiles: ({})
     property bool connected: false
 
     readonly property bool isTask: !!(root.add && root.add.kind === "task")
@@ -87,6 +88,42 @@ ColumnLayout {
         ColumnLayout {
             Layout.fillWidth: true
             spacing: 10
+
+            ColumnLayout {
+                objectName: "addProfileSelector"
+                visible: !!(root.profiles && root.profiles.multi_profile)
+                Layout.fillWidth: true
+                spacing: 4
+
+                Label {
+                    text: "Profile"
+                    font.pixelSize: 12
+                    color: theme.textSecondary
+                }
+
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 6
+
+                    Repeater {
+                        model: (root.profiles && root.profiles.items) ? root.profiles.items.length : 0
+                        delegate: StyledButton {
+                            required property int index
+                            readonly property var profileItem: (root.profiles && root.profiles.items && index < root.profiles.items.length)
+                                                               ? root.profiles.items[index]
+                                                               : ({})
+                            objectName: "addProfileOption_" + (profileItem.id || "")
+                            compact: true
+                            primary: (root.add && root.add.profile_id ? root.add.profile_id : "self") === profileItem.id
+                            text: profileItem.name || ""
+                            onClicked: bridge.dispatch({
+                                type: "set_add_profile",
+                                profile_id: profileItem.id
+                            })
+                        }
+                    }
+                }
+            }
 
             RowLayout {
                 spacing: 8

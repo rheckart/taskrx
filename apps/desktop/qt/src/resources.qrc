@@ -10,6 +10,7 @@
         <file alias="RemindersView.qml">RemindersView.qml</file>
         <file alias="ShortcutsOverlay.qml">ShortcutsOverlay.qml</file>
         <file alias="RescheduleDialog.qml">RescheduleDialog.qml</file>
+        <file alias="ProfilesDialog.qml">ProfilesDialog.qml</file>
         <file alias="ScheduleEditor.qml">ScheduleEditor.qml</file>
         <file alias="StyledButton.qml">StyledButton.qml</file>
         <file alias="StyledTextField.qml">StyledTextField.qml</file>

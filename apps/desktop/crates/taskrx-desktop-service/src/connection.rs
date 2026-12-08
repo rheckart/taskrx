@@ -977,6 +977,7 @@ mod tests {
         let phone_ev = DomainEvent::ReminderCreated {
             reminder_id: "r_phone".into(),
             user_id: "usr_1".into(),
+            profile_id: taskrx_core::domain::default_profile_id(),
             kind: ReminderKind::Medication,
             name: "FromPhone".into(),
             rxcui: None,

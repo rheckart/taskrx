@@ -4,8 +4,8 @@ use jiff::tz::TimeZone;
 use serde::Serialize;
 use taskrx_core::batch::{batch_slots, batch_text};
 use taskrx_core::domain::{
-    InstanceStatus, ReminderAction, ReminderKind, ReminderPhase, ScheduleTimes, reminder_actions,
-    reminder_phase_in_zone,
+    DEFAULT_PROFILE_ID, DEFAULT_PROFILE_NAME, InstanceStatus, ReminderAction, ReminderKind,
+    ReminderPhase, ScheduleTimes, normalize_profile_id, reminder_actions, reminder_phase_in_zone,
 };
 use taskrx_core::schedule::scheduled_dose_units_at;
 use taskrx_core::tasks::plus_days_at_same_time;
@@ -55,6 +55,7 @@ pub struct Snapshot {
     pub now_ms: i64,
     pub zone: String,
     pub toast: Option<ToastSnapshot>,
+    pub profiles: ProfilesSnapshot,
     pub badges: BadgesSnapshot,
     pub today: Option<TodaySnapshot>,
     pub catch_up: Option<CatchUpSnapshot>,
@@ -62,6 +63,25 @@ pub struct Snapshot {
     pub proposals: Option<ProposalsSnapshot>,
     pub add: AddSnapshot,
     pub reminders: Option<RemindersSnapshot>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ProfileItemSnapshot {
+    pub id: String,
+    pub name: String,
+    pub is_default: bool,
+    pub active: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ProfilesSnapshot {
+    pub active_profile_id: String,
+    pub active_profile_name: String,
+    pub multi_profile: bool,
+    pub panel_open: bool,
+    pub draft: String,
+    pub error: Option<String>,
+    pub items: Vec<ProfileItemSnapshot>,
 }
 
 #[derive(Debug, Serialize)]
@@ -319,6 +339,8 @@ pub struct ProposalsSnapshot {
 
 #[derive(Debug, Serialize)]
 pub struct AddSnapshot {
+    pub profile_id: String,
+    pub profile_name: String,
     pub phrase: String,
     pub has_reading: bool,
     pub understood: bool,
@@ -339,6 +361,8 @@ pub struct AddSnapshot {
 #[derive(Debug, Serialize)]
 pub struct EditReminderSnapshot {
     pub reminder_id: String,
+    pub profile_id: String,
+    pub profile_name: String,
     pub kind: &'static str,
     pub name: String,
     pub dosage: String,
@@ -656,8 +680,10 @@ fn build_today(s: &UiState, data: &Data, today: &Today, now: i64) -> TodaySnapsh
     let raw_meds: Vec<TimelineRow> = today.medications.iter().map(|r| r.row.clone()).collect();
     let slots = batch_slots(&raw_meds)
         .into_iter()
-        .filter(|(scheduled_time_ms, _)| *scheduled_time_ms <= now + BATCH_DUE_SOON_MS)
-        .map(|(scheduled_time_ms, rows)| {
+        .filter(|slot| slot.scheduled_time <= now + BATCH_DUE_SOON_MS)
+        .map(|slot| {
+            let scheduled_time_ms = slot.scheduled_time;
+            let rows = slot.rows;
             let names: Vec<String> = rows.iter().map(|r| r.name.clone()).collect();
             let text = batch_text(&names);
             BatchSlotSnapshot {
@@ -993,8 +1019,56 @@ fn build_proposals(s: &UiState, notices: &[NoticeView]) -> ProposalsSnapshot {
     }
 }
 
+fn build_profiles(s: &UiState) -> ProfilesSnapshot {
+    if let Some(data) = s.data.as_ref() {
+        let active_id = s.resolved_active_profile_id();
+        let active_name = data.active_profile_name(&active_id);
+        let active_list = data.active_profiles();
+        let multi_profile = active_list.len() > 1;
+        let items = active_list
+            .into_iter()
+            .map(|p| ProfileItemSnapshot {
+                id: p.id.clone(),
+                name: p.name.clone(),
+                is_default: p.id == DEFAULT_PROFILE_ID,
+                active: p.id == active_id,
+            })
+            .collect();
+        ProfilesSnapshot {
+            active_profile_id: active_id,
+            active_profile_name: active_name,
+            multi_profile,
+            panel_open: s.profiles_panel_open,
+            draft: s.profile_draft.clone(),
+            error: s.profile_error.clone(),
+            items,
+        }
+    } else {
+        ProfilesSnapshot {
+            active_profile_id: DEFAULT_PROFILE_ID.to_string(),
+            active_profile_name: DEFAULT_PROFILE_NAME.to_string(),
+            multi_profile: false,
+            panel_open: false,
+            draft: String::new(),
+            error: None,
+            items: Vec::new(),
+        }
+    }
+}
+
 fn build_add(s: &UiState, now: i64) -> AddSnapshot {
     let a = &s.adding;
+    let (profile_id, profile_name) = match s.data.as_ref() {
+        Some(data) => {
+            let pid = data.resolve_active_profile_id(&a.profile_id);
+            let pname = data.active_profile_name(&pid);
+            (pid, pname)
+        }
+        None => (
+            DEFAULT_PROFILE_ID.to_string(),
+            DEFAULT_PROFILE_NAME.to_string(),
+        ),
+    };
     let is_medication = a.kind == ReminderKind::Medication;
     let schedule = build_schedule_form(&a.schedule, is_medication, true, now, &s.zone);
     let (has_reading, understood, reasons, warning_text) = match &a.reading {
@@ -1028,6 +1102,8 @@ fn build_add(s: &UiState, now: i64) -> AddSnapshot {
         .reading_valid
         .then(|| schedule.reading_text.clone());
     AddSnapshot {
+        profile_id,
+        profile_name,
         phrase: a.phrase.clone(),
         has_reading,
         understood,
@@ -1046,8 +1122,12 @@ fn build_add(s: &UiState, now: i64) -> AddSnapshot {
     }
 }
 
-fn build_edit_reminder(s: &UiState, now: i64) -> Option<EditReminderSnapshot> {
+fn build_edit_reminder(s: &UiState, data: &Data, now: i64) -> Option<EditReminderSnapshot> {
     let edit = s.editing.as_ref()?;
+    let profile_id = normalize_profile_id(Some(&edit.profile_id));
+    let profile_name = data
+        .profile(&profile_id)
+        .map_or_else(|| DEFAULT_PROFILE_NAME.to_string(), |p| p.name.clone());
     let is_medication = edit.kind == ReminderKind::Medication;
     let schedule = build_schedule_form(&edit.schedule, is_medication, true, now, &s.zone);
     let can_save = s.can_save_edit();
@@ -1064,6 +1144,8 @@ fn build_edit_reminder(s: &UiState, now: i64) -> Option<EditReminderSnapshot> {
     };
     Some(EditReminderSnapshot {
         reminder_id: edit.reminder_id.clone(),
+        profile_id,
+        profile_name,
         kind: edit.kind.wire(),
         name: edit.name.clone(),
         dosage: edit.dosage.clone(),
@@ -1107,10 +1189,14 @@ fn reminders_empty_text(
     }
 }
 
-fn build_reminders(s: &UiState, data: &Data, now: i64) -> RemindersSnapshot {
+fn build_reminders(s: &UiState, data: &Data, profile_id: &str, now: i64) -> RemindersSnapshot {
     let tab = s.reminders_tab;
     let current_filter = s.reminders_filter();
-    let active_all: Vec<_> = data.reminders.iter().filter(|r| r.active).collect();
+    let active_all: Vec<_> = data
+        .reminders_for_profile(profile_id)
+        .into_iter()
+        .filter(|r| r.active)
+        .collect();
     let medications_count = active_all
         .iter()
         .filter(|r| r.kind == ReminderKind::Medication)
@@ -1254,8 +1340,8 @@ fn build_reminders(s: &UiState, data: &Data, now: i64) -> RemindersSnapshot {
         filters,
         empty_text,
         items,
-        editing: build_edit_reminder(s, now),
-        supply_check: build_supply_check(s, data, tab, now),
+        editing: build_edit_reminder(s, data, now),
+        supply_check: build_supply_check(s, data, profile_id, tab, now),
     }
 }
 
@@ -1264,6 +1350,7 @@ pub const MAX_SUPPLY_CHECK_DAYS: i32 = 365;
 fn build_supply_check(
     s: &UiState,
     data: &Data,
+    profile_id: &str,
     tab: ReminderKind,
     now: i64,
 ) -> SupplyCheckSnapshot {
@@ -1282,7 +1369,7 @@ fn build_supply_check(
             let to_ms = plus_days_at_same_time(now, i64::from(days), &s.zone)
                 .saturating_sub(1)
                 .max(from_ms);
-            data.supply_needed(from_ms, to_ms, &s.zone)
+            data.supply_needed_for_profile(profile_id, from_ms, to_ms, &s.zone)
                 .into_iter()
                 .map(|n| {
                     let occurrences_text = if n.occurrence_count == 1 {
@@ -1377,10 +1464,11 @@ impl Snapshot {
 
         let (badges, today_snap, catch_up_snap, backlog_snap, proposals_snap, reminders_snap) =
             if let Some(data) = s.data.as_ref() {
+                let profile_id = s.resolved_active_profile_id();
                 let today_data = s.today().expect("data is decoded");
-                let late = catch_up(data, now, &s.zone);
-                let loose = backlog(data);
-                let notices = proposals(data, now, &s.zone);
+                let late = catch_up(data, &profile_id, now, &s.zone);
+                let loose = backlog(data, &profile_id);
+                let notices = proposals(data, &profile_id, now, &s.zone);
                 let badges = BadgesSnapshot {
                     catch_up: total(&late),
                     backlog: loose.len(),
@@ -1394,7 +1482,7 @@ impl Snapshot {
                     Some(build_catch_up(s, data, &late)),
                     Some(build_backlog(s, &loose, now)),
                     Some(build_proposals(s, &notices)),
-                    Some(build_reminders(s, data, now)),
+                    Some(build_reminders(s, data, &profile_id, now)),
                 )
             } else {
                 (
@@ -1441,6 +1529,7 @@ impl Snapshot {
                 text: t.text.clone(),
                 failed: t.failed,
             }),
+            profiles: build_profiles(s),
             badges,
             today: today_snap,
             catch_up: catch_up_snap,

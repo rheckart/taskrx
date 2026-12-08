@@ -35,16 +35,16 @@ pub struct NoticeView {
     pub new_task_at: i64,
 }
 
-pub fn proposals(data: &Data, now: i64, zone: &TimeZone) -> Vec<NoticeView> {
+pub fn proposals(data: &Data, profile_id: &str, now: i64, zone: &TimeZone) -> Vec<NoticeView> {
     let instances: Vec<_> = data
-        .instances
-        .iter()
+        .instances_for_profile(profile_id)
+        .into_iter()
         .filter(|i| (i.scheduled_time - now).abs() <= LOOKAROUND_MS)
         .cloned()
         .collect();
     let tasks: Vec<_> = data
-        .reminders
-        .iter()
+        .reminders_for_profile(profile_id)
+        .into_iter()
         .filter(|r| r.kind == ReminderKind::Task)
         .cloned()
         .collect();
@@ -148,7 +148,7 @@ pub fn apply_patch(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use taskrx_core::domain::{Priority, ScheduleTimes, SourceKind};
+    use taskrx_core::domain::{Priority, ScheduleTimes, SourceKind, default_profile_id};
     use taskrx_core::events::{LegacyNotice, LegacyReminder, LegacySnapshot};
 
     fn at(local: &str) -> i64 {
@@ -164,6 +164,7 @@ mod tests {
             reminders: vec![LegacyReminder {
                 id: "r1".into(),
                 user_id: "u".into(),
+                profile_id: default_profile_id(),
                 kind: ReminderKind::Task,
                 name: "Pick up prescription".into(),
                 rxcui: None,
@@ -246,7 +247,7 @@ mod tests {
     fn open_notices_newest_first_with_what_their_rules_propose() {
         let zone = TimeZone::get("America/New_York").unwrap();
         let now = at("2026-11-18T10:00");
-        let views = proposals(&data(), now, &zone);
+        let views = proposals(&data(), "self", now, &zone);
         assert_eq!(
             views
                 .iter()
@@ -273,5 +274,14 @@ mod tests {
             apply_patch(&data(), "n1", &offer.proposal, at("2026-11-26T00:00")),
             Err(Refusal::NotAllowed)
         );
+    }
+
+    #[test]
+    fn proposal_offers_are_scoped_to_the_active_profile_tasks() {
+        let zone = TimeZone::get("America/New_York").unwrap();
+        let now = at("2026-11-18T10:00");
+        let mom_views = proposals(&data(), "mom", now, &zone);
+        assert_eq!(mom_views.len(), 2);
+        assert!(mom_views.iter().all(|v| v.offers.is_empty()));
     }
 }

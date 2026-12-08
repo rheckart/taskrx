@@ -249,6 +249,30 @@ pub enum Action {
     SwitchScreen {
         screen: ScreenWire,
     },
+    SwitchProfile {
+        profile_id: String,
+    },
+    ToggleProfilesPanel {
+        #[serde(default)]
+        open: Option<bool>,
+    },
+    SetProfileDraft {
+        name: String,
+    },
+    AddProfile {
+        #[serde(default)]
+        name: Option<String>,
+    },
+    RenameProfile {
+        profile_id: String,
+        name: String,
+    },
+    ArchiveProfile {
+        profile_id: String,
+    },
+    SetAddProfile {
+        profile_id: String,
+    },
     SwitchTab {
         tab: KindWire,
     },
@@ -446,6 +470,28 @@ pub fn dispatch(s: &mut UiState, action: Action) {
         }
         Action::SwitchScreen { screen } => {
             s.go(screen.into());
+        }
+        Action::SwitchProfile { profile_id } => {
+            s.switch_profile(&profile_id);
+        }
+        Action::ToggleProfilesPanel { open } => {
+            s.toggle_profiles_panel(open);
+        }
+        Action::SetProfileDraft { name } => {
+            s.profile_draft = name;
+            s.profile_error = None;
+        }
+        Action::AddProfile { name } => {
+            s.add_profile(name);
+        }
+        Action::RenameProfile { profile_id, name } => {
+            s.rename_profile(&profile_id, &name);
+        }
+        Action::ArchiveProfile { profile_id } => {
+            s.archive_profile(&profile_id);
+        }
+        Action::SetAddProfile { profile_id } => {
+            s.set_add_profile(&profile_id);
         }
         Action::SwitchTab { tab } => {
             s.kind = Some(tab.into());
