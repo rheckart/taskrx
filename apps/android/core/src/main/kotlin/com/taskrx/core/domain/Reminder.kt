@@ -39,6 +39,57 @@ data class Profile(
     override val updatedAt: Long,
 ) : Timestamped
 
+sealed interface TimezonePolicy {
+    data object FollowLocalClock : TimezonePolicy
+
+    data class FixedZone(val zoneId: String) : TimezonePolicy
+}
+
+data class SpacingRule(
+    val id: String,
+    val userId: String,
+    val profileId: String,
+    val reminderAId: String,
+    val reminderBId: String,
+    val minGapMinutes: Int,
+    val label: String?,
+    val active: Boolean,
+    val createdAt: Long,
+    override val updatedAt: Long,
+) : Timestamped
+
+sealed interface PlanStepOffset {
+    data class MinutesFromAnchor(val offsetMinutes: Long) : PlanStepOffset
+
+    data class CivilDayTime(val offsetDays: Int, val time: String) : PlanStepOffset
+}
+
+enum class PlanStepAction {
+    UpdateSchedule,
+    OverrideOccurrence,
+}
+
+data class PlanStep(
+    val id: String,
+    val reminderId: String,
+    val offset: PlanStepOffset,
+    val action: PlanStepAction,
+    val label: String?,
+)
+
+data class Plan(
+    val id: String,
+    val userId: String,
+    val profileId: String,
+    val name: String,
+    val anchorAt: Long,
+    val anchorDate: String?,
+    val steps: List<PlanStep>,
+    val active: Boolean,
+    val createdAt: Long,
+    override val updatedAt: Long,
+) : Timestamped
+
 data class Reminder(
     val id: String,
     val userId: String,
@@ -69,6 +120,7 @@ data class Reminder(
      */
     val noticeRules: List<NoticeRule> = emptyList(),
     val profileId: String = DEFAULT_PROFILE_ID,
+    val timezonePolicy: TimezonePolicy = TimezonePolicy.FollowLocalClock,
 ) : Timestamped
 
 /**
@@ -100,6 +152,7 @@ fun createReminder(
     overrides: List<OccurrenceOverride> = emptyList(),
     noticeRules: List<NoticeRule> = emptyList(),
     profileId: String = DEFAULT_PROFILE_ID,
+    timezonePolicy: TimezonePolicy = TimezonePolicy.FollowLocalClock,
 ): Reminder =
     Reminder(
         id = id,
@@ -122,6 +175,7 @@ fun createReminder(
         overrides = overrides.toList(),
         noticeRules = noticeRules.toList(),
         profileId = profileId,
+        timezonePolicy = timezonePolicy,
     )
 
 data class ReminderInstance(

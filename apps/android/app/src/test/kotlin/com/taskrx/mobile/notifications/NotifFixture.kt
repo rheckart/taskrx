@@ -100,6 +100,7 @@ class NotifFixture(val fx: Fixture) {
             clock = { fx.now },
             zone = { java.time.ZoneOffset.UTC },
             profiles = fx.container.profiles,
+            spacingRules = fx.container.spacingRules,
         )
 
     fun resetRecordings() {

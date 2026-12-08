@@ -10,9 +10,13 @@ import com.taskrx.core.domain.InstanceStatus
 import com.taskrx.core.domain.OccurrenceOverride
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderKind
+import com.taskrx.core.domain.SpacingRule
+import com.taskrx.core.domain.TimezonePolicy
 import com.taskrx.core.domain.isAnswerable
 import com.taskrx.core.domain.onceTimes
 import com.taskrx.core.domain.withOverride
+import com.taskrx.core.spacing.SpacingStatus
+import com.taskrx.core.spacing.spacingStatusesForProfile
 import com.taskrx.core.tasks.TaskRescheduleOutcome
 import com.taskrx.core.tasks.TaskReschedulePlan
 import com.taskrx.core.tasks.planTaskReschedule
@@ -73,6 +77,14 @@ data class TodayState(
     val move: MoveDraft? = null,
     /** Notices still waiting for a decision: the More menu's count. */
     val noticeCount: Int = 0,
+    /** Active spacing rules for the active profile, used to split batches deterministically (ADR 0024). */
+    val spacingRules: List<SpacingRule> = emptyList(),
+    /** Active user-declared spacing waits keyed by reminder id (ADR 0024). */
+    val spacingByReminderId: Map<String, SpacingStatus> = emptyMap(),
+    /** Names of reminders in the active profile so spacing lines can name the partner reminder. */
+    val reminderNamesById: Map<String, String> = emptyMap(),
+    /** Fixed IANA zone ids keyed by reminder id, for showing fixed-timezone badges on Today rows. */
+    val fixedZonesByReminderId: Map<String, String> = emptyMap(),
 ) {
     /** The rows of the open tab, done or not. */
     val tabRows: List<TimelineRow>
@@ -461,16 +473,29 @@ class TodayViewModel(
                 reminders.none { it.kind == ReminderKind.Medication && it.active } &&
                     rows.none { it.kind == ReminderKind.Medication && isAnswerable(it.status) }
             val opensOn = if (noMedications) ReminderKind.Task else ReminderKind.Medication
-            val asNeeded =
-                reminders.filter { it.active && it.kind == ReminderKind.Medication && it.schedule is AsNeededTimes }.sortedBy { it.name.lowercase() }.let { waiting ->
-                    if (waiting.isEmpty()) {
-                        emptyList()
-                    } else {
-                        // Two days back, by the Instance's own moment: room for a time moved after the fact.
-                        val recent = app.instances.list(InstanceFilter(userId, since = now - 2 * DAY_MS))
-                        waiting.map { AsNeededEntry(it, it.schedule as AsNeededTimes, takings(recent, it.id)) }
-                    }
+            val spacingRules = app.spacingRules.active(userId, profileId)
+            val asNeededReminders =
+                reminders.filter { it.active && it.kind == ReminderKind.Medication && it.schedule is AsNeededTimes }.sortedBy { it.name.lowercase() }
+            val recentInstances =
+                if (asNeededReminders.isNotEmpty() || spacingRules.isNotEmpty()) {
+                    // Two days back, by the Instance's own moment: room for a time moved after the fact.
+                    app.instances.list(InstanceFilter(userId, since = now - 2 * DAY_MS))
+                } else {
+                    emptyList()
                 }
+            val asNeeded = asNeededReminders.map { AsNeededEntry(it, it.schedule as AsNeededTimes, takings(recentInstances, it.id)) }
+            val spacingByReminderId =
+                if (spacingRules.isEmpty()) {
+                    emptyMap()
+                } else {
+                    spacingStatusesForProfile(reminders, profileId, spacingRules, recentInstances, now)
+                        .associateBy { it.reminderId }
+                }
+            val reminderNamesById = reminders.associate { it.id to it.name }
+            val fixedZonesByReminderId =
+                reminders.mapNotNull { r ->
+                    (r.timezonePolicy as? TimezonePolicy.FixedZone)?.let { r.id to it.zoneId }
+                }.toMap()
             // A different day was asked for while this one was reading; its load follows.
             if (mutable.value.dayOffset == offset) {
                 mutable.update {
@@ -482,6 +507,10 @@ class TodayViewModel(
                         error = null,
                         kind = if (it.kindChosen) it.kind else opensOn,
                         noticeCount = app.notices.unresolvedCount(userId),
+                        spacingRules = spacingRules,
+                        spacingByReminderId = spacingByReminderId,
+                        reminderNamesById = reminderNamesById,
+                        fixedZonesByReminderId = fixedZonesByReminderId,
                     )
                 }
             }

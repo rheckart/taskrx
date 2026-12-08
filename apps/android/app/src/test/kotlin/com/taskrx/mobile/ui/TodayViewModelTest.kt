@@ -4,6 +4,7 @@ import com.taskrx.core.batch.BatchAction
 import com.taskrx.core.domain.InstanceStatus
 import com.taskrx.core.domain.OccurrenceOverride
 import com.taskrx.core.domain.ReminderKind
+import com.taskrx.core.domain.TimezonePolicy
 import com.taskrx.core.domain.asNeededTimes
 import com.taskrx.core.domain.dailyTimes
 import com.taskrx.core.domain.onceTimes
@@ -969,5 +970,27 @@ class TodayViewModelTest {
             assertEquals(listOf("Mom Med"), vm.state.value.rows.filter { it.kind == ReminderKind.Medication }.map { it.name })
             assertTrue(vm.state.value.sections.dueToday.isEmpty())
             assertEquals(listOf("Mom PRN"), vm.state.value.asNeeded.map { it.reminder.name })
+        }
+
+    @Test
+    fun `loads active spacing rules, active spacing waits, and fixed timezone labels on Today`() =
+        withUi(MIDNIGHT + 10 * HOUR) {
+            val a =
+                reminder("a", schedule = dailyTimes(listOf("08:00")), createdAt = MIDNIGHT - DAY, name = "Levothyroxine") {
+                    it.copy(timezonePolicy = TimezonePolicy.FixedZone("America/New_York"))
+                }
+            reminder("b", schedule = dailyTimes(listOf("10:00")), createdAt = MIDNIGHT - DAY, name = "Calcium")
+            container.spacingRules.upsert(USER, "self", "a", "b", 240, label = "4h apart")
+            val inst = container.instances.create(CreateReminderInstanceInput(USER, a.id, a.kind, MIDNIGHT + 8 * HOUR))
+            container.instances.markCompleted(inst.id, MIDNIGHT + 8 * HOUR)
+
+            val vm = vm()
+            vm.refresh().join()
+
+            assertEquals(1, vm.state.value.spacingRules.size)
+            val wait = vm.state.value.spacingByReminderId["b"]
+            assertTrue(wait != null && wait.isWaiting(now))
+            assertEquals(MIDNIGHT + 12 * HOUR, wait.readyAt)
+            assertEquals("America/New_York", vm.state.value.fixedZonesByReminderId["a"])
         }
 }

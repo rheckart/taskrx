@@ -26,6 +26,8 @@ object Routes {
     const val SYNC_PROBLEMS = "sync/problems"
     const val SETTINGS = "settings"
     const val NOTICES = "notices"
+    const val SPACING_RULES = "spacing"
+    const val PLANS = "plans"
     const val SHARE = "share"
 
     const val ARG_NAME = "name"
@@ -96,6 +98,8 @@ object Routes {
             SYNC_PROBLEMS -> "Sync problems"
             SETTINGS -> "Settings"
             NOTICES -> "Notices"
+            SPACING_RULES -> "Spacing rules"
+            PLANS -> "Anchored plans"
             SHARE, SHARE_PATTERN -> "Shared text"
             EDIT_PATTERN -> "Edit reminder"
             ANSWER_PATTERN -> "Answer a reminder"

@@ -7,13 +7,14 @@ import com.taskrx.core.domain.ReminderInstance
 import com.taskrx.core.domain.isMomentAnswered
 import com.taskrx.core.notifications.NotificationSpec
 import com.taskrx.core.notifications.RearmCause
-import com.taskrx.core.notifications.dueWhileAway
+import com.taskrx.core.notifications.dueWhileAwayWithSpacing
 import com.taskrx.core.sweep.GRACE_PERIOD_MS
 import com.taskrx.mobile.data.Clock
 import com.taskrx.mobile.data.InstanceFilter
 import com.taskrx.mobile.data.ProfilesRepository
 import com.taskrx.mobile.data.ReminderInstancesRepository
 import com.taskrx.mobile.data.RemindersRepository
+import com.taskrx.mobile.data.SpacingRulesRepository
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -37,6 +38,7 @@ class NotificationsModule(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val post: (NotificationSpec) -> Unit = { NotificationPoster.post(context, it) },
     private val profiles: ProfilesRepository? = null,
+    private val spacingRules: SpacingRulesRepository? = null,
 ) {
     private val prefs = NotificationPrefs(context)
     val currentUser = CurrentUser(prefs)
@@ -60,6 +62,7 @@ class NotificationsModule(
             exactAllowed = alarmApi::canScheduleExactAlarms,
             clock = clock,
             profiles = profiles,
+            spacingRules = spacingRules,
         )
 
     fun createChannels() = Channels.ensure(context)
@@ -138,7 +141,10 @@ class NotificationsModule(
             instances.list(InstanceFilter(userId = userId, since = now - GRACE_PERIOD_MS, until = now))
                 .map { it.reminderId to it.scheduledTime }
                 .toSet()
-        for (spec in dueWhileAway(reminders.list(userId), now, handled, ZoneId.systemDefault())) post(spec)
+        val rules = spacingRules?.active(userId).orEmpty()
+        for (spec in dueWhileAwayWithSpacing(reminders.list(userId), rules, now, handled, ZoneId.systemDefault())) {
+            post(spec)
+        }
     }
 }
 

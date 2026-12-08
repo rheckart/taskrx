@@ -20,8 +20,13 @@ import com.taskrx.core.notifications.TapOutcome
 import com.taskrx.core.notifications.TapTarget
 import com.taskrx.core.notifications.Tier
 import com.taskrx.core.parser.ReminderDraft
+import com.taskrx.core.plan.PlanProposal
+import com.taskrx.core.plan.PlanProposalRefusal
+import com.taskrx.core.plan.PlanProposedChange
 import com.taskrx.core.refill.SupplyNeed
 import com.taskrx.core.schedule.ScheduledOccurrence
+import com.taskrx.core.spacing.SpacingStatus
+import com.taskrx.core.spacing.SpacingWait
 import com.taskrx.core.timeline.TimelineRow
 import java.time.LocalDate
 import java.time.LocalTime
@@ -40,10 +45,15 @@ import uniffi.taskrx_core.PermissionSeverity as FfiPermissionSeverity
 import uniffi.taskrx_core.PermissionSnapshot as FfiPermissionSnapshot
 import uniffi.taskrx_core.PermissionSnapshotInput as FfiPermissionSnapshotInput
 import uniffi.taskrx_core.PermissionStatus as FfiPermissionStatus
+import uniffi.taskrx_core.PlanProposal as FfiPlanProposal
+import uniffi.taskrx_core.PlanProposalRefusal as FfiPlanProposalRefusal
+import uniffi.taskrx_core.PlanProposedChange as FfiPlanProposedChange
 import uniffi.taskrx_core.RearmCause as FfiRearmCause
 import uniffi.taskrx_core.Reminder as FfiReminder
 import uniffi.taskrx_core.ReminderDraft as FfiReminderDraft
 import uniffi.taskrx_core.ScheduledOccurrence as FfiScheduledOccurrence
+import uniffi.taskrx_core.SpacingStatus as FfiSpacingStatus
+import uniffi.taskrx_core.SpacingWait as FfiSpacingWait
 import uniffi.taskrx_core.SupplyNeed as FfiSupplyNeed
 import uniffi.taskrx_core.TapOutcome as FfiTapOutcome
 import uniffi.taskrx_core.TapTarget as FfiTapTarget
@@ -161,6 +171,7 @@ internal fun FfiNotificationSpec.toDomain(): NotificationSpec =
         snoozed = snoozed,
         asNeeded = asNeeded,
         profileId = profileId,
+        batchGroup = batchGroup,
     )
 
 internal fun NotificationSpec.toFfi(): FfiNotificationSpec =
@@ -175,6 +186,7 @@ internal fun NotificationSpec.toFfi(): FfiNotificationSpec =
         scheduledTime = scheduledTime,
         snoozed = snoozed,
         asNeeded = asNeeded,
+        batchGroup = batchGroup,
     )
 
 internal fun ArmedNotification.toFfi(): FfiArmedNotification =
@@ -319,4 +331,108 @@ internal fun FfiReminderDraft.toDomain(): ReminderDraft =
         refillReminderDays = refillReminderDays,
         rxcui = rxcui,
         unparsedTokens = unparsedTokens,
+    )
+
+internal fun SpacingWait.toFfi(): FfiSpacingWait =
+    FfiSpacingWait(
+        ruleId = ruleId,
+        partnerReminderId = partnerReminderId,
+        minGapMinutes = minGapMinutes,
+        label = label,
+        partnerCompletedAt = partnerCompletedAt,
+        readyAt = readyAt,
+    )
+
+internal fun FfiSpacingWait.toDomain(): SpacingWait =
+    SpacingWait(
+        ruleId = ruleId,
+        partnerReminderId = partnerReminderId,
+        minGapMinutes = minGapMinutes,
+        label = label,
+        partnerCompletedAt = partnerCompletedAt,
+        readyAt = readyAt,
+    )
+
+internal fun SpacingStatus.toFfi(): FfiSpacingStatus =
+    FfiSpacingStatus(
+        reminderId = reminderId,
+        profileId = profileId,
+        readyAt = readyAt,
+        activeWaits = activeWaits.map(SpacingWait::toFfi),
+    )
+
+internal fun FfiSpacingStatus.toDomain(): SpacingStatus =
+    SpacingStatus(
+        reminderId = reminderId,
+        profileId = profileId,
+        readyAt = readyAt,
+        activeWaits = activeWaits.map(FfiSpacingWait::toDomain),
+    )
+
+internal fun PlanProposedChange.toFfi(): FfiPlanProposedChange =
+    when (this) {
+        is PlanProposedChange.UpdateSchedule -> FfiPlanProposedChange.UpdateSchedule(schedule.toFfi())
+        is PlanProposedChange.AddOverride -> FfiPlanProposedChange.AddOverride(occurrenceOverride.toFfi())
+    }
+
+internal fun FfiPlanProposedChange.toDomain(): PlanProposedChange =
+    when (this) {
+        is FfiPlanProposedChange.UpdateSchedule -> PlanProposedChange.UpdateSchedule(schedule.toDomain())
+        is FfiPlanProposedChange.AddOverride -> PlanProposedChange.AddOverride(occurrenceOverride.toDomain())
+    }
+
+internal fun PlanProposalRefusal.toFfi(): FfiPlanProposalRefusal =
+    when (this) {
+        PlanProposalRefusal.ReminderNotFound -> FfiPlanProposalRefusal.ReminderNotFound
+        PlanProposalRefusal.ReminderStopped -> FfiPlanProposalRefusal.ReminderStopped
+        PlanProposalRefusal.ProfileMismatch -> FfiPlanProposalRefusal.ProfileMismatch
+        PlanProposalRefusal.InvalidOffset -> FfiPlanProposalRefusal.InvalidOffset
+        PlanProposalRefusal.UnsupportedSchedule -> FfiPlanProposalRefusal.UnsupportedSchedule
+        PlanProposalRefusal.NoChange -> FfiPlanProposalRefusal.NoChange
+        PlanProposalRefusal.InThePast -> FfiPlanProposalRefusal.InThePast
+        PlanProposalRefusal.NoOccurrence -> FfiPlanProposalRefusal.NoOccurrence
+        is PlanProposalRefusal.Move -> FfiPlanProposalRefusal.Move(reason.toFfi())
+    }
+
+internal fun FfiPlanProposalRefusal.toDomain(): PlanProposalRefusal =
+    when (this) {
+        FfiPlanProposalRefusal.ReminderNotFound -> PlanProposalRefusal.ReminderNotFound
+        FfiPlanProposalRefusal.ReminderStopped -> PlanProposalRefusal.ReminderStopped
+        FfiPlanProposalRefusal.ProfileMismatch -> PlanProposalRefusal.ProfileMismatch
+        FfiPlanProposalRefusal.InvalidOffset -> PlanProposalRefusal.InvalidOffset
+        FfiPlanProposalRefusal.UnsupportedSchedule -> PlanProposalRefusal.UnsupportedSchedule
+        FfiPlanProposalRefusal.NoChange -> PlanProposalRefusal.NoChange
+        FfiPlanProposalRefusal.InThePast -> PlanProposalRefusal.InThePast
+        FfiPlanProposalRefusal.NoOccurrence -> PlanProposalRefusal.NoOccurrence
+        is FfiPlanProposalRefusal.Move -> PlanProposalRefusal.Move(reason.toDomain())
+    }
+
+internal fun PlanProposal.toFfi(): FfiPlanProposal =
+    FfiPlanProposal(
+        planId = planId,
+        profileId = profileId,
+        stepId = stepId,
+        reminderId = reminderId,
+        reminderName = reminderName,
+        reminderKind = reminderKind?.toFfi(),
+        label = label,
+        proposedAt = proposedAt,
+        proposedDate = proposedDate,
+        change = change?.toFfi(),
+        refusal = refusal?.toFfi(),
+    )
+
+internal fun FfiPlanProposal.toDomain(): PlanProposal =
+    PlanProposal(
+        planId = planId,
+        profileId = profileId,
+        stepId = stepId,
+        reminderId = reminderId,
+        reminderName = reminderName,
+        reminderKind = reminderKind?.toDomain(),
+        label = label,
+        proposedAt = proposedAt,
+        proposedDate = proposedDate,
+        change = change?.toDomain(),
+        refusal = refusal?.toDomain(),
     )

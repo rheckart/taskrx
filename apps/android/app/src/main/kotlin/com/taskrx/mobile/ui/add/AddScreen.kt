@@ -35,6 +35,7 @@ import com.taskrx.mobile.ui.components.NumberField
 import com.taskrx.mobile.ui.components.PrimaryButton
 import com.taskrx.mobile.ui.forms.SchedulePicker
 import com.taskrx.mobile.ui.forms.ScheduleTypeChooser
+import com.taskrx.mobile.ui.forms.TimezonePolicyPicker
 import com.taskrx.mobile.ui.forms.scheduleTypeOf
 
 private val KINDS = listOf(ReminderKind.Medication to "Medication", ReminderKind.Task to "Task")
@@ -158,6 +159,13 @@ private fun DraftStep(state: AddState, draft: ReminderDraft, vm: AddViewModel, n
     Text(describeSchedule(draft.schedule), Modifier.padding(top = 4.dp, bottom = 8.dp), style = MaterialTheme.typography.bodyLarge)
     ScheduleTypeChooser(scheduleTypeOf(draft.schedule), vm::setSchedule, now, offerAsNeeded = isMedication)
     SchedulePicker(draft.schedule, vm::setSchedule, now = now, offerDoseUnits = isMedication)
+
+    TimezonePolicyPicker(
+        useFixedTimezone = state.useFixedTimezone,
+        fixedZoneId = state.fixedZoneId,
+        onUseFixedTimezone = vm::setUseFixedTimezone,
+        onFixedZoneId = vm::setFixedZoneId,
+    )
 
     // Supply, for a medication. Shown outright when the phrase named any of the three,
     // because those are readings and a reading is what this screen is for putting right.

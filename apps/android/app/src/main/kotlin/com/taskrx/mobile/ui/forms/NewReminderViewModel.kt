@@ -6,14 +6,17 @@ import com.taskrx.core.domain.DEFAULT_PROFILE_ID
 import com.taskrx.core.domain.Profile
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.ScheduleTimes
+import com.taskrx.core.domain.TimezonePolicy
 import com.taskrx.core.domain.isWellFormedSchedule
 import com.taskrx.core.domain.normalizeProfileId
 import com.taskrx.core.domain.onceTimes
+import com.taskrx.core.schedule.isValidTimezone
 import com.taskrx.mobile.AppContainer
 import com.taskrx.mobile.data.CreateReminderInput
 import com.taskrx.mobile.ui.add.copyFor
 import com.taskrx.mobile.ui.components.ToastKind
 import com.taskrx.mobile.ui.components.ToastRequest
+import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,8 +38,17 @@ data class NewReminderState(
     val error: String? = null,
     val profileId: String = DEFAULT_PROFILE_ID,
     val profiles: List<Profile> = emptyList(),
+    val useFixedTimezone: Boolean = false,
+    val fixedZoneId: String = ZoneId.systemDefault().id,
 ) {
-    val canSave: Boolean get() = name.trim().isNotEmpty() && isWellFormedSchedule(schedule) && !saving && !saved
+    val timezonePolicy: TimezonePolicy
+        get() = if (useFixedTimezone) TimezonePolicy.FixedZone(fixedZoneId.trim()) else TimezonePolicy.FollowLocalClock
+
+    val timezoneValid: Boolean
+        get() = !useFixedTimezone || isValidTimezone(fixedZoneId.trim())
+
+    val canSave: Boolean
+        get() = name.trim().isNotEmpty() && isWellFormedSchedule(schedule) && timezoneValid && !saving && !saved
 }
 
 /**
@@ -112,6 +124,10 @@ class NewReminderViewModel(
 
     fun setSchedule(schedule: ScheduleTimes) = mutable.update { it.copy(schedule = schedule) }
 
+    fun setUseFixedTimezone(fixed: Boolean) = mutable.update { it.copy(useFixedTimezone = fixed) }
+
+    fun setFixedZoneId(zoneId: String) = mutable.update { it.copy(fixedZoneId = zoneId) }
+
     fun save(): Job =
         viewModelScope.launch {
             val current = mutable.value
@@ -131,6 +147,7 @@ class NewReminderViewModel(
                         dosage = if (current.kind == ReminderKind.Medication) dosage else null,
                         instructions = if (current.kind == ReminderKind.Task) notes else null,
                         profileId = current.profileId,
+                        timezonePolicy = current.timezonePolicy,
                     ),
                 )
                 app.notifications.rescheduleAfterWrite(userId)

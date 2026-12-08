@@ -3,21 +3,26 @@ package com.taskrx.core.events
 import com.taskrx.core.domain.InstanceStatus
 import com.taskrx.core.domain.Notice
 import com.taskrx.core.domain.NoticeResolution
+import com.taskrx.core.domain.Plan
 import com.taskrx.core.domain.Profile
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderInstance
 import com.taskrx.core.domain.ReminderKind
+import com.taskrx.core.domain.SpacingRule
 import com.taskrx.core.domain.WatchedSource
 import com.taskrx.core.internal.ffiCall
 import com.taskrx.core.internal.toDomain
 import com.taskrx.core.internal.toFfi
+import com.taskrx.core.plan.PlanProposal
 import uniffi.taskrx_core.FfiEventStore
 import uniffi.taskrx_core.ImportReport as FfiImportReport
 import uniffi.taskrx_core.IngestReport as FfiIngestReport
 import uniffi.taskrx_core.Notice as FfiNotice
+import uniffi.taskrx_core.Plan as FfiPlan
 import uniffi.taskrx_core.Profile as FfiProfile
 import uniffi.taskrx_core.Reminder as FfiReminder
 import uniffi.taskrx_core.ReminderInstance as FfiReminderInstance
+import uniffi.taskrx_core.SpacingRule as FfiSpacingRule
 import uniffi.taskrx_core.WatchedSource as FfiWatchedSource
 import uniffi.taskrx_core.generateRecoveryKey as ffiGenerateRecoveryKey
 import uniffi.taskrx_core.mailboxPubkeyForRecoveryKey as ffiMailboxPubkeyForRecoveryKey
@@ -282,6 +287,45 @@ class EventStore private constructor(
 
     fun watchedEmails(userId: String): List<String> =
         ffiCall { ffi.watchedEmails(userId) }
+
+    fun upsertSpacingRule(rule: SpacingRule, nowMs: Long): String =
+        ffiCall { ffi.upsertSpacingRule(rule.toFfi(), nowMs) }
+
+    fun deleteSpacingRule(ruleId: String, deletedAt: Long, nowMs: Long): String =
+        ffiCall { ffi.deleteSpacingRule(ruleId, deletedAt, nowMs) }
+
+    fun listSpacingRules(
+        userId: String,
+        profileId: String? = null,
+        includeInactive: Boolean = false,
+    ): List<SpacingRule> =
+        ffiCall { ffi.listSpacingRules(userId, profileId, includeInactive) }.map(FfiSpacingRule::toDomain)
+
+    fun getSpacingRule(id: String): SpacingRule? =
+        ffiCall { ffi.getSpacingRule(id) }?.toDomain()
+
+    fun upsertPlan(plan: Plan, nowMs: Long): String =
+        ffiCall { ffi.upsertPlan(plan.toFfi(), nowMs) }
+
+    fun deletePlan(planId: String, deletedAt: Long, nowMs: Long): String =
+        ffiCall { ffi.deletePlan(planId, deletedAt, nowMs) }
+
+    fun listPlans(
+        userId: String,
+        profileId: String? = null,
+        includeInactive: Boolean = false,
+    ): List<Plan> =
+        ffiCall { ffi.listPlans(userId, profileId, includeInactive) }.map(FfiPlan::toDomain)
+
+    fun getPlan(id: String): Plan? =
+        ffiCall { ffi.getPlan(id) }?.toDomain()
+
+    fun applyPlanProposals(
+        proposals: List<PlanProposal>,
+        updatedAt: Long,
+        nowMs: Long,
+    ): List<String> =
+        ffiCall { ffi.applyPlanProposals(proposals.map(PlanProposal::toFfi), updatedAt, nowMs) }
 
     override fun close() {
         ffi.close()

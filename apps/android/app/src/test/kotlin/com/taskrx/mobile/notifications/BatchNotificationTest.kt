@@ -45,6 +45,7 @@ class BatchNotificationTest {
         tier: Tier = Tier.Medication,
         profileId: String = "self",
         title: String = "Name $id",
+        batchGroup: String? = null,
     ) =
         NotificationSpec(
             id = if (tier == Tier.Medication) "$id-$at" else "task-$id-$at",
@@ -55,12 +56,13 @@ class BatchNotificationTest {
             reminderId = id,
             scheduledTime = at,
             profileId = profileId,
+            batchGroup = batchGroup,
         )
 
     private fun active(): List<StatusBarNotification> = manager.activeNotifications.toList()
 
-    private fun batchOf(at: Long = NINE, profileId: String = "self"): StatusBarNotification? {
-        val tag = com.taskrx.core.batch.batchNotificationIdForProfile(profileId, at)
+    private fun batchOf(at: Long = NINE, profileId: String = "self", batchGroup: String? = null): StatusBarNotification? {
+        val tag = com.taskrx.core.batch.batchNotificationIdForGroup(profileId, at, batchGroup)
         return active().singleOrNull { it.tag == tag }
     }
 
@@ -382,5 +384,87 @@ class BatchNotificationTest {
         assertEquals("[Mom] 2 doses due", momBatch.notification.extras.getString(Notification.EXTRA_TITLE))
         assertEquals("Name m2, Name m3", momBatch.notification.extras.getString(Notification.EXTRA_TEXT))
         assertEquals("[Me] 2 doses due", selfBatch.notification.extras.getString(Notification.EXTRA_TITLE))
+    }
+
+    @Test
+    fun `two spaced doses at the same moment produce no shared batch`() {
+        create("a", "b")
+        NotificationPoster.post(app, spec("a", batchGroup = null))
+        NotificationPoster.post(app, spec("b", batchGroup = "g1"))
+
+        assertEquals(2, active().size)
+        assertNull(batchOf(batchGroup = null))
+        assertNull(batchOf(batchGroup = "g1"))
+
+        pressDose("a", "Take")
+        assertEquals(mapOf("a" to InstanceStatus.Completed), statuses())
+        assertTrue(active().any { it.tag == "b-$NINE" })
+    }
+
+    @Test
+    fun `four doses split into two spacing groups keep independent batches, PendingIntents, and Take all scope`() {
+        create("a", "b", "c", "d")
+        NotificationPoster.post(app, spec("a", batchGroup = null))
+        NotificationPoster.post(app, spec("b", batchGroup = null))
+        NotificationPoster.post(app, spec("c", batchGroup = "g1"))
+        NotificationPoster.post(app, spec("d", batchGroup = "g1"))
+
+        assertEquals(6, active().size)
+        val group0 = assertNotNull(batchOf(batchGroup = null))
+        val group1 = assertNotNull(batchOf(batchGroup = "g1"))
+        assertEquals("Name a, Name b", group0.notification.extras.getString(Notification.EXTRA_TEXT))
+        assertEquals("Name c, Name d", group1.notification.extras.getString(Notification.EXTRA_TEXT))
+
+        // Distinct PendingIntent data URIs prevent FLAG_UPDATE_CURRENT from overwriting the other group.
+        val open0 = shadowOf(group0.notification.contentIntent).savedIntent.dataString
+        val open1 = shadowOf(group1.notification.contentIntent).savedIntent.dataString
+        assertEquals("taskrx://batch-open/self/$NINE", open0)
+        assertEquals("taskrx://batch-open/self/$NINE/g1", open1)
+
+        val takeIntent0 = shadowOf(group0.notification.actions.single { it.title == "Take all" }.actionIntent).savedIntent
+        val takeIntent1 = shadowOf(group1.notification.actions.single { it.title == "Take all" }.actionIntent).savedIntent
+        assertEquals("taskrx://batch/self/$NINE/take", takeIntent0.dataString)
+        assertEquals("taskrx://batch/self/$NINE/g1/take", takeIntent1.dataString)
+        assertNull(takeIntent0.getStringExtra(BatchActionReceiver.EXTRA_BATCH_GROUP))
+        assertEquals("g1", takeIntent1.getStringExtra(BatchActionReceiver.EXTRA_BATCH_GROUP))
+        assertEquals(setOf("a", "b"), takeIntent0.getStringArrayListExtra(BatchActionReceiver.EXTRA_REMINDER_IDS)!!.toSet())
+        assertEquals(setOf("c", "d"), takeIntent1.getStringArrayListExtra(BatchActionReceiver.EXTRA_REMINDER_IDS)!!.toSet())
+
+        // Even with EXTRA_WHOLE_MOMENT=true and a short EXTRA_REMINDER_IDS, group 0 sweeps only group 0 (never g1).
+        takeIntent0.putStringArrayListExtra(BatchActionReceiver.EXTRA_REMINDER_IDS, arrayListOf("a"))
+        BatchActionReceiver().handle(app, takeIntent0)?.let { job -> runBlocking { job.join() } }
+
+        assertEquals(mapOf("a" to InstanceStatus.Completed, "b" to InstanceStatus.Completed), statuses())
+        assertNull(batchOf(batchGroup = null))
+        assertNotNull(batchOf(batchGroup = "g1"))
+        assertEquals(setOf("c-$NINE", "d-$NINE", com.taskrx.core.batch.batchNotificationIdForGroup("self", NINE, "g1")), active().map { it.tag }.toSet())
+
+        // Pressing Take all on group 1 then completes only c and d.
+        press(batchOf(batchGroup = "g1")!!, BatchAction.Take)
+        assertEquals(
+            mapOf(
+                "a" to InstanceStatus.Completed,
+                "b" to InstanceStatus.Completed,
+                "c" to InstanceStatus.Completed,
+                "d" to InstanceStatus.Completed,
+            ),
+            statuses(),
+        )
+        assertEquals(emptyList(), active())
+    }
+
+    @Test
+    fun `dismissing one dose in a split batch updates only its own batch group`() {
+        NotificationPoster.post(app, spec("a", batchGroup = null))
+        NotificationPoster.post(app, spec("b", batchGroup = null))
+        NotificationPoster.post(app, spec("c", batchGroup = "g1"))
+        NotificationPoster.post(app, spec("d", batchGroup = "g1"))
+
+        NotificationPoster.dismiss(app, NINE, listOf("a"))
+
+        assertNull(batchOf(batchGroup = null))
+        assertTrue(active().any { it.tag == "b-$NINE" })
+        val group1 = assertNotNull(batchOf(batchGroup = "g1"))
+        assertEquals("Name c, Name d", group1.notification.extras.getString(Notification.EXTRA_TEXT))
     }
 }

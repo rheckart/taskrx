@@ -8,15 +8,18 @@ import com.taskrx.core.domain.NoticeRule
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.ScheduleTimes
+import com.taskrx.core.domain.TimezonePolicy
 import com.taskrx.core.domain.WatchedSource
 import com.taskrx.core.domain.isWellFormedSchedule
 import com.taskrx.core.domain.parseNoticeTerms
 import com.taskrx.core.domain.withoutOverride
+import com.taskrx.core.schedule.isValidTimezone
 import com.taskrx.mobile.AppContainer
 import com.taskrx.mobile.data.Change
 import com.taskrx.mobile.data.UpdateReminderPatch
 import com.taskrx.mobile.ui.components.ToastKind
 import com.taskrx.mobile.ui.components.ToastRequest
+import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,8 +45,17 @@ sealed interface EditState {
         val saved: Boolean = false,
         val error: String? = null,
         val profileName: String? = null,
+        val useFixedTimezone: Boolean = false,
+        val fixedZoneId: String = ZoneId.systemDefault().id,
     ) : EditState {
-        val canSave: Boolean get() = name.trim().isNotEmpty() && isWellFormedSchedule(schedule) && !saving && !saved
+        val timezonePolicy: TimezonePolicy
+            get() = if (useFixedTimezone) TimezonePolicy.FixedZone(fixedZoneId.trim()) else TimezonePolicy.FollowLocalClock
+
+        val timezoneValid: Boolean
+            get() = !useFixedTimezone || isValidTimezone(fixedZoneId.trim())
+
+        val canSave: Boolean
+            get() = name.trim().isNotEmpty() && isWellFormedSchedule(schedule) && timezoneValid && !saving && !saved
     }
 }
 
@@ -75,6 +87,7 @@ class EditReminderViewModel(private val app: AppContainer) : ViewModel() {
                         } else {
                             null
                         }
+                    val policy = reminder.timezonePolicy
                     EditState.Editing(
                         reminder = reminder,
                         name = reminder.name,
@@ -82,6 +95,8 @@ class EditReminderViewModel(private val app: AppContainer) : ViewModel() {
                         schedule = reminder.schedule,
                         watchedSources = runCatching { app.watchSources.list(app.session.userId) }.getOrDefault(emptyList()),
                         profileName = profileName,
+                        useFixedTimezone = policy is TimezonePolicy.FixedZone,
+                        fixedZoneId = (policy as? TimezonePolicy.FixedZone)?.zoneId ?: ZoneId.systemDefault().id,
                     )
                 }
         }
@@ -94,6 +109,10 @@ class EditReminderViewModel(private val app: AppContainer) : ViewModel() {
     fun setDetail(detail: String) = edit { it.copy(detail = detail) }
 
     fun setSchedule(schedule: ScheduleTimes) = edit { it.copy(schedule = schedule) }
+
+    fun setUseFixedTimezone(fixed: Boolean) = edit { it.copy(useFixedTimezone = fixed) }
+
+    fun setFixedZoneId(zoneId: String) = edit { it.copy(fixedZoneId = zoneId) }
 
     /**
      * Removes one moved occurrence.
@@ -180,6 +199,7 @@ class EditReminderViewModel(private val app: AppContainer) : ViewModel() {
                         dosage = if (isMedication) detail else Change.Keep,
                         instructions = if (isMedication) Change.Keep else detail,
                         schedule = current.schedule,
+                        timezonePolicy = current.timezonePolicy,
                     ),
                 )
                 app.notifications.rescheduleAfterWrite(app.session.userId)

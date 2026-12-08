@@ -655,4 +655,44 @@ class RearmTest {
             scheduler.rescheduleAll(USER)
             assertEquals("Aspirin", alarmSpec(medicationNotificationId("med-self", NOW + HOUR)).title)
         }
+
+    @Test
+    fun `re-arms medication alarms and updates live snoozes when spacing rules change`() =
+        withNotifs(NOW) {
+            fx.reminder("a", ReminderKind.Medication, onceTimes(NOW + HOUR), name = "Levothyroxine")
+            fx.reminder("b", ReminderKind.Medication, onceTimes(NOW + HOUR), name = "Calcium")
+            scheduler.rescheduleAll(USER)
+            scheduler.snooze("b", NOW + HOUR, NOW + 2 * HOUR)
+
+            fun alarmSpec(id: String): com.taskrx.core.notifications.NotificationSpec {
+                val pi = alarm(id).operation!!
+                val receiverIntent = shadowOf(pi).savedIntent
+                return SpecCodec.decode(receiverIntent.getStringExtra(AlarmReceiver.EXTRA_SPEC))!!
+            }
+
+            val idA = medicationNotificationId("a", NOW + HOUR)
+            val idB = medicationNotificationId("b", NOW + HOUR)
+            val snoozeB = snoozeNotificationId("b", NOW + HOUR, NOW + 2 * HOUR)
+            assertNull(alarmSpec(idA).batchGroup)
+            assertNull(alarmSpec(idB).batchGroup)
+            assertNull(alarmSpec(snoozeB).batchGroup)
+
+            resetRecordings()
+            val rule = fx.container.spacingRules.upsert(USER, "self", "a", "b", 240, label = "4h apart")
+            scheduler.rescheduleAll(USER)
+
+            assertTrue(idA in medication.armedIds)
+            assertTrue(idB in medication.armedIds)
+            assertNull(alarmSpec(idA).batchGroup)
+            assertEquals("g1", alarmSpec(idB).batchGroup)
+            assertEquals("g1", alarmSpec(snoozeB).batchGroup)
+            assertEquals("g1", snoozes.all().single { it.id == snoozeB }.batchGroup)
+
+            resetRecordings()
+            fx.container.spacingRules.delete(rule.id)
+            scheduler.rescheduleAll(USER)
+
+            assertNull(alarmSpec(idB).batchGroup)
+            assertNull(alarmSpec(snoozeB).batchGroup)
+        }
 }

@@ -18,11 +18,13 @@ import com.taskrx.mobile.data.IdGenerator
 import com.taskrx.mobile.data.LocalAdoption
 import com.taskrx.mobile.data.MasterKeyStore
 import com.taskrx.mobile.data.NoticesRepository
+import com.taskrx.mobile.data.PlansRepository
 import com.taskrx.mobile.data.ProfilesRepository
 import com.taskrx.mobile.data.RandomUuid
 import com.taskrx.mobile.data.ReminderInstancesRepository
 import com.taskrx.mobile.data.RemindersRepository
 import com.taskrx.mobile.data.RoomToEventStoreMigrator
+import com.taskrx.mobile.data.SpacingRulesRepository
 import com.taskrx.mobile.data.SystemClock
 import com.taskrx.mobile.data.WatchSourcesRepository
 import com.taskrx.mobile.dose.DoseRecorder
@@ -107,6 +109,8 @@ class AppContainer(
     val instances = ReminderInstancesRepository(::eventStore, clock, onLocalWrite)
     val notices = NoticesRepository(::eventStore, clock, newId, onLocalWrite)
     val watchSources = WatchSourcesRepository(::eventStore, clock, newId, onLocalWrite)
+    val spacingRules = SpacingRulesRepository(::eventStore, clock, newId, onLocalWrite)
+    val plans = PlansRepository(::eventStore, clock, newId, onLocalWrite)
 
     val noticeIntake =
         NoticeIntake(
@@ -120,7 +124,7 @@ class AppContainer(
     val adherence = AdherenceReader(sweep, instances, reminders)
     val catchUp = CatchUpReader(reminders, instances)
     val refills = RefillReader(reminders, newId)
-    val notifications = NotificationsModule(context, reminders, instances, clock, profiles = profiles)
+    val notifications = NotificationsModule(context, reminders, instances, clock, profiles = profiles, spacingRules = spacingRules)
     val noticePings = NoticePings(context, reminders, instances, clock)
     val settings = AppSettings(context)
     val seenApps = SeenApps(context)
@@ -297,6 +301,7 @@ class AppContainer(
                                 put("dosage", r.dosage)
                                 put("instructions", r.instructions)
                                 put("schedule", scheduleToEventJson(r.schedule))
+                                put("timezonePolicy", RemindersRepository.timezonePolicyJson(r.timezonePolicy))
                                 put("priority", r.priority.wire)
                                 put("tags", buildJsonArray { r.tags.forEach(::add) })
                                 put("pillsRemaining", r.pillsRemaining)
