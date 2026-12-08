@@ -328,3 +328,35 @@ class CreateCaregiverTest {
         assertEquals(listOf("token-1"), caregiver.deviceTokens)
     }
 }
+
+class ProfileDomainTest {
+    @Test
+    fun `exposes default profile constants and normalizes ids`() {
+        assertEquals("self", DEFAULT_PROFILE_ID)
+        assertEquals("Me", DEFAULT_PROFILE_NAME)
+        assertEquals("self", normalizeProfileId(null))
+        assertEquals("self", normalizeProfileId(""))
+        assertEquals("self", normalizeProfileId("  "))
+        assertEquals("mom", normalizeProfileId("mom"))
+    }
+
+    @Test
+    fun `supports Profile and Reminder profileId`() {
+        val profile = Profile("mom", "user-1", "Mom", true, CREATED_AT, CREATED_AT + 1)
+        assertEquals("mom", profile.id)
+        assertEquals("Mom", profile.name)
+        assertTrue(profile.active)
+        assertEquals(CREATED_AT + 1, profile.updatedAt)
+
+        val reminder = createReminder(
+            id = "rem-mom",
+            userId = "user-1",
+            kind = ReminderKind.Medication,
+            name = "Aspirin",
+            createdAt = CREATED_AT,
+            updatedAt = CREATED_AT,
+            profileId = "mom",
+        )
+        assertEquals("mom", reminder.profileId)
+    }
+}

@@ -19,10 +19,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.taskrx.core.domain.DEFAULT_PROFILE_ID
+import com.taskrx.core.domain.Profile
 import com.taskrx.core.domain.SourceKind
 import com.taskrx.core.domain.WatchedSource
 import com.taskrx.core.snooze.SNOOZE_CHOICES_MINUTES
@@ -72,6 +76,20 @@ fun SettingsContent(
     importKeyError: String? = null,
     importBusy: Boolean = false,
     onSubmitImportKey: () -> Unit = {},
+    profiles: List<Profile> = emptyList(),
+    addingProfile: Boolean = false,
+    onStartAddProfile: () -> Unit = {},
+    onCancelAddProfile: () -> Unit = {},
+    newProfileName: String = "",
+    onNewProfileName: (String) -> Unit = {},
+    onSaveNewProfile: () -> Unit = {},
+    renamingProfileId: String? = null,
+    renameProfileName: String = "",
+    onStartRenameProfile: (Profile) -> Unit = {},
+    onCancelRenameProfile: () -> Unit = {},
+    onRenameProfileName: (String) -> Unit = {},
+    onSaveProfileRename: () -> Unit = {},
+    onArchiveProfile: (Profile) -> Unit = {},
 ) {
     val clipboard = LocalClipboardManager.current
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
@@ -93,6 +111,59 @@ fun SettingsContent(
                     Text(snoozeLabel(minutes), Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp))
                 }
             }
+        }
+
+        FieldLabel("Profiles", Modifier.padding(top = 32.dp))
+        HintText("Keep medications and tasks separate for people you care for.")
+        for (profile in profiles) {
+            if (renamingProfileId == profile.id) {
+                OutlinedTextField(
+                    value = renameProfileName,
+                    onValueChange = onRenameProfileName,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    singleLine = true,
+                    label = { Text("Profile name") },
+                )
+                PrimaryButton(
+                    "Save name",
+                    onSaveProfileRename,
+                    Modifier.padding(top = 8.dp),
+                    enabled = renameProfileName.trim().isNotEmpty(),
+                )
+                TextButton(onClick = onCancelRenameProfile) { Text("Cancel") }
+            } else {
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(profile.name, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                    TextButton(
+                        onClick = { onStartRenameProfile(profile) },
+                        modifier = Modifier.semantics { contentDescription = "Rename ${profile.name}" },
+                    ) { Text("Rename") }
+                    if (profile.id != DEFAULT_PROFILE_ID) {
+                        TextButton(
+                            onClick = { onArchiveProfile(profile) },
+                            modifier = Modifier.semantics { contentDescription = "Archive ${profile.name}" },
+                        ) { Text("Archive", color = TaskRxColors.Error) }
+                    }
+                }
+            }
+        }
+        if (addingProfile) {
+            OutlinedTextField(
+                value = newProfileName,
+                onValueChange = onNewProfileName,
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                singleLine = true,
+                placeholder = { Text("e.g. Mom") },
+            )
+            PrimaryButton(
+                "Add profile",
+                onSaveNewProfile,
+                Modifier.padding(top = 12.dp),
+                enabled = newProfileName.trim().isNotEmpty(),
+            )
+            TextButton(onClick = onCancelAddProfile, modifier = Modifier.padding(top = 4.dp)) { Text("Cancel") }
+        } else {
+            TextButton(onClick = onStartAddProfile, Modifier.padding(top = 8.dp)) { Text("+ Add profile") }
         }
 
         if (syncConfigured || recoveryKey != null) {

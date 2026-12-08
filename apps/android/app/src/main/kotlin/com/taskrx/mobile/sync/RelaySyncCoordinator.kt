@@ -298,6 +298,7 @@ class RelaySyncCoordinator(
         latestSeq: Long?,
     ) {
         val store = eventStoreProvider()
+        val beforeProfiles = store.listProfiles(userId, includeArchived = true).associateBy { it.id }
         val beforeReminders = store.listReminders(userId, kind = null, includeInactive = true).associateBy { it.id }
         val beforeInstances =
             store.listInstances(userId, null, null, null, null, null).associateBy { it.id }
@@ -314,6 +315,7 @@ class RelaySyncCoordinator(
 
         mutableSyncVersion.value = mutableSyncVersion.value + 1L
 
+        val afterProfiles = store.listProfiles(userId, includeArchived = true).associateBy { it.id }
         val afterReminders = store.listReminders(userId, kind = null, includeInactive = true).associateBy { it.id }
         val afterInstances =
             store.listInstances(userId, null, null, null, null, null)
@@ -329,7 +331,7 @@ class RelaySyncCoordinator(
             onAnswersApplied(changedInstances)
         }
 
-        if (beforeReminders != afterReminders || changedInstances.isNotEmpty()) {
+        if (beforeProfiles != afterProfiles || beforeReminders != afterReminders || changedInstances.isNotEmpty()) {
             onScheduleApplied()
         }
     }

@@ -2,9 +2,12 @@ package com.taskrx.mobile.ui.add
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.taskrx.core.domain.DEFAULT_PROFILE_ID
+import com.taskrx.core.domain.Priority
+import com.taskrx.core.domain.Profile
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.ScheduleTimes
-import com.taskrx.core.domain.Priority
+import com.taskrx.core.domain.normalizeProfileId
 import com.taskrx.core.parser.ReadPhraseOptions
 import com.taskrx.core.parser.ReminderDraft
 import com.taskrx.core.parser.isSavableDraft
@@ -95,6 +98,8 @@ data class AddState(
     /** Written; the screen leaves. Stays set so a second tap cannot write a second row on the way out. */
     val saved: Boolean = false,
     val error: String? = null,
+    val profileId: String = DEFAULT_PROFILE_ID,
+    val profiles: List<Profile> = emptyList(),
 ) {
     val canRead: Boolean get() = phrase.trim().isNotEmpty()
     val canSave: Boolean get() = draft != null && isSavableDraft(draft) && !saving && !saved
@@ -116,8 +121,32 @@ data class AddState(
 class AddViewModel(
     private val app: AppContainer,
 ) : ViewModel() {
-    private val mutable = MutableStateFlow(AddState())
+    private var lastDefaultProfileId = app.activeProfileId.value
+    private val mutable = MutableStateFlow(AddState(profileId = lastDefaultProfileId))
     val state: StateFlow<AddState> = mutable
+
+    init {
+        refreshProfiles()
+    }
+
+    fun refreshProfiles(activeProfileId: String = app.activeProfileId.value): Job =
+        viewModelScope.launch {
+            val profiles = runCatching { app.activeProfiles(app.session.userId) }.getOrDefault(emptyList())
+            val normalized = normalizeProfileId(activeProfileId)
+            val resetDefault = normalized != lastDefaultProfileId
+            lastDefaultProfileId = normalized
+            mutable.update { current ->
+                val resolvedId =
+                    when {
+                        resetDefault -> normalized
+                        profiles.isEmpty() || profiles.any { it.id == current.profileId } -> current.profileId
+                        else -> normalized
+                    }
+                current.copy(profiles = profiles, profileId = resolvedId)
+            }
+        }
+
+    fun setProfileId(profileId: String) = mutable.update { it.copy(profileId = normalizeProfileId(profileId)) }
 
     fun setPhrase(phrase: String) = mutable.update { it.copy(phrase = phrase) }
 
@@ -188,6 +217,7 @@ class AddViewModel(
                         pillsRemaining = draft.pillsRemaining,
                         pillsPerDose = draft.pillsPerDose,
                         refillReminderDays = draft.refillReminderDays,
+                        profileId = current.profileId,
                     ),
                 )
                 app.notifications.rescheduleAfterWrite(userId)

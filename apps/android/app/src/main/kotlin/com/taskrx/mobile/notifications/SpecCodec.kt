@@ -1,5 +1,7 @@
 package com.taskrx.mobile.notifications
 
+import com.taskrx.core.domain.DEFAULT_PROFILE_ID
+import com.taskrx.core.domain.normalizeProfileId
 import com.taskrx.core.notifications.NotificationSpec
 import com.taskrx.core.notifications.Tier
 import kotlinx.serialization.Serializable
@@ -16,6 +18,7 @@ private class WireSpec(
     val scheduledTime: Long,
     val snoozed: Boolean = false,
     val asNeeded: Boolean = false,
+    val profileId: String = DEFAULT_PROFILE_ID,
 )
 
 /**
@@ -30,13 +33,35 @@ object SpecCodec {
 
     fun encode(spec: NotificationSpec): String =
         json.encodeToString(
-            WireSpec(spec.id, spec.tier.wire, spec.fireAt, spec.title, spec.body, spec.reminderId, spec.scheduledTime, spec.snoozed, spec.asNeeded),
+            WireSpec(
+                id = spec.id,
+                tier = spec.tier.wire,
+                fireAt = spec.fireAt,
+                title = spec.title,
+                body = spec.body,
+                reminderId = spec.reminderId,
+                scheduledTime = spec.scheduledTime,
+                snoozed = spec.snoozed,
+                asNeeded = spec.asNeeded,
+                profileId = normalizeProfileId(spec.profileId),
+            ),
         )
 
     fun decode(text: String?): NotificationSpec? {
         if (text == null) return null
         val wire = runCatching { json.decodeFromString<WireSpec>(text) }.getOrNull() ?: return null
         val tier = Tier.entries.firstOrNull { it.wire == wire.tier } ?: return null
-        return NotificationSpec(wire.id, tier, wire.fireAt, wire.title, wire.body, wire.reminderId, wire.scheduledTime, wire.snoozed, wire.asNeeded)
+        return NotificationSpec(
+            id = wire.id,
+            tier = tier,
+            fireAt = wire.fireAt,
+            title = wire.title,
+            body = wire.body,
+            reminderId = wire.reminderId,
+            scheduledTime = wire.scheduledTime,
+            snoozed = wire.snoozed,
+            asNeeded = wire.asNeeded,
+            profileId = normalizeProfileId(wire.profileId),
+        )
     }
 }

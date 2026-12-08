@@ -137,7 +137,7 @@ class CatchUpViewModel(
             } catch (e: Exception) {
                 log("sweep before catch up failed", e)
             }
-            val days = catchUpDays(app.catchUp.read(userId, now), zone())
+            val days = catchUpDays(app.catchUp.read(userId, now, app.activeProfileId.value), zone())
             mutable.update { it.copy(days = days, error = null) }
         } catch (e: CancellationException) {
             throw e

@@ -1,6 +1,7 @@
 package com.taskrx.mobile.settings
 
 import android.content.Context
+import com.taskrx.core.domain.normalizeProfileId
 import com.taskrx.core.snooze.SNOOZE_CHOICES_MINUTES
 import com.taskrx.core.snooze.snoozeMinutesOrDefault
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,6 +23,12 @@ class AppSettings(context: Context) {
     /** How long a snooze lasts, in minutes. Every snooze button reads this at the moment it is pressed. */
     val snoozeMinutes: StateFlow<Int> = snooze
 
+    private val activeProfile =
+        MutableStateFlow(normalizeProfileId(prefs.getString(ACTIVE_PROFILE_KEY, null)))
+
+    /** Currently selected profile in the Android UI; device-local, never synced. */
+    val activeProfileId: StateFlow<String> = activeProfile
+
     fun setSnoozeMinutes(minutes: Int) {
         require(minutes in SNOOZE_CHOICES_MINUTES) { "$minutes is not an offered snooze length" }
         // commit(), not apply(): the next process start reads this file, and a snooze pressed
@@ -30,7 +37,14 @@ class AppSettings(context: Context) {
         snooze.value = minutes
     }
 
+    fun setActiveProfileId(profileId: String) {
+        val normalized = normalizeProfileId(profileId)
+        prefs.edit().putString(ACTIVE_PROFILE_KEY, normalized).commit()
+        activeProfile.value = normalized
+    }
+
     private companion object {
         const val SNOOZE_KEY = "snooze_minutes"
+        const val ACTIVE_PROFILE_KEY = "active_profile_id"
     }
 }

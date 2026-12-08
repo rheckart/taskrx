@@ -7,8 +7,10 @@ import uniffi.taskrx_core.BatchAction as FfiBatchAction
 import uniffi.taskrx_core.TimelineRow as FfiTimelineRow
 import uniffi.taskrx_core.batchActionFromWire
 import uniffi.taskrx_core.batchNotificationId as ffiBatchNotificationId
+import uniffi.taskrx_core.batchNotificationIdForProfile as ffiBatchNotificationIdForProfile
 import uniffi.taskrx_core.batchSlots as ffiBatchSlots
 import uniffi.taskrx_core.batchText as ffiBatchText
+import uniffi.taskrx_core.batchTextForProfile as ffiBatchTextForProfile
 
 /** Two doses at one moment is already a batch: one tap beats two. */
 const val MIN_BATCH_SIZE: Int = 2
@@ -33,14 +35,30 @@ enum class BatchAction(val wire: String) {
     }
 }
 
+data class BatchSlot(val profileId: String, val scheduledTime: Long, val rows: List<TimelineRow>)
+
+/** The moments on a day that hold a batch, grouped by `(profileId, scheduledTime)`. */
+fun batchSlotsByProfile(rows: List<TimelineRow>): List<BatchSlot> =
+    ffiBatchSlots(rows.map(TimelineRow::toFfi)).map {
+        BatchSlot(profileId = it.profileId, scheduledTime = it.scheduledTime, rows = it.rows.map(FfiTimelineRow::toDomain))
+    }
+
 /** The moments on a day that hold a batch: answerable medication doses grouped by scheduled moment. */
 fun batchSlots(rows: List<TimelineRow>): Map<Long, List<TimelineRow>> =
-    ffiBatchSlots(rows.map(TimelineRow::toFfi)).associate { it.scheduledTime to it.rows.map(FfiTimelineRow::toDomain) }
+    batchSlotsByProfile(rows).associate { it.scheduledTime to it.rows }
 
 /** The id of the one notification that stands for every dose due at [scheduledTime]. */
 fun batchNotificationId(scheduledTime: Long): String = ffiBatchNotificationId(scheduledTime)
+
+/** Profile-scoped batch notification id for [profileId] at [scheduledTime]. */
+fun batchNotificationIdForProfile(profileId: String, scheduledTime: Long): String =
+    ffiBatchNotificationIdForProfile(profileId, scheduledTime)
 
 data class BatchText(val title: String, val body: String)
 
 /** The words on a batch notification: how many, and which. */
 fun batchText(names: List<String>): BatchText = ffiBatchText(names).let { BatchText(it.title, it.body) }
+
+/** Profile-scoped batch notification words, prefixing the title only when [profileName] is set. */
+fun batchTextForProfile(names: List<String>, profileName: String?): BatchText =
+    ffiBatchTextForProfile(names, profileName).let { BatchText(it.title, it.body) }

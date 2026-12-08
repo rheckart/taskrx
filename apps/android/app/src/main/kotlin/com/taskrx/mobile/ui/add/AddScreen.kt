@@ -114,6 +114,11 @@ private fun DraftStep(state: AddState, draft: ReminderDraft, vm: AddViewModel, n
         )
     }
 
+    if (state.profiles.size > 1) {
+        FieldLabel("Profile")
+        ChoiceRow(state.profiles.map { it.id to it.name }, state.profileId, vm::setProfileId)
+    }
+
     FieldLabel("Kind")
     ChoiceRow(KINDS, draft.kind, vm::setKind)
 

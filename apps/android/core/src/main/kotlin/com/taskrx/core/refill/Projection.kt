@@ -1,5 +1,6 @@
 package com.taskrx.core.refill
 
+import com.taskrx.core.domain.DEFAULT_PROFILE_ID
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.internal.ffiCall
 import com.taskrx.core.internal.toDomain
@@ -72,6 +73,7 @@ data class SupplyNeed(
     val unitsNeeded: Double,
     val pillsRemaining: Double?,
     val shortfallUnits: Double?,
+    val profileId: String = DEFAULT_PROFILE_ID,
 )
 
 /**

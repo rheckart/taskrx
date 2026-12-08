@@ -2,9 +2,12 @@ package com.taskrx.mobile.ui.forms
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.taskrx.core.domain.DEFAULT_PROFILE_ID
+import com.taskrx.core.domain.Profile
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.ScheduleTimes
 import com.taskrx.core.domain.isWellFormedSchedule
+import com.taskrx.core.domain.normalizeProfileId
 import com.taskrx.core.domain.onceTimes
 import com.taskrx.mobile.AppContainer
 import com.taskrx.mobile.data.CreateReminderInput
@@ -30,6 +33,8 @@ data class NewReminderState(
     /** Written; the screen leaves. Stays set so a second tap cannot write a second row on the way out. */
     val saved: Boolean = false,
     val error: String? = null,
+    val profileId: String = DEFAULT_PROFILE_ID,
+    val profiles: List<Profile> = emptyList(),
 ) {
     val canSave: Boolean get() = name.trim().isNotEmpty() && isWellFormedSchedule(schedule) && !saving && !saved
 }
@@ -58,6 +63,7 @@ class NewReminderViewModel(
     /** Optional suggested moment read from shared or highlighted text. Tasks only. */
     initialAt: Long? = null,
 ) : ViewModel() {
+    private var lastDefaultProfileId = app.activeProfileId.value
     private val mutable =
         MutableStateFlow(
             NewReminderState(
@@ -70,9 +76,33 @@ class NewReminderViewModel(
                     } else {
                         defaultSchedule(if (kind == ReminderKind.Task) ScheduleType.Once else ScheduleType.Daily, app.clock())
                     },
+                profileId = lastDefaultProfileId,
             ),
         )
     val state: StateFlow<NewReminderState> = mutable
+
+    init {
+        refreshProfiles()
+    }
+
+    fun refreshProfiles(activeProfileId: String = app.activeProfileId.value): Job =
+        viewModelScope.launch {
+            val profiles = runCatching { app.activeProfiles(app.session.userId) }.getOrDefault(emptyList())
+            val normalized = normalizeProfileId(activeProfileId)
+            val resetDefault = normalized != lastDefaultProfileId
+            lastDefaultProfileId = normalized
+            mutable.update { current ->
+                val resolvedId =
+                    when {
+                        resetDefault -> normalized
+                        profiles.isEmpty() || profiles.any { it.id == current.profileId } -> current.profileId
+                        else -> normalized
+                    }
+                current.copy(profiles = profiles, profileId = resolvedId)
+            }
+        }
+
+    fun setProfileId(profileId: String) = mutable.update { it.copy(profileId = normalizeProfileId(profileId)) }
 
     fun setName(name: String) = mutable.update { it.copy(name = name) }
 
@@ -100,6 +130,7 @@ class NewReminderViewModel(
                         schedule = current.schedule,
                         dosage = if (current.kind == ReminderKind.Medication) dosage else null,
                         instructions = if (current.kind == ReminderKind.Task) notes else null,
+                        profileId = current.profileId,
                     ),
                 )
                 app.notifications.rescheduleAfterWrite(userId)

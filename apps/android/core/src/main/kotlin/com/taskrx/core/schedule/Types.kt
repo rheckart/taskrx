@@ -1,5 +1,7 @@
 package com.taskrx.core.schedule
 
+import com.taskrx.core.domain.DEFAULT_PROFILE_ID
+
 /**
  * A single computed occurrence of a reminder, ported from
  * `TaskRx.Core/ScheduledOccurrence.cs`.
@@ -16,4 +18,5 @@ data class ScheduledOccurrence(
     /** Unix ms. */
     val fireAt: Long,
     val doseUnits: Double? = null,
+    val profileId: String = DEFAULT_PROFILE_ID,
 )

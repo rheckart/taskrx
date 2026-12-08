@@ -242,4 +242,41 @@ class AdherenceReaderTest {
             assertFailsWith<Exception> { read() }
         }
 
+    @Test
+    fun `isolates adherence reading to requested profile`() =
+        withFixture(NOW) {
+            container.profiles.create(USER, "Mom", id = "mom")
+            reminder("r-self") { it.copy(profileId = "self") }
+            reminder("r-mom") { it.copy(profileId = "mom") }
+
+            container.instances.create(
+                CreateReminderInstanceInput(
+                    userId = USER,
+                    reminderId = "r-self",
+                    reminderKind = ReminderKind.Medication,
+                    scheduledTime = NOW - DAY,
+                    status = InstanceStatus.Completed,
+                    completedAt = NOW - DAY,
+                ),
+            )
+            container.instances.create(
+                CreateReminderInstanceInput(
+                    userId = USER,
+                    reminderId = "r-mom",
+                    reminderKind = ReminderKind.Medication,
+                    scheduledTime = NOW - DAY,
+                    status = InstanceStatus.Missed,
+                ),
+            )
+
+            val selfStats = container.adherence.read(USER, NOW, "self").stats
+            val momStats = container.adherence.read(USER, NOW, "mom").stats
+            assertEquals(1, selfStats.completed)
+            assertEquals(0, selfStats.missed)
+            assertEquals(100.0, selfStats.percent)
+            assertEquals(0, momStats.completed)
+            assertEquals(1, momStats.missed)
+            assertEquals(0.0, momStats.percent)
+        }
+
 }

@@ -5,6 +5,7 @@ import com.taskrx.core.domain.Notice
 import com.taskrx.core.domain.NoticeResolution
 import com.taskrx.core.domain.PhaseRule
 import com.taskrx.core.domain.Priority
+import com.taskrx.core.domain.Profile
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.SourceKind
 import com.taskrx.core.domain.WatchedSource
@@ -457,6 +458,42 @@ class EventStoreTest {
 
                 assertEquals(cycleMed.schedule, storeB.getReminder("med-cycle")?.schedule)
                 assertEquals(phasedMed.schedule, storeB.getReminder("med-phased")?.schedule)
+            }
+        }
+    }
+
+    @Test
+    fun `profiles upsert, list, get, archive, sync, and filter reminders`() {
+        val key = RecoveryKeys.generate()
+        EventStore.openInMemory(key, "dev-a").use { storeA ->
+            EventStore.openInMemory(key, "dev-b").use { storeB ->
+                val defaultProfiles = storeA.listProfiles("u1")
+                assertEquals(listOf("self"), defaultProfiles.map { it.id })
+                assertNull(storeA.getProfile("u1", "missing"))
+
+                val mom = Profile("mom", "u1", "Mom", true, 1_000L, 1_000L)
+                storeA.upsertProfile(mom, 1_000L)
+                assertEquals("Mom", storeA.getProfile("u1", "mom")?.name)
+
+                val rSelf = createReminder("r-self", "u1", ReminderKind.Medication, "A", createdAt = 1_000L, updatedAt = 1_000L)
+                val rMom = createReminder("r-mom", "u1", ReminderKind.Task, "B", active = false, createdAt = 1_000L, updatedAt = 1_000L, profileId = "mom")
+                storeA.createReminder(rSelf, null, 1_000L)
+                storeA.createReminder(rMom, null, 1_000L)
+
+                assertEquals(1, storeA.listRemindersForProfile("u1").size)
+                assertEquals(listOf("r-mom"), storeA.listRemindersForProfile("u1", profileId = "mom", kind = ReminderKind.Task, includeInactive = true).map { it.id })
+                assertEquals(emptyList<String>(), storeA.listRemindersForProfile("u1", profileId = "mom", kind = null, includeInactive = false).map { it.id })
+
+                assertFailsWith<IllegalArgumentException> {
+                    storeA.archiveProfile("self", 2_000L, 2_000L)
+                }
+                storeA.archiveProfile("mom", 2_000L, 2_000L)
+                assertEquals(listOf("self"), storeA.listProfiles("u1").map { it.id })
+                assertEquals(2, storeA.listProfiles("u1", includeArchived = true).size)
+
+                storeB.ingestRemoteEventsJson(storeA.pendingEventsJson())
+                assertEquals(2, storeB.listProfiles("u1", includeArchived = true).size)
+                assertEquals("mom", storeB.getReminder("r-mom")?.profileId)
             }
         }
     }

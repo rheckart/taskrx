@@ -1,5 +1,7 @@
 package com.taskrx.core.notifications
 
+import com.taskrx.core.domain.DEFAULT_PROFILE_ID
+import com.taskrx.core.domain.Profile
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.asNeededTimes
@@ -263,5 +265,35 @@ class AsNeededReadyTest {
         val withPrompt = desiredNotifications(listOf(doses, tylenol()), 0, ZoneOffset.UTC, takings = mapOf("t" to listOf(0L)))
 
         assertEquals(desiredNotifications(listOf(doses), 0, ZoneOffset.UTC).size + 1, withPrompt.size)
+    }
+
+    @Test
+    fun `desiredNotificationsForProfiles prefixes titles only with multiple active profiles`() {
+        val selfMed = createReminder("m-self", "u", ReminderKind.Medication, "Aspirin", schedule = dailyTimes(listOf("09:00")), createdAt = 0, updatedAt = 0, profileId = DEFAULT_PROFILE_ID)
+        val momMed = createReminder("m-mom", "u", ReminderKind.Medication, "Insulin", schedule = dailyTimes(listOf("09:00")), createdAt = 0, updatedAt = 0, profileId = "mom")
+        val selfProfile = Profile(DEFAULT_PROFILE_ID, "u", "Me", true, 0, 0)
+        val momProfile = Profile("mom", "u", "Mom", true, 0, 0)
+
+        val single = desiredNotificationsForProfiles(listOf(selfMed), listOf(selfProfile), 0)
+        assertFalse(single.first().title.startsWith("["))
+        assertEquals(DEFAULT_PROFILE_ID, single.first().profileId)
+
+        val multi = desiredNotificationsForProfiles(
+            listOf(selfMed, momMed),
+            listOf(selfProfile, momProfile),
+            0,
+            ZoneOffset.UTC,
+            answered = emptySet(),
+            takings = emptyMap(),
+        )
+        assertTrue(multi.any { it.reminderId == "m-self" && it.profileId == DEFAULT_PROFILE_ID && it.title.startsWith("[Me] ") })
+        assertTrue(multi.any { it.reminderId == "m-mom" && it.profileId == "mom" && it.title.startsWith("[Mom] ") })
+
+        val singleSnooze = snoozeSpecForProfiles(selfMed, listOf(selfProfile), 1000L, 2000L, 1500L)
+        assertEquals("Aspirin (snoozed)", singleSnooze.title)
+
+        val multiSnooze = snoozeSpecForProfiles(momMed, listOf(selfProfile, momProfile), 1000L, 2000L, 1500L)
+        assertTrue(multiSnooze.title.startsWith("[Mom] "))
+        assertEquals("mom", multiSnooze.profileId)
     }
 }

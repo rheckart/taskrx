@@ -1,5 +1,7 @@
 package com.taskrx.core.notifications
 
+import com.taskrx.core.domain.DEFAULT_PROFILE_ID
+import com.taskrx.core.domain.Profile
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.internal.ffiCall
 import com.taskrx.core.internal.toDomain
@@ -12,11 +14,13 @@ import uniffi.taskrx_core.asNeededReadySpec as ffiAsNeededReadySpec
 import uniffi.taskrx_core.belongsToReminder as ffiBelongsToReminder
 import uniffi.taskrx_core.deliveryFor as ffiDeliveryFor
 import uniffi.taskrx_core.desiredNotifications as ffiDesiredNotifications
+import uniffi.taskrx_core.desiredNotificationsForProfiles as ffiDesiredNotificationsForProfiles
 import uniffi.taskrx_core.medicationNotificationId as ffiMedicationNotificationId
 import uniffi.taskrx_core.medicationSpec as ffiMedicationSpec
 import uniffi.taskrx_core.readyNotificationId as ffiReadyNotificationId
 import uniffi.taskrx_core.snoozeNotificationId as ffiSnoozeNotificationId
 import uniffi.taskrx_core.snoozeSpec as ffiSnoozeSpec
+import uniffi.taskrx_core.snoozeSpecForProfiles as ffiSnoozeSpecForProfiles
 import uniffi.taskrx_core.taskIdPrefixFor as ffiTaskIdPrefixFor
 import uniffi.taskrx_core.taskNotificationId as ffiTaskNotificationId
 import uniffi.taskrx_core.taskSpec as ffiTaskSpec
@@ -87,6 +91,7 @@ data class NotificationSpec(
     val scheduledTime: Long,
     val snoozed: Boolean = false,
     val asNeeded: Boolean = false,
+    val profileId: String = DEFAULT_PROFILE_ID,
 )
 
 fun medicationSpec(occurrence: ScheduledOccurrence): NotificationSpec =
@@ -101,6 +106,24 @@ fun asNeededReadySpec(reminder: Reminder, readyAt: Long): NotificationSpec =
 fun snoozeSpec(reminder: Reminder, scheduledTime: Long, snoozeUntil: Long, now: Long): NotificationSpec =
     ffiSnoozeSpec(reminder.toFfi(), scheduledTime, snoozeUntil, now).toDomain()
 
+fun snoozeSpecForProfiles(
+    reminder: Reminder,
+    profiles: List<Profile>,
+    scheduledTime: Long,
+    snoozeUntil: Long,
+    now: Long,
+): NotificationSpec =
+    ffiSnoozeSpecForProfiles(
+        reminder.toFfi(),
+        profiles.map(Profile::toFfi),
+        scheduledTime,
+        snoozeUntil,
+        now,
+    ).toDomain()
+
+private fun Set<Pair<String, Long>>.toFfiKeys(): List<FfiOccurrenceKey> =
+    map { FfiOccurrenceKey(it.first, it.second) }
+
 fun desiredNotifications(
     reminders: List<Reminder>,
     now: Long,
@@ -113,7 +136,26 @@ fun desiredNotifications(
             reminders = reminders.map(Reminder::toFfi),
             now = now,
             zoneId = zone.id,
-            answered = answered.map { FfiOccurrenceKey(it.first, it.second) },
+            answered = answered.toFfiKeys(),
+            takings = takings,
+        )
+    }.map(FfiNotificationSpec::toDomain)
+
+fun desiredNotificationsForProfiles(
+    reminders: List<Reminder>,
+    profiles: List<Profile>,
+    now: Long,
+    zone: ZoneId = ZoneId.systemDefault(),
+    answered: Set<Pair<String, Long>> = emptySet(),
+    takings: Map<String, List<Long>> = emptyMap(),
+): List<NotificationSpec> =
+    ffiCall {
+        ffiDesiredNotificationsForProfiles(
+            reminders = reminders.map(Reminder::toFfi),
+            profiles = profiles.map(Profile::toFfi),
+            now = now,
+            zoneId = zone.id,
+            answered = answered.toFfiKeys(),
             takings = takings,
         )
     }.map(FfiNotificationSpec::toDomain)

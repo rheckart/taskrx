@@ -51,6 +51,14 @@ fun EditReminderContent(
             }
         is EditState.Editing ->
             Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+                state.profileName?.let { profileName ->
+                    FieldLabel("Profile", Modifier.padding(top = 0.dp))
+                    Text(
+                        profileName,
+                        Modifier.padding(top = 4.dp, bottom = 12.dp),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
                 ReminderFields(
                     kind = state.reminder.kind,
                     name = state.name,

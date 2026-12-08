@@ -47,4 +47,16 @@ class AppSettingsTest {
         assertFailsWith<IllegalArgumentException> { settings.setSnoozeMinutes(7) }
         assertEquals(15, settings.snoozeMinutes.value)
     }
+
+    @Test
+    fun `activeProfileId defaults to self, persists across restarts, and normalizes blanks`() {
+        assertEquals("self", AppSettings(context).activeProfileId.value)
+
+        val settings = AppSettings(context)
+        settings.setActiveProfileId("mom")
+        assertEquals("mom", AppSettings(context).activeProfileId.value)
+
+        settings.setActiveProfileId("  ")
+        assertEquals("self", settings.activeProfileId.value)
+    }
 }

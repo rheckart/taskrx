@@ -4,8 +4,10 @@ import com.taskrx.core.adherence.ADHERENCE_PERIOD_DAYS
 import com.taskrx.core.adherence.AdherencePeriod
 import com.taskrx.core.adherence.AdherenceStats
 import com.taskrx.core.adherence.adherencePeriod
-import com.taskrx.core.adherence.computeAdherence
+import com.taskrx.core.adherence.computeAdherenceForProfile
 import com.taskrx.core.domain.AsNeededTimes
+import com.taskrx.core.domain.DEFAULT_PROFILE_ID
+import com.taskrx.core.domain.normalizeProfileId
 import com.taskrx.mobile.data.InstanceFilter
 import com.taskrx.mobile.data.ReminderInstancesRepository
 import com.taskrx.mobile.data.RemindersRepository
@@ -42,17 +44,19 @@ class AdherenceReader(
     private val reminders: RemindersRepository,
     private val zone: () -> ZoneId = { ZoneId.systemDefault() },
 ) {
-    suspend fun read(userId: String, now: Long): AdherenceReading {
+    suspend fun read(userId: String, now: Long, profileId: String = DEFAULT_PROFILE_ID): AdherenceReading {
+        val targetProfile = normalizeProfileId(profileId)
         sweep.run(userId, now)
 
         val period = adherencePeriod(now, ADHERENCE_PERIOD_DAYS, zone())
-        val asNeeded = reminders.list(userId, includeInactive = true).filter { it.schedule is AsNeededTimes }.mapTo(HashSet()) { it.id }
+        val profileReminders = reminders.list(userId, includeInactive = true, profileId = targetProfile)
+        val asNeeded = profileReminders.filter { it.schedule is AsNeededTimes }.mapTo(HashSet()) { it.id }
         val rows =
             instances.list(InstanceFilter(userId = userId, since = period.fromMs, until = period.toMs))
                 .filterNot { it.reminderId in asNeeded }
 
         return AdherenceReading(
-            stats = computeAdherence(rows, period.fromMs, period.toMs, zone()),
+            stats = computeAdherenceForProfile(profileReminders, rows, targetProfile, period.fromMs, period.toMs, zone()),
             period = period,
         )
     }

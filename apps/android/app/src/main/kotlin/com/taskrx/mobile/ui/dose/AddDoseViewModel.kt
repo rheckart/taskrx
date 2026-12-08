@@ -62,7 +62,13 @@ class AddDoseViewModel(
             if (pulled) mutable.update { it.copy(refreshing = true) }
             try {
                 val userId = app.session.userId
-                val all = app.reminders.list(userId, ReminderKind.Medication, includeInactive = true)
+                val all =
+                    app.reminders.list(
+                        userId,
+                        ReminderKind.Medication,
+                        includeInactive = true,
+                        profileId = app.activeProfileId.value,
+                    )
                 val asNeededMeds = all.filter { it.active && it.schedule is AsNeededTimes }
                 // By the Instance's own moment, and far enough back that a last dose taken a while
                 // ago still shows. A time moved after the fact is inside this too.

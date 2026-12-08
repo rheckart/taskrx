@@ -1,5 +1,6 @@
 package com.taskrx.mobile.ui
 
+import com.taskrx.core.domain.DEFAULT_PROFILE_ID
 import com.taskrx.core.domain.SourceKind
 import com.taskrx.mobile.USER
 import com.taskrx.mobile.ui.settings.SettingsViewModel
@@ -141,5 +142,37 @@ class SettingsViewModelTest {
             assertFalse(vm.state.value.importingKey)
             assertEquals(freshKey, vm.state.value.recoveryKey)
             assertEquals(freshKey, container.keyStore.recoveryKey())
+        }
+
+    @Test
+    fun `profiles can be created, renamed, and archived and archiving resets active profile`() =
+        withUi(NOW) {
+            val vm = SettingsViewModel(container)
+            vm.refresh().join()
+            assertEquals(listOf(DEFAULT_PROFILE_ID), vm.state.value.profiles.map { it.id })
+
+            vm.startAddProfile()
+            vm.setNewProfileName("Mom")
+            vm.saveNewProfile().join()
+
+            assertFalse(vm.state.value.addingProfile)
+            assertEquals(listOf("Me", "Mom"), vm.state.value.profiles.map { it.name })
+            val mom = vm.state.value.profiles.single { it.id != DEFAULT_PROFILE_ID }
+
+            vm.selectProfile(mom.id)
+            assertEquals(mom.id, container.activeProfileId.value)
+
+            val selfProfile = vm.state.value.profiles.single { it.id == DEFAULT_PROFILE_ID }
+            vm.startRenameProfile(selfProfile)
+            vm.setRenameProfileName("Alex")
+            vm.saveProfileRename().join()
+            assertEquals("Alex", vm.state.value.profiles.single { it.id == DEFAULT_PROFILE_ID }.name)
+
+            vm.archiveProfile(selfProfile).join()
+            assertEquals(2, vm.state.value.profiles.size)
+
+            vm.archiveProfile(mom).join()
+            assertEquals(listOf(DEFAULT_PROFILE_ID), vm.state.value.profiles.map { it.id })
+            assertEquals(DEFAULT_PROFILE_ID, container.activeProfileId.value)
         }
 }

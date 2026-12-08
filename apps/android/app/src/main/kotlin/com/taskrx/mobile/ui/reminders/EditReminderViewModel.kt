@@ -2,6 +2,8 @@ package com.taskrx.mobile.ui.reminders
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.taskrx.core.domain.DEFAULT_PROFILE_ID
+import com.taskrx.core.domain.DEFAULT_PROFILE_NAME
 import com.taskrx.core.domain.NoticeRule
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderKind
@@ -39,6 +41,7 @@ sealed interface EditState {
         val saving: Boolean = false,
         val saved: Boolean = false,
         val error: String? = null,
+        val profileName: String? = null,
     ) : EditState {
         val canSave: Boolean get() = name.trim().isNotEmpty() && isWellFormedSchedule(schedule) && !saving && !saved
     }
@@ -64,12 +67,21 @@ class EditReminderViewModel(private val app: AppContainer) : ViewModel() {
                 if (reminder == null || !reminder.active || reminder.userId != app.session.userId) {
                     EditState.NotFound
                 } else {
+                    val activeProfiles = runCatching { app.activeProfiles(app.session.userId) }.getOrDefault(emptyList())
+                    val profileName =
+                        if (activeProfiles.size > 1) {
+                            activeProfiles.firstOrNull { it.id == reminder.profileId }?.name
+                                ?: if (reminder.profileId == DEFAULT_PROFILE_ID) DEFAULT_PROFILE_NAME else null
+                        } else {
+                            null
+                        }
                     EditState.Editing(
                         reminder = reminder,
                         name = reminder.name,
                         detail = (if (reminder.kind == ReminderKind.Medication) reminder.dosage else reminder.instructions).orEmpty(),
                         schedule = reminder.schedule,
                         watchedSources = runCatching { app.watchSources.list(app.session.userId) }.getOrDefault(emptyList()),
+                        profileName = profileName,
                     )
                 }
         }

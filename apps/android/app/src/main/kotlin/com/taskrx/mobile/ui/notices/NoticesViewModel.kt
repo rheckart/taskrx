@@ -132,6 +132,7 @@ class NoticesViewModel(
                         name = draft.notice.title.trim().ifEmpty { "From a notice" },
                         schedule = onceTimes(draft.at),
                         instructions = draft.notice.sentence,
+                        profileId = app.activeProfileId.value,
                     ),
                 )
                 app.notices.resolve(draft.notice.id, NoticeResolution.NewTask)

@@ -3,6 +3,7 @@ package com.taskrx.core.adherence
 import com.taskrx.core.domain.InstanceStatus
 import com.taskrx.core.domain.ReminderInstance
 import com.taskrx.core.domain.ReminderKind
+import com.taskrx.core.domain.createReminder
 import com.taskrx.core.domain.createReminderInstance
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -652,5 +653,23 @@ class DaylightSavingTest {
         assertEquals(listOf("2027-03-13", "2027-03-14", "2027-03-15"), stats.daily.map { it.date })
         assertEquals(1, stats.dayTotal(0))
         assertEquals(1, stats.dayTotal(1))
+    }
+
+    @Test
+    fun `computes adherence scoped to a single profile`() {
+        val from = local(2026, 7, 1)
+        val to = from + MS_PER_DAY
+        val rSelf = createReminder("r-self", "user-1", ReminderKind.Medication, "A", createdAt = 0, updatedAt = 0, profileId = "self")
+        val rMom = createReminder("r-mom", "user-1", ReminderKind.Medication, "B", createdAt = 0, updatedAt = 0, profileId = "mom")
+        val instSelf = createReminderInstance(id = "i-1", reminderId = "r-self", userId = "user-1", reminderKind = ReminderKind.Medication, scheduledTime = from + 8 * MS_PER_HOUR, status = InstanceStatus.Completed, createdAt = 0, updatedAt = 0)
+        val instMom = createReminderInstance(id = "i-2", reminderId = "r-mom", userId = "user-1", reminderKind = ReminderKind.Medication, scheduledTime = from + 8 * MS_PER_HOUR, status = InstanceStatus.Missed, createdAt = 0, updatedAt = 0)
+
+        val selfDefaultZone = computeAdherenceForProfile(listOf(rSelf, rMom), listOf(instSelf, instMom), "self", from, to)
+        assertEquals(100.0, selfDefaultZone.percent)
+        assertEquals(1, selfDefaultZone.total)
+
+        val momExplicitZone = computeAdherenceForProfile(listOf(rSelf, rMom), listOf(instSelf, instMom), "mom", from, to, newYork)
+        assertEquals(0.0, momExplicitZone.percent)
+        assertEquals(1, momExplicitZone.missed)
     }
 }

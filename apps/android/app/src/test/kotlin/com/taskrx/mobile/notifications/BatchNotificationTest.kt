@@ -39,27 +39,44 @@ class BatchNotificationTest {
     private val container = (app as TaskRxApplication).container
     private val manager = app.getSystemService(NotificationManager::class.java)
 
-    private fun spec(id: String, at: Long = NINE, tier: Tier = Tier.Medication) =
+    private fun spec(
+        id: String,
+        at: Long = NINE,
+        tier: Tier = Tier.Medication,
+        profileId: String = "self",
+        title: String = "Name $id",
+    ) =
         NotificationSpec(
             id = if (tier == Tier.Medication) "$id-$at" else "task-$id-$at",
             tier = tier,
             fireAt = at,
-            title = "Name $id",
+            title = title,
             body = "Time to take",
             reminderId = id,
             scheduledTime = at,
+            profileId = profileId,
         )
 
     private fun active(): List<StatusBarNotification> = manager.activeNotifications.toList()
 
-    private fun batchOf(at: Long = NINE) = active().singleOrNull { it.tag == "batch-$at" }
+    private fun batchOf(at: Long = NINE, profileId: String = "self"): StatusBarNotification? {
+        val tag = com.taskrx.core.batch.batchNotificationIdForProfile(profileId, at)
+        return active().singleOrNull { it.tag == tag }
+    }
 
-    private fun create(vararg ids: String) {
+    private fun create(vararg ids: String, profileId: String = "self") {
         container.notifications.currentUser.set(USER)
         runBlocking {
             for (id in ids) {
                 container.reminders.create(
-                    CreateReminderInput(id = id, userId = USER, kind = ReminderKind.Medication, name = "Name $id", schedule = onceTimes(NINE)),
+                    CreateReminderInput(
+                        id = id,
+                        userId = USER,
+                        kind = ReminderKind.Medication,
+                        name = "Name $id",
+                        schedule = onceTimes(NINE),
+                        profileId = profileId,
+                    ),
                 )
             }
         }
@@ -315,5 +332,55 @@ class BatchNotificationTest {
         assertNull(receiver.handle(app, Intent(BatchActionReceiver.ACTION_BATCH).putExtra(BatchActionReceiver.EXTRA_ACTION, "explode").putExtra(BatchActionReceiver.EXTRA_TIME, NINE).putStringArrayListExtra(BatchActionReceiver.EXTRA_REMINDER_IDS, arrayListOf("a"))))
         assertNull(receiver.handle(app, Intent(BatchActionReceiver.ACTION_BATCH).putExtra(BatchActionReceiver.EXTRA_ACTION, "take").putStringArrayListExtra(BatchActionReceiver.EXTRA_REMINDER_IDS, arrayListOf("a"))))
         assertNull(receiver.handle(app, Intent(BatchActionReceiver.ACTION_BATCH).putExtra(BatchActionReceiver.EXTRA_ACTION, "take").putExtra(BatchActionReceiver.EXTRA_TIME, NINE)))
+    }
+
+    @Test
+    fun `two profiles at the same moment keep separate batches, intents, and Take all scope`() {
+        create("s1", "s2", profileId = "self")
+        create("m1", "m2", profileId = "mom")
+
+        NotificationPoster.post(app, spec("s1", profileId = "self", title = "[Me] Name s1"))
+        NotificationPoster.post(app, spec("s2", profileId = "self", title = "[Me] Name s2"))
+        NotificationPoster.post(app, spec("m1", profileId = "mom", title = "[Mom] Name m1"))
+        NotificationPoster.post(app, spec("m2", profileId = "mom", title = "[Mom] Name m2"))
+
+        assertEquals(6, active().size)
+        val selfBatch = assertNotNull(batchOf(profileId = "self"))
+        val momBatch = assertNotNull(batchOf(profileId = "mom"))
+        assertEquals("[Me] 2 doses due", selfBatch.notification.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Name s1, Name s2", selfBatch.notification.extras.getString(Notification.EXTRA_TEXT))
+        assertEquals("[Mom] 2 doses due", momBatch.notification.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Name m1, Name m2", momBatch.notification.extras.getString(Notification.EXTRA_TEXT))
+
+        assertEquals("taskrx://batch-open/self/$NINE", shadowOf(selfBatch.notification.contentIntent).savedIntent.dataString)
+        assertEquals("taskrx://batch-open/mom/$NINE", shadowOf(momBatch.notification.contentIntent).savedIntent.dataString)
+        assertEquals(listOf("s1", "s2"), NotificationPoster.doseReminderIds(app, NINE, "self").sorted())
+        assertEquals(listOf("m1", "m2"), NotificationPoster.doseReminderIds(app, NINE, "mom").sorted())
+
+        press(momBatch, BatchAction.Take)
+
+        assertEquals(mapOf("m1" to InstanceStatus.Completed, "m2" to InstanceStatus.Completed), statuses())
+        assertNull(batchOf(profileId = "mom"))
+        assertNotNull(batchOf(profileId = "self"))
+        assertEquals(setOf("s1-$NINE", "s2-$NINE", "batch-$NINE"), active().map { it.tag }.toSet())
+    }
+
+    @Test
+    fun `answering one of three in one profile updates only that profile batch`() {
+        create("s1", "s2", profileId = "self")
+        create("m1", "m2", "m3", profileId = "mom")
+        NotificationPoster.post(app, spec("s1", profileId = "self", title = "[Me] Name s1"))
+        NotificationPoster.post(app, spec("s2", profileId = "self", title = "[Me] Name s2"))
+        NotificationPoster.post(app, spec("m1", profileId = "mom", title = "[Mom] Name m1"))
+        NotificationPoster.post(app, spec("m2", profileId = "mom", title = "[Mom] Name m2"))
+        NotificationPoster.post(app, spec("m3", profileId = "mom", title = "[Mom] Name m3"))
+
+        pressDose("m1", "Take")
+
+        val momBatch = assertNotNull(batchOf(profileId = "mom"))
+        val selfBatch = assertNotNull(batchOf(profileId = "self"))
+        assertEquals("[Mom] 2 doses due", momBatch.notification.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Name m2, Name m3", momBatch.notification.extras.getString(Notification.EXTRA_TEXT))
+        assertEquals("[Me] 2 doses due", selfBatch.notification.extras.getString(Notification.EXTRA_TITLE))
     }
 }

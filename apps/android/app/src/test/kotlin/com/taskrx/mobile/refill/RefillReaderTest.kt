@@ -218,4 +218,36 @@ class RefillReaderTest {
         withFixture(NOW) {
             assertEquals(RefillReading(emptyList(), emptyList(), emptyList()), read())
         }
+
+    @Test
+    fun `reconciles across all profiles without name collision and filters returned rows to active profile`() =
+        withFixture(NOW) {
+            container.profiles.create(USER, "Mom", id = "mom")
+            medication(
+                id = "med-self",
+                name = "Atorvastatin",
+                pillsRemaining = 3.0,
+                pillsPerDose = 1.0,
+                refillReminderDays = 7,
+            )
+            reminder("med-mom", ReminderKind.Medication, dailyTimes(listOf("09:00")), name = "Atorvastatin") {
+                it.copy(profileId = "mom", pillsRemaining = 2.0, pillsPerDose = 1.0, refillReminderDays = 7)
+            }
+
+            val selfRead = container.refills.read(USER, NOW, "self")
+            assertEquals(listOf("med-self"), selfRead.rows.map { it.medication.id })
+            assertEquals(listOf("Refill Atorvastatin"), selfRead.raised)
+
+            val selfTasks = container.reminders.list(USER, ReminderKind.Task, profileId = "self")
+            val momTasks = container.reminders.list(USER, ReminderKind.Task, profileId = "mom")
+            assertEquals(listOf("Refill Atorvastatin"), selfTasks.map { it.name })
+            assertEquals(listOf("Refill Atorvastatin"), momTasks.map { it.name })
+
+            setSupply("med-mom", 30.0)
+            val momRead = container.refills.read(USER, NOW, "mom")
+            assertEquals(listOf("med-mom"), momRead.rows.map { it.medication.id })
+            assertEquals(listOf("Refill Atorvastatin"), momRead.retired)
+            assertTrue(container.reminders.list(USER, ReminderKind.Task, profileId = "mom").isEmpty())
+            assertEquals(1, container.reminders.list(USER, ReminderKind.Task, profileId = "self").size)
+        }
 }

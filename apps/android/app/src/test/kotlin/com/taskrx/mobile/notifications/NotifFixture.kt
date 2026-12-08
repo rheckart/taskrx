@@ -99,6 +99,7 @@ class NotifFixture(val fx: Fixture) {
             exactAllowed = api::canScheduleExactAlarms,
             clock = { fx.now },
             zone = { java.time.ZoneOffset.UTC },
+            profiles = fx.container.profiles,
         )
 
     fun resetRecordings() {

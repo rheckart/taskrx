@@ -3,6 +3,8 @@ package com.taskrx.mobile.ui.settings
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.taskrx.core.domain.DEFAULT_PROFILE_ID
+import com.taskrx.core.domain.Profile
 import com.taskrx.core.domain.SourceKind
 import com.taskrx.core.domain.WatchedSource
 import com.taskrx.core.domain.normalizeSourceValue
@@ -38,6 +40,13 @@ data class SettingsState(
     val importKeyInput: String = "",
     val importKeyError: String? = null,
     val importBusy: Boolean = false,
+    /** Multi-profile management state. */
+    val profiles: List<Profile> = emptyList(),
+    val activeProfileId: String = DEFAULT_PROFILE_ID,
+    val addingProfile: Boolean = false,
+    val newProfileName: String = "",
+    val renamingProfileId: String? = null,
+    val renameProfileName: String = "",
 ) {
     /** The canonical spelling of the address or package, or null when it is not one. */
     val normalizedValue: String? get() = normalizeSourceValue(kind, value)
@@ -60,11 +69,14 @@ class SettingsViewModel(
         viewModelScope.launch {
             try {
                 val sources = app.watchSources.list(app.session.userId)
+                val profiles = app.activeProfiles(app.session.userId)
                 val watchedPackages = sources.filter { it.kind == SourceKind.App }.map { it.value }.toSet()
                 val seen = app.seenApps.seen().filterNot { it in watchedPackages }.sorted()
                 mutable.update {
                     it.copy(
                         sources = sources,
+                        profiles = profiles,
+                        activeProfileId = app.activeProfileId.value,
                         seenApps = seen,
                         listenerAllowed = app.notifications.platform.notificationListenerAllowed(),
                         syncConfigured = app.auth.configured,
@@ -209,5 +221,81 @@ class SettingsViewModel(
                     it.copy(importBusy = false, importKeyError = e.message ?: "Invalid recovery key.")
                 }
             }
+        }
+
+    fun selectProfile(profileId: String) {
+        app.settings.setActiveProfileId(profileId)
+        mutable.update { it.copy(activeProfileId = app.activeProfileId.value) }
+    }
+
+    fun startAddProfile() =
+        mutable.update { it.copy(addingProfile = true, newProfileName = "", renamingProfileId = null, renameProfileName = "") }
+
+    fun cancelAddProfile() = mutable.update { it.copy(addingProfile = false, newProfileName = "") }
+
+    fun setNewProfileName(name: String) = mutable.update { it.copy(newProfileName = name) }
+
+    fun saveNewProfile(): Job =
+        viewModelScope.launch {
+            val trimmed = mutable.value.newProfileName.trim()
+            if (trimmed.isEmpty()) return@launch
+            try {
+                app.profiles.create(app.session.userId, trimmed)
+                app.notifications.rescheduleAfterWrite(app.session.userId)
+                mutable.update { it.copy(addingProfile = false, newProfileName = "") }
+                toast(ToastRequest("Profile added", ToastKind.Success))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log("adding profile failed", e)
+                toast(ToastRequest("Couldn't add profile", ToastKind.Error))
+            }
+            refresh()
+        }
+
+    fun startRenameProfile(profile: Profile) =
+        mutable.update {
+            it.copy(renamingProfileId = profile.id, renameProfileName = profile.name, addingProfile = false, newProfileName = "")
+        }
+
+    fun cancelRenameProfile() = mutable.update { it.copy(renamingProfileId = null, renameProfileName = "") }
+
+    fun setRenameProfileName(name: String) = mutable.update { it.copy(renameProfileName = name) }
+
+    fun saveProfileRename(): Job =
+        viewModelScope.launch {
+            val current = mutable.value
+            val profileId = current.renamingProfileId ?: return@launch
+            val trimmed = current.renameProfileName.trim()
+            if (trimmed.isEmpty()) return@launch
+            try {
+                app.profiles.rename(app.session.userId, profileId, trimmed)
+                app.notifications.rescheduleAfterWrite(app.session.userId)
+                mutable.update { it.copy(renamingProfileId = null, renameProfileName = "") }
+                toast(ToastRequest("Profile renamed", ToastKind.Success))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log("renaming profile failed", e)
+                toast(ToastRequest("Couldn't rename profile", ToastKind.Error))
+            }
+            refresh()
+        }
+
+    fun archiveProfile(profile: Profile): Job =
+        viewModelScope.launch {
+            if (profile.id == DEFAULT_PROFILE_ID) return@launch
+            try {
+                app.profiles.archive(profile.id)
+                app.activeProfiles(app.session.userId)
+                app.notifications.rescheduleAfterWrite(app.session.userId)
+                toast(ToastRequest("Profile archived", ToastKind.Info))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log("archiving profile failed", e)
+                toast(ToastRequest("Couldn't archive profile", ToastKind.Error))
+            }
+            refresh()
         }
 }

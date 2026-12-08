@@ -3,6 +3,7 @@ package com.taskrx.core.events
 import com.taskrx.core.domain.InstanceStatus
 import com.taskrx.core.domain.Notice
 import com.taskrx.core.domain.NoticeResolution
+import com.taskrx.core.domain.Profile
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderInstance
 import com.taskrx.core.domain.ReminderKind
@@ -14,6 +15,7 @@ import uniffi.taskrx_core.FfiEventStore
 import uniffi.taskrx_core.ImportReport as FfiImportReport
 import uniffi.taskrx_core.IngestReport as FfiIngestReport
 import uniffi.taskrx_core.Notice as FfiNotice
+import uniffi.taskrx_core.Profile as FfiProfile
 import uniffi.taskrx_core.Reminder as FfiReminder
 import uniffi.taskrx_core.ReminderInstance as FfiReminderInstance
 import uniffi.taskrx_core.WatchedSource as FfiWatchedSource
@@ -167,6 +169,12 @@ class EventStore private constructor(
     fun deleteWatchSource(sourceId: String, deletedAt: Long, nowMs: Long): String =
         ffiCall { ffi.deleteWatchSource(sourceId, deletedAt, nowMs) }
 
+    fun upsertProfile(profile: Profile, nowMs: Long): String =
+        ffiCall { ffi.upsertProfile(profile.toFfi(), nowMs) }
+
+    fun archiveProfile(profileId: String, archivedAt: Long, nowMs: Long): String =
+        ffiCall { ffi.archiveProfile(profileId, archivedAt, nowMs) }
+
     fun adoptLocalUser(fromUserId: String, toUserId: String, nowMs: Long): String =
         ffiCall { ffi.adoptLocalUser(fromUserId, toUserId, nowMs) }
 
@@ -196,6 +204,20 @@ class EventStore private constructor(
         includeInactive: Boolean,
     ): List<Reminder> =
         ffiCall { ffi.listReminders(userId, kind?.toFfi(), includeInactive) }.map(FfiReminder::toDomain)
+
+    fun listRemindersForProfile(
+        userId: String,
+        profileId: String? = null,
+        kind: ReminderKind? = null,
+        includeInactive: Boolean = false,
+    ): List<Reminder> =
+        ffiCall { ffi.listRemindersForProfile(userId, profileId, kind?.toFfi(), includeInactive) }.map(FfiReminder::toDomain)
+
+    fun listProfiles(userId: String, includeArchived: Boolean = false): List<Profile> =
+        ffiCall { ffi.listProfiles(userId, includeArchived) }.map(FfiProfile::toDomain)
+
+    fun getProfile(userId: String, profileId: String): Profile? =
+        ffiCall { ffi.getProfile(userId, profileId) }?.toDomain()
 
     fun getReminder(id: String): Reminder? =
         ffiCall { ffi.getReminder(id) }?.toDomain()

@@ -430,7 +430,8 @@ class TodayViewModel(
             // No Kind filter: the day is both Kinds interleaved. `includeInactive`
             // because a stopped reminder's recorded Instances are still part of the day;
             // which of them predict new Occurrences is the projection's decision.
-            val reminders = app.reminders.list(userId, includeInactive = true)
+            val profileId = app.activeProfileId.value
+            val reminders = app.reminders.list(userId, includeInactive = true, profileId = profileId)
             val instances = app.instances.list(InstanceFilter(userId, since = window.start, until = window.end))
             val projected =
                 projectTimeline(ProjectTimelineInput(reminders, instances, TimelineWindow(window.start, window.end), now, zone()))

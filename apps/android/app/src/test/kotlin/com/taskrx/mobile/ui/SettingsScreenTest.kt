@@ -2,9 +2,12 @@ package com.taskrx.mobile.ui
 
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import com.taskrx.core.domain.DEFAULT_PROFILE_ID
+import com.taskrx.core.domain.Profile
 import com.taskrx.mobile.ui.settings.SettingsContent
 import com.taskrx.mobile.ui.settings.snoozeLabel
 import kotlin.test.Test
@@ -103,5 +106,39 @@ class SettingsScreenTest {
 
         assertEquals(1, copied)
         assertEquals(1, startedImport)
+    }
+
+    @Test
+    fun `Profiles section lists profiles, starts add and rename, and omits Archive on self`() {
+        val selfProfile = Profile(DEFAULT_PROFILE_ID, "u", "Me", true, 0L, 0L)
+        val momProfile = Profile("mom", "u", "Mom", true, 0L, 0L)
+        var startedAdd = 0
+        var renamedTarget: Profile? = null
+        var archivedTarget: Profile? = null
+
+        compose.setContent {
+            TaskRxTheme {
+                SettingsContent(
+                    10,
+                    onSnoozeMinutes = {},
+                    profiles = listOf(selfProfile, momProfile),
+                    onStartAddProfile = { startedAdd++ },
+                    onStartRenameProfile = { renamedTarget = it },
+                    onArchiveProfile = { archivedTarget = it },
+                )
+            }
+        }
+
+        compose.onNodeWithText("Profiles").performScrollTo().assertExists()
+        compose.onNodeWithText("Me").performScrollTo().assertExists()
+        compose.onNodeWithText("Mom").performScrollTo().assertExists()
+        compose.onNodeWithContentDescription("Archive Me").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Archive Mom").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Rename Me").performScrollTo().performClick()
+        compose.onNodeWithText("+ Add profile").performScrollTo().performClick()
+
+        assertEquals(momProfile, archivedTarget)
+        assertEquals(selfProfile, renamedTarget)
+        assertEquals(1, startedAdd)
     }
 }

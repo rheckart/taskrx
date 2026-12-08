@@ -67,12 +67,14 @@ internal fun FfiScheduledOccurrence.toDomain(): ScheduledOccurrence =
         dosage = dosage,
         fireAt = fireAt,
         doseUnits = doseUnits,
+        profileId = profileId,
     )
 
 internal fun ScheduledOccurrence.toFfi(): FfiScheduledOccurrence =
     FfiScheduledOccurrence(
         occurrenceId = occurrenceId,
         reminderId = reminderId,
+        profileId = profileId,
         name = name,
         dosage = dosage,
         fireAt = fireAt,
@@ -88,12 +90,14 @@ internal fun FfiSupplyNeed.toDomain(): SupplyNeed =
         unitsNeeded = unitsNeeded,
         pillsRemaining = pillsRemaining,
         shortfallUnits = shortfallUnits,
+        profileId = profileId,
     )
 
 internal fun TimelineRow.toFfi(): FfiTimelineRow =
     FfiTimelineRow(
         reminderId = reminderId,
         instanceId = instanceId,
+        profileId = profileId,
         name = name,
         dosage = dosage,
         kind = kind.toFfi(),
@@ -118,6 +122,7 @@ internal fun FfiTimelineRow.toDomain(): TimelineRow =
         isNext = isNext,
         completedAt = completedAt,
         doseUnits = doseUnits,
+        profileId = profileId,
     )
 
 internal fun Tier.toFfi(): FfiTier =
@@ -155,6 +160,7 @@ internal fun FfiNotificationSpec.toDomain(): NotificationSpec =
         scheduledTime = scheduledTime,
         snoozed = snoozed,
         asNeeded = asNeeded,
+        profileId = profileId,
     )
 
 internal fun NotificationSpec.toFfi(): FfiNotificationSpec =
@@ -165,6 +171,7 @@ internal fun NotificationSpec.toFfi(): FfiNotificationSpec =
         title = title,
         body = body,
         reminderId = reminderId,
+        profileId = profileId,
         scheduledTime = scheduledTime,
         snoozed = snoozed,
         asNeeded = asNeeded,

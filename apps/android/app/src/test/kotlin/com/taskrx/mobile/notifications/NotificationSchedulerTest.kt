@@ -617,4 +617,42 @@ class RearmTest {
             scheduler.rescheduleAll(USER, RearmCause.ExactAlarmPermissionChanged)
             assertTrue(medication.armedIds.none { it.startsWith("snooze-") })
         }
+
+    @Test
+    fun `prefixes armed and snoozed notification titles only when multiple active profiles exist`() =
+        withNotifs(NOW) {
+            fx.reminder("med-self", ReminderKind.Medication, onceTimes(NOW + HOUR), name = "Aspirin")
+            scheduler.rescheduleAll(USER)
+
+            fun alarmSpec(id: String): com.taskrx.core.notifications.NotificationSpec {
+                val pi = alarm(id).operation!!
+                val receiverIntent = shadowOf(pi).savedIntent
+                return SpecCodec.decode(receiverIntent.getStringExtra(AlarmReceiver.EXTRA_SPEC))!!
+            }
+
+            val single = alarmSpec(medicationNotificationId("med-self", NOW + HOUR))
+            assertEquals("Aspirin", single.title)
+            assertEquals("self", single.profileId)
+
+            fx.container.profiles.create(USER, "Mom", id = "mom")
+            fx.reminder("med-mom", ReminderKind.Medication, onceTimes(NOW + 2 * HOUR), name = "Insulin") {
+                it.copy(profileId = "mom")
+            }
+            scheduler.rescheduleAll(USER)
+
+            val selfMulti = alarmSpec(medicationNotificationId("med-self", NOW + HOUR))
+            val momMulti = alarmSpec(medicationNotificationId("med-mom", NOW + 2 * HOUR))
+            assertEquals("[Me] Aspirin", selfMulti.title)
+            assertEquals("[Mom] Insulin", momMulti.title)
+            assertEquals("mom", momMulti.profileId)
+
+            scheduler.snooze("med-mom", NOW + 2 * HOUR, NOW + 3 * HOUR)
+            val momSnooze = alarmSpec(snoozeNotificationId("med-mom", NOW + 2 * HOUR, NOW + 3 * HOUR))
+            assertEquals("[Mom] Insulin (snoozed)", momSnooze.title)
+            assertEquals("mom", momSnooze.profileId)
+
+            fx.container.profiles.archive("mom")
+            scheduler.rescheduleAll(USER)
+            assertEquals("Aspirin", alarmSpec(medicationNotificationId("med-self", NOW + HOUR)).title)
+        }
 }

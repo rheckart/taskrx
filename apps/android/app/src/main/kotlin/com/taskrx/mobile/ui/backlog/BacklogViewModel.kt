@@ -71,7 +71,7 @@ class BacklogViewModel(private val app: AppContainer) : ViewModel() {
         val userId = app.session.userId
         try {
             // Both Kinds, active only: a stopped reminder is not an outstanding commitment.
-            val backlog = app.reminders.list(userId).filter(::isBacklog)
+            val backlog = app.reminders.list(userId, profileId = app.activeProfileId.value).filter(::isBacklog)
             val entries = backlog.map { BacklogEntry(it, app.instances.lastCompletedFor(userId, it.id)) }
             mutable.update { it.copy(entries = entries, error = null) }
         } catch (e: CancellationException) {

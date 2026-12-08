@@ -2,6 +2,8 @@ package com.taskrx.mobile
 
 import android.content.Context
 import androidx.work.WorkManager
+import com.taskrx.core.domain.DEFAULT_PROFILE_ID
+import com.taskrx.core.domain.Profile
 import com.taskrx.core.domain.scheduleToEventJson
 import com.taskrx.core.events.EventStore
 import com.taskrx.core.events.RecoveryKeys
@@ -16,6 +18,7 @@ import com.taskrx.mobile.data.IdGenerator
 import com.taskrx.mobile.data.LocalAdoption
 import com.taskrx.mobile.data.MasterKeyStore
 import com.taskrx.mobile.data.NoticesRepository
+import com.taskrx.mobile.data.ProfilesRepository
 import com.taskrx.mobile.data.RandomUuid
 import com.taskrx.mobile.data.ReminderInstancesRepository
 import com.taskrx.mobile.data.RemindersRepository
@@ -48,6 +51,8 @@ import java.time.ZoneId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
@@ -85,8 +90,20 @@ class AppContainer(
         get() = activeEventStore
 
     private val onLocalWrite: () -> Unit = { sync?.notifyLocalWrite() }
+    private val mutableProfileVersion = MutableStateFlow(0L)
+    val profileVersion: StateFlow<Long> = mutableProfileVersion
 
     val reminders = RemindersRepository(::eventStore, clock, newId, onLocalWrite)
+    val profiles =
+        ProfilesRepository(
+            ::eventStore,
+            clock,
+            newId,
+            onWrite = {
+                mutableProfileVersion.value = mutableProfileVersion.value + 1L
+                onLocalWrite()
+            },
+        )
     val instances = ReminderInstancesRepository(::eventStore, clock, onLocalWrite)
     val notices = NoticesRepository(::eventStore, clock, newId, onLocalWrite)
     val watchSources = WatchSourcesRepository(::eventStore, clock, newId, onLocalWrite)
@@ -103,10 +120,23 @@ class AppContainer(
     val adherence = AdherenceReader(sweep, instances, reminders)
     val catchUp = CatchUpReader(reminders, instances)
     val refills = RefillReader(reminders, newId)
-    val notifications = NotificationsModule(context, reminders, instances, clock)
+    val notifications = NotificationsModule(context, reminders, instances, clock, profiles = profiles)
     val noticePings = NoticePings(context, reminders, instances, clock)
     val settings = AppSettings(context)
     val seenApps = SeenApps(context)
+
+    /** Currently selected profile id in UI (`"self"` by default). */
+    val activeProfileId: StateFlow<String> get() = settings.activeProfileId
+
+    /** Returns active profiles, resetting [activeProfileId] to `"self"` if it was archived or removed. */
+    suspend fun activeProfiles(userId: String = session.userId): List<Profile> {
+        val list = profiles.active(userId)
+        val current = settings.activeProfileId.value
+        if (list.none { it.id == current }) {
+            settings.setActiveProfileId(DEFAULT_PROFILE_ID)
+        }
+        return list
+    }
 
     val adoption = LocalAdoption(::eventStore, clock, onLocalWrite)
 
@@ -171,7 +201,11 @@ class AppContainer(
                 relay = r.relay,
                 connectivity = r.connectivity,
                 onNoticesApplied = { applied -> noticePings.ping(applied) },
-                onScheduleApplied = { notifications.rescheduleAfterWrite(session.userId) },
+                onScheduleApplied = {
+                    mutableProfileVersion.value = mutableProfileVersion.value + 1L
+                    runCatching { activeProfiles(session.userId) }
+                    notifications.rescheduleAfterWrite(session.userId)
+                },
                 onAnswersApplied = { answers -> notifications.dismissAnsweredElsewhere(session.userId, answers) },
             )
         }
@@ -256,6 +290,7 @@ class AppContainer(
                             buildJsonObject {
                                 put("id", r.id)
                                 put("userId", r.userId)
+                                put("profileId", r.profileId)
                                 put("kind", r.kind.wire)
                                 put("name", r.name)
                                 put("rxcui", store.getReminderRxcui(r.id))
