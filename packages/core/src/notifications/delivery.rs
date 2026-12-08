@@ -8,9 +8,10 @@ use jiff::tz::TimeZone;
 use crate::asneeded::as_needed_status;
 use crate::domain::{
     DEFAULT_PROFILE_ID, DEFAULT_PROFILE_NAME, Profile, Reminder, ReminderKind, ScheduleTimes,
-    normalize_profile_id,
+    SpacingRule, normalize_profile_id,
 };
 use crate::schedule::{ScheduledOccurrence, select_medication_horizon, select_task_horizon};
+use crate::spacing::{batch_group_for_reminder, batch_group_map};
 
 use super::tier::{Tier, tier_for};
 
@@ -109,6 +110,10 @@ pub struct NotificationSpec {
     pub scheduled_time: i64,
     pub snoozed: bool,
     pub as_needed: bool,
+    /// Deterministic shade batch group matching `batch_slots_with_spacing` (ADR 0024).
+    /// `None` for the default group (or non-batched notifications like tasks/as-needed);
+    /// `Some("g1")` etc. when split apart by an active `SpacingRule`.
+    pub batch_group: Option<String>,
 }
 
 fn dosage_label(dosage: Option<&str>) -> String {
@@ -130,6 +135,7 @@ pub fn medication_spec(occurrence: &ScheduledOccurrence) -> NotificationSpec {
         scheduled_time: occurrence.fire_at,
         snoozed: false,
         as_needed: false,
+        batch_group: None,
     }
 }
 
@@ -145,6 +151,7 @@ pub fn task_spec(occurrence: &ScheduledOccurrence) -> NotificationSpec {
         scheduled_time: occurrence.fire_at,
         snoozed: false,
         as_needed: false,
+        batch_group: None,
     }
 }
 
@@ -163,6 +170,7 @@ pub fn as_needed_ready_spec(reminder: &Reminder, ready_at: i64) -> NotificationS
         scheduled_time: ready_at,
         snoozed: false,
         as_needed: true,
+        batch_group: None,
     }
 }
 
@@ -189,6 +197,7 @@ pub fn snooze_spec(
         scheduled_time,
         snoozed: true,
         as_needed: false,
+        batch_group: None,
     }
 }
 
@@ -223,6 +232,22 @@ pub fn snooze_spec_for_profiles(
     spec
 }
 
+/// Snooze spec carrying both multi-profile title prefixing and spacing-aware `batch_group`.
+pub fn snooze_spec_with_spacing(
+    reminder: &Reminder,
+    profiles: &[Profile],
+    spacing_rules: &[SpacingRule],
+    scheduled_time: i64,
+    snooze_until: i64,
+    now: i64,
+) -> NotificationSpec {
+    let mut spec = snooze_spec_for_profiles(reminder, profiles, scheduled_time, snooze_until, now);
+    if reminder.kind == ReminderKind::Medication {
+        spec.batch_group = batch_group_for_reminder(&spec.profile_id, &spec.reminder_id, spacing_rules);
+    }
+    spec
+}
+
 pub fn desired_notifications_for_profiles(
     reminders: &[Reminder],
     profiles: &[Profile],
@@ -231,11 +256,34 @@ pub fn desired_notifications_for_profiles(
     answered: &HashSet<(String, i64)>,
     takings: &HashMap<String, Vec<i64>>,
 ) -> Vec<NotificationSpec> {
+    desired_notifications_with_spacing(reminders, profiles, &[], now, tz, answered, takings)
+}
+
+/// Desired notifications carrying multi-profile title prefixing (ADR 0023) and deterministic
+/// `batch_group` split tags derived from active `SpacingRule`s (ADR 0024) so Android's shade
+/// never silently re-merges spaced medications.
+pub fn desired_notifications_with_spacing(
+    reminders: &[Reminder],
+    profiles: &[Profile],
+    spacing_rules: &[SpacingRule],
+    now: i64,
+    tz: &TimeZone,
+    answered: &HashSet<(String, i64)>,
+    takings: &HashMap<String, Vec<i64>>,
+) -> Vec<NotificationSpec> {
     let mut specs = desired_notifications(reminders, now, tz, answered, takings);
-    if profiles.iter().filter(|p| p.active).count() > 1 {
-        for spec in &mut specs {
+    let prefix_profiles = profiles.iter().filter(|p| p.active).count() > 1;
+    let groups = batch_group_map(spacing_rules);
+    for spec in &mut specs {
+        if prefix_profiles {
             spec.title =
                 format_profile_title(&spec.title, profile_label_for(profiles, &spec.profile_id));
+        }
+        if spec.tier == Tier::Medication && !spec.as_needed {
+            let norm_profile = normalize_profile_id(Some(&spec.profile_id));
+            spec.batch_group = groups
+                .get(&(norm_profile, spec.reminder_id.trim().to_string()))
+                .cloned();
         }
     }
     specs

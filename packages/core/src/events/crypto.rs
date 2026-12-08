@@ -381,6 +381,10 @@ const KNOWN_DOMAIN_EVENT_TYPES: &[&str] = &[
     "localUserAdopted",
     "profileUpserted",
     "profileArchived",
+    "spacingRuleUpserted",
+    "spacingRuleDeleted",
+    "planUpserted",
+    "planDeleted",
 ];
 
 const KNOWN_SCHEDULE_TYPES: &[&str] = &[

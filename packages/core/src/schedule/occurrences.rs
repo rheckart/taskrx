@@ -15,9 +15,9 @@ use jiff::tz::TimeZone;
 
 use crate::domain::{
     DAYS_OF_MONTH, OccurrenceOverride, PauseWindow, PhaseRule, Reminder, ReminderKind,
-    ScheduleTimes, is_paused_at, parse_civil_date,
+    ScheduleTimes, TimezonePolicy, is_paused_at, parse_civil_date,
 };
-use crate::time::{instant_at, local_date};
+use crate::time::{instant_at, local_date, resolve_zone};
 
 const MS_PER_HOUR: i64 = 3_600_000;
 const MS_PER_DAY: i64 = 24 * MS_PER_HOUR;
@@ -693,6 +693,20 @@ fn upcoming_occurrences(
     }
 }
 
+/// Resolves the effective timezone for evaluating `reminder`'s calendar schedule (ADR 0024).
+///
+/// - `TimezonePolicy::FollowLocalClock` uses `device_tz`.
+/// - `TimezonePolicy::FixedZone { zone_id }` resolves `zone_id`, falling back safely to
+///   `device_tz` if `zone_id` is empty or unrecognized (for example, an older tzdb).
+pub fn effective_zone(reminder: &Reminder, device_tz: &TimeZone) -> TimeZone {
+    match &reminder.timezone_policy {
+        TimezonePolicy::FollowLocalClock => device_tz.clone(),
+        TimezonePolicy::FixedZone { zone_id } => {
+            resolve_zone(zone_id).unwrap_or_else(|| device_tz.clone())
+        }
+    }
+}
+
 /// The next `count` Occurrences strictly after `from_ms`, earliest first, with every live
 /// move applied. Fewer when the schedule's horizon runs out (60 local days daily, 56 weekly,
 /// 400 monthly, up to 730 adaptive cycle); `interval` always gives `count`, `once` at most one,
@@ -712,12 +726,13 @@ pub fn next_occurrences(
     if count == 0 {
         return Ok(Vec::new());
     }
-    let moved = live_overrides(reminder, from_ms, tz);
+    let zone = effective_zone(reminder, tz);
+    let moved = live_overrides(reminder, from_ms, &zone);
     if moved.is_empty() {
-        return Ok(upcoming_occurrences(reminder, from_ms, count, tz));
+        return Ok(upcoming_occurrences(reminder, from_ms, count, &zone));
     }
     // Asked for with room to spare: each applied move drops its own source from the batch.
-    let base = upcoming_occurrences(reminder, from_ms, count + moved.len(), tz);
+    let base = upcoming_occurrences(reminder, from_ms, count + moved.len(), &zone);
     let mut all = merge_overrides(base, reminder, &moved, None);
     all.truncate(count);
     Ok(all)
@@ -949,10 +964,11 @@ pub fn latest_occurrence_before(
     now: i64,
     tz: &TimeZone,
 ) -> Option<ScheduledOccurrence> {
+    let zone = effective_zone(reminder, tz);
     let before = |list: Vec<ScheduledOccurrence>| list.into_iter().rev().find(|o| o.fire_at < now);
     let (span_ms, count) = match &reminder.schedule {
         ScheduleTimes::Once { at } => {
-            return before(next_occurrences(reminder, at - 1, 1, tz).ok()?);
+            return before(next_occurrences(reminder, at - 1, 1, &zone).ok()?);
         }
         ScheduleTimes::Interval { hours, .. } => {
             if *hours <= 0 {
@@ -992,19 +1008,19 @@ pub fn latest_occurrence_before(
                     dose_units: *dose_units,
                 },
                 now,
-                tz,
+                &zone,
             );
         }
         ScheduleTimes::Phased {
             anchor_date,
             phases,
         } => {
-            return latest_phased_before(reminder, anchor_date, phases, now, tz);
+            return latest_phased_before(reminder, anchor_date, phases, now, &zone);
         }
         ScheduleTimes::None | ScheduleTimes::AsNeeded { .. } => return None,
     };
     // A millisecond before the span, so a moment exactly on the boundary is included.
-    before(next_occurrences(reminder, now - span_ms - 1, count, tz).ok()?)
+    before(next_occurrences(reminder, now - span_ms - 1, count, &zone).ok()?)
 }
 
 const MAX_WINDOW_OCCURRENCES: usize = 10_000;
@@ -1203,11 +1219,13 @@ pub(crate) fn occurrences_in_window(
     if to_ms < from_ms {
         return Vec::new();
     }
-    let mut base: Vec<ScheduledOccurrence> = scheduled_occurrences_in_window(reminder, from_ms, to_ms, tz)
-        .into_iter()
-        .filter(|o| !is_paused_at(&reminder.pauses, o.fire_at))
-        .collect();
-    let moved = live_overrides(reminder, from_ms.saturating_sub(1), tz);
+    let zone = effective_zone(reminder, tz);
+    let mut base: Vec<ScheduledOccurrence> =
+        scheduled_occurrences_in_window(reminder, from_ms, to_ms, &zone)
+            .into_iter()
+            .filter(|o| !is_paused_at(&reminder.pauses, o.fire_at))
+            .collect();
+    let moved = live_overrides(reminder, from_ms.saturating_sub(1), &zone);
     if moved.is_empty() {
         base.sort_by_key(|o| o.fire_at);
         return base;
@@ -1232,6 +1250,7 @@ pub(crate) fn has_base_phased_occurrence_after(
     let Some((_, ranges)) = validate_phased(anchor_date, phases) else {
         return false;
     };
+    let zone = effective_zone(reminder, tz);
     let max_date_epoch = epoch_days(Date::MAX);
     for phase in ranges.into_iter().rev() {
         let times = sorted_times(&phase.rule.times);
@@ -1251,7 +1270,7 @@ pub(crate) fn has_base_phased_occurrence_after(
             };
             if times
                 .iter()
-                .any(|&(h, m)| instant_at(day, h, m, 0, 0, tz) > now)
+                .any(|&(h, m)| instant_at(day, h, m, 0, 0, &zone) > now)
             {
                 return true;
             }
@@ -1262,7 +1281,15 @@ pub(crate) fn has_base_phased_occurrence_after(
 
 /// Whether `reminder` has any live `OccurrenceOverride` targeting an instant strictly after `now`.
 pub(crate) fn has_live_override_after(reminder: &Reminder, now: i64, tz: &TimeZone) -> bool {
-    !live_overrides(reminder, now, tz).is_empty()
+    let zone = effective_zone(reminder, tz);
+    !live_overrides(reminder, now, &zone).is_empty()
+}
+
+/// Whether `moment` is a genuine base occurrence produced by `reminder.schedule` (ignoring pauses
+/// and overrides), evaluated in `reminder`'s effective timezone.
+pub(crate) fn is_base_scheduled_moment(reminder: &Reminder, moment: i64, tz: &TimeZone) -> bool {
+    let zone = effective_zone(reminder, tz);
+    scheduled_moment_at(reminder, moment, &zone).is_some()
 }
 
 /// Resolves the exact `dose_units` for a medication at `scheduled_time` (checking overrides and
@@ -1276,6 +1303,7 @@ pub fn scheduled_dose_units_at(
     if reminder.kind != ReminderKind::Medication {
         return None;
     }
+    let zone = effective_zone(reminder, tz);
     let fallback = reminder
         .pills_per_dose
         .filter(|p| p.is_finite() && *p > 0.0);
@@ -1284,12 +1312,12 @@ pub fn scheduled_dose_units_at(
         o.to == scheduled_time
             && !is_paused_at(&reminder.pauses, o.from)
             && !is_paused_at(&reminder.pauses, o.to)
-    }) && let Some(src) = scheduled_moment_at(reminder, ov.from, tz)
+    }) && let Some(src) = scheduled_moment_at(reminder, ov.from, &zone)
     {
         return src.dose_units.or(fallback);
     }
 
-    if let Some(occ) = scheduled_moment_at(reminder, scheduled_time, tz) {
+    if let Some(occ) = scheduled_moment_at(reminder, scheduled_time, &zone) {
         return occ.dose_units.or(fallback);
     }
 
@@ -1328,6 +1356,7 @@ mod tests {
             dosage: Some("10mg".into()),
             instructions: None,
             schedule,
+            timezone_policy: TimezonePolicy::FollowLocalClock,
             priority: Priority::Normal,
             tags: Vec::new(),
             pills_remaining: Some(30.0),

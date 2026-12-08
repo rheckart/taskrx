@@ -1059,6 +1059,7 @@ pub fn parse_reminder(input: &str, options: &ParseReminderOptions) -> ReminderPa
         dosage: draft.dosage,
         instructions: draft.instructions,
         schedule: draft.schedule,
+        timezone_policy: crate::domain::TimezonePolicy::FollowLocalClock,
         priority: draft.priority,
         tags: Vec::new(),
         pills_remaining: draft.pills_remaining,

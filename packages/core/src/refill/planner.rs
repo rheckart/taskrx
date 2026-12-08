@@ -2,7 +2,7 @@
 
 use jiff::tz::TimeZone;
 
-use crate::domain::{Priority, Reminder, ReminderKind, ScheduleTimes};
+use crate::domain::{Priority, Reminder, ReminderKind, ScheduleTimes, TimezonePolicy};
 use crate::refill::projection::{RefillProjection, project_refill};
 
 pub struct PlanRefillOptions<'a> {
@@ -43,6 +43,7 @@ pub fn plan_refill(medication: &Reminder, options: &PlanRefillOptions<'_>) -> Re
             dosage: None,
             instructions: None,
             schedule: ScheduleTimes::None,
+            timezone_policy: TimezonePolicy::FollowLocalClock,
             priority: Priority::High,
             tags: Vec::new(),
             pills_remaining: None,

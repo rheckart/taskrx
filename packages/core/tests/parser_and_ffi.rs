@@ -152,6 +152,7 @@ fn ffi_entrypoints_round_trip_cleanly() {
         schedule: ScheduleTimes::Daily {
             times: vec!["09:00".into()],
         },
+        timezone_policy: taskrx_core::domain::TimezonePolicy::FollowLocalClock,
         priority: Priority::Normal,
         tags: vec![],
         pills_remaining: Some(2.0),
@@ -230,6 +231,7 @@ fn ffi_entrypoints_round_trip_cleanly() {
         schedule: ScheduleTimes::Daily {
             times: vec!["09:00".into()],
         },
+        timezone_policy: taskrx_core::domain::TimezonePolicy::FollowLocalClock,
         priority: Priority::Normal,
         tags: vec![],
         pills_remaining: None,

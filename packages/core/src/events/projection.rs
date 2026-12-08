@@ -4,8 +4,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::domain::{
     DEFAULT_PROFILE_ID, DEFAULT_PROFILE_NAME, InstanceStatus, Notice, NoticeResolution, NoticeRule,
-    OccurrenceOverride, PauseWindow, Priority, Profile, Reminder, ReminderInstance, ReminderKind,
-    ScheduleTimes, SourceKind, WatchedSource, normalize_profile_id,
+    OccurrenceOverride, PauseWindow, Plan, PlanStep, Priority, Profile, Reminder, ReminderInstance,
+    ReminderKind, ScheduleTimes, SourceKind, SpacingRule, TimezonePolicy, WatchedSource,
+    normalize_profile_id,
 };
 use crate::refill::DEFAULT_PILLS_PER_DOSE;
 use crate::refill::supply::clean_non_negative_supply;
@@ -73,6 +74,7 @@ struct ReminderAcc {
     dosage: Option<LwwReg<Option<String>>>,
     instructions: Option<LwwReg<Option<String>>>,
     schedule: Option<LwwReg<ScheduleTimes>>,
+    timezone_policy: Option<LwwReg<TimezonePolicy>>,
     priority: Option<LwwReg<Priority>>,
     tags: Option<LwwReg<Vec<String>>>,
     pills_per_dose: Option<LwwReg<Option<f64>>>,
@@ -397,6 +399,98 @@ fn resolve_user_id(raw: &str, remap: &HashMap<String, String>) -> String {
     cur.to_string()
 }
 
+#[derive(Debug, Clone)]
+struct SpacingRuleFields {
+    user_id: String,
+    profile_id: String,
+    reminder_a_id: String,
+    reminder_b_id: String,
+    min_gap_minutes: i32,
+    label: Option<String>,
+    active: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+struct SpacingRuleAcc {
+    upserted: Option<LwwReg<SpacingRuleFields>>,
+    deleted_key: Option<EventKey>,
+    min_created_at: Option<i64>,
+    max_updated_at: Option<i64>,
+}
+
+impl SpacingRuleAcc {
+    fn project(
+        &self,
+        rule_id: &str,
+        user_remap: &HashMap<String, String>,
+    ) -> Option<SpacingRule> {
+        let reg = self.upserted.as_ref()?;
+        if let Some(del_key) = &self.deleted_key
+            && del_key > &reg.key
+        {
+            return None;
+        }
+        let created_at = self.min_created_at?;
+        let updated_at = self.max_updated_at.unwrap_or(created_at);
+        Some(SpacingRule {
+            id: rule_id.to_string(),
+            user_id: resolve_user_id(&reg.value.user_id, user_remap),
+            profile_id: reg.value.profile_id.clone(),
+            reminder_a_id: reg.value.reminder_a_id.clone(),
+            reminder_b_id: reg.value.reminder_b_id.clone(),
+            min_gap_minutes: reg.value.min_gap_minutes,
+            label: reg.value.label.clone(),
+            active: reg.value.active,
+            created_at,
+            updated_at,
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+struct PlanFields {
+    user_id: String,
+    profile_id: String,
+    name: String,
+    anchor_at: i64,
+    anchor_date: Option<String>,
+    steps: Vec<PlanStep>,
+    active: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+struct PlanAcc {
+    upserted: Option<LwwReg<PlanFields>>,
+    deleted_key: Option<EventKey>,
+    min_created_at: Option<i64>,
+    max_updated_at: Option<i64>,
+}
+
+impl PlanAcc {
+    fn project(&self, plan_id: &str, user_remap: &HashMap<String, String>) -> Option<Plan> {
+        let reg = self.upserted.as_ref()?;
+        if let Some(del_key) = &self.deleted_key
+            && del_key > &reg.key
+        {
+            return None;
+        }
+        let created_at = self.min_created_at?;
+        let updated_at = self.max_updated_at.unwrap_or(created_at);
+        Some(Plan {
+            id: plan_id.to_string(),
+            user_id: resolve_user_id(&reg.value.user_id, user_remap),
+            profile_id: reg.value.profile_id.clone(),
+            name: reg.value.name.clone(),
+            anchor_at: reg.value.anchor_at,
+            anchor_date: reg.value.anchor_date.clone(),
+            steps: reg.value.steps.clone(),
+            active: reg.value.active,
+            created_at,
+            updated_at,
+        })
+    }
+}
+
 /// Deterministic CRDT projection state over all ingested events.
 #[derive(Debug, Clone, Default)]
 pub struct ProjectionState {
@@ -406,6 +500,8 @@ pub struct ProjectionState {
     notices: HashMap<String, NoticeAcc>,
     watch_sources: HashMap<String, WatchSourceAcc>,
     profiles: HashMap<String, ProfileAcc>,
+    spacing_rules: HashMap<String, SpacingRuleAcc>,
+    plans: HashMap<String, PlanAcc>,
     user_adoptions: BTreeMap<EventKey, (String, String)>,
     user_remap: HashMap<String, String>,
     projected_instances: HashMap<String, ProjectedInstance>,
@@ -443,6 +539,7 @@ impl ProjectionState {
                 dosage,
                 instructions,
                 schedule,
+                timezone_policy,
                 priority,
                 tags,
                 pills_remaining,
@@ -482,6 +579,7 @@ impl ProjectionState {
                 lww_set(&mut acc.dosage, &key, dosage);
                 lww_set(&mut acc.instructions, &key, instructions);
                 lww_set(&mut acc.schedule, &key, schedule);
+                lww_set(&mut acc.timezone_policy, &key, timezone_policy);
                 lww_set(&mut acc.priority, &key, priority);
                 lww_set(&mut acc.tags, &key, tags);
                 lww_set(&mut acc.pills_per_dose, &key, pills_per_dose);
@@ -727,6 +825,104 @@ impl ProjectionState {
                     });
                 }
             }
+            DomainEvent::SpacingRuleUpserted {
+                rule_id,
+                user_id,
+                profile_id,
+                reminder_a_id,
+                reminder_b_id,
+                min_gap_minutes,
+                label,
+                active,
+                created_at,
+                updated_at,
+            } => {
+                let acc = self.spacing_rules.entry(rule_id).or_default();
+                lww_set(
+                    &mut acc.upserted,
+                    &key,
+                    SpacingRuleFields {
+                        user_id,
+                        profile_id: normalize_profile_id(Some(&profile_id)),
+                        reminder_a_id,
+                        reminder_b_id,
+                        min_gap_minutes,
+                        label,
+                        active,
+                    },
+                );
+                acc.min_created_at = Some(match acc.min_created_at {
+                    Some(prev) => prev.min(created_at),
+                    None => created_at,
+                });
+                acc.max_updated_at = Some(match acc.max_updated_at {
+                    Some(prev) => prev.max(updated_at),
+                    None => updated_at,
+                });
+            }
+            DomainEvent::SpacingRuleDeleted {
+                rule_id,
+                deleted_at,
+            } => {
+                let acc = self.spacing_rules.entry(rule_id).or_default();
+                match &acc.deleted_key {
+                    Some(prev) if prev >= &key => {}
+                    _ => acc.deleted_key = Some(key),
+                }
+                acc.max_updated_at = Some(match acc.max_updated_at {
+                    Some(prev) => prev.max(deleted_at),
+                    None => deleted_at,
+                });
+            }
+            DomainEvent::PlanUpserted {
+                plan_id,
+                user_id,
+                profile_id,
+                name,
+                anchor_at,
+                anchor_date,
+                steps,
+                active,
+                created_at,
+                updated_at,
+            } => {
+                let acc = self.plans.entry(plan_id).or_default();
+                lww_set(
+                    &mut acc.upserted,
+                    &key,
+                    PlanFields {
+                        user_id,
+                        profile_id: normalize_profile_id(Some(&profile_id)),
+                        name,
+                        anchor_at,
+                        anchor_date,
+                        steps,
+                        active,
+                    },
+                );
+                acc.min_created_at = Some(match acc.min_created_at {
+                    Some(prev) => prev.min(created_at),
+                    None => created_at,
+                });
+                acc.max_updated_at = Some(match acc.max_updated_at {
+                    Some(prev) => prev.max(updated_at),
+                    None => updated_at,
+                });
+            }
+            DomainEvent::PlanDeleted {
+                plan_id,
+                deleted_at,
+            } => {
+                let acc = self.plans.entry(plan_id).or_default();
+                match &acc.deleted_key {
+                    Some(prev) if prev >= &key => {}
+                    _ => acc.deleted_key = Some(key),
+                }
+                acc.max_updated_at = Some(match acc.max_updated_at {
+                    Some(prev) => prev.max(deleted_at),
+                    None => deleted_at,
+                });
+            }
             DomainEvent::Unknown => {}
         }
     }
@@ -740,6 +936,9 @@ impl ProjectionState {
         lww_patch(&mut acc.instructions, key, patch.instructions);
         if let Some(schedule) = patch.schedule {
             lww_set(&mut acc.schedule, key, schedule);
+        }
+        if let Some(timezone_policy) = patch.timezone_policy {
+            lww_set(&mut acc.timezone_policy, key, timezone_policy);
         }
         if let Some(priority) = patch.priority {
             lww_set(&mut acc.priority, key, priority);
@@ -865,6 +1064,10 @@ impl ProjectionState {
             dosage: acc.dosage.as_ref().and_then(|r| r.value.clone()),
             instructions: acc.instructions.as_ref().and_then(|r| r.value.clone()),
             schedule: acc.schedule.as_ref()?.value.clone(),
+            timezone_policy: acc
+                .timezone_policy
+                .as_ref()
+                .map_or(TimezonePolicy::FollowLocalClock, |r| r.value.clone()),
             priority: acc
                 .priority
                 .as_ref()
@@ -1182,6 +1385,72 @@ impl ProjectionState {
         }
         out
     }
+
+    pub fn list_spacing_rules(
+        &self,
+        user_id: &str,
+        profile_id: Option<&str>,
+        include_inactive: bool,
+    ) -> Vec<SpacingRule> {
+        let target_profile = profile_id.map(|p| normalize_profile_id(Some(p)));
+        let mut out: Vec<SpacingRule> = self
+            .spacing_rules
+            .iter()
+            .filter_map(|(id, acc)| acc.project(id, &self.user_remap))
+            .filter(|r| {
+                r.user_id == user_id
+                    && target_profile
+                        .as_ref()
+                        .is_none_or(|pid| &r.profile_id == pid)
+                    && (include_inactive || r.active)
+            })
+            .collect();
+        out.sort_by(|a, b| {
+            a.created_at
+                .cmp(&b.created_at)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        out
+    }
+
+    pub fn get_spacing_rule(&self, id: &str) -> Option<SpacingRule> {
+        self.spacing_rules
+            .get(id)
+            .and_then(|acc| acc.project(id, &self.user_remap))
+    }
+
+    pub fn list_plans(
+        &self,
+        user_id: &str,
+        profile_id: Option<&str>,
+        include_inactive: bool,
+    ) -> Vec<Plan> {
+        let target_profile = profile_id.map(|p| normalize_profile_id(Some(p)));
+        let mut out: Vec<Plan> = self
+            .plans
+            .iter()
+            .filter_map(|(id, acc)| acc.project(id, &self.user_remap))
+            .filter(|p| {
+                p.user_id == user_id
+                    && target_profile
+                        .as_ref()
+                        .is_none_or(|pid| &p.profile_id == pid)
+                    && (include_inactive || p.active)
+            })
+            .collect();
+        out.sort_by(|a, b| {
+            a.anchor_at
+                .cmp(&b.anchor_at)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        out
+    }
+
+    pub fn get_plan(&self, id: &str) -> Option<Plan> {
+        self.plans
+            .get(id)
+            .and_then(|acc| acc.project(id, &self.user_remap))
+    }
 }
 
 #[cfg(test)]
@@ -1209,6 +1478,7 @@ mod tests {
             schedule: ScheduleTimes::Daily {
                 times: vec!["09:00".to_string()],
             },
+            timezone_policy: TimezonePolicy::FollowLocalClock,
             priority: Priority::Normal,
             tags: Vec::new(),
             pills_remaining: supply,

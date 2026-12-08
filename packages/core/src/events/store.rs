@@ -1,6 +1,6 @@
 //! Thread-safe encrypted SQLite WAL event store with HLC clock and CRDT projection.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -8,16 +8,19 @@ use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
 use crate::domain::{
-    DEFAULT_PROFILE_ID, InstanceStatus, Notice, NoticeResolution, Profile, Reminder,
-    ReminderInstance, ReminderKind, WatchedSource, allows_instance_transition,
-    instance_transition_problem, normalize_profile_id,
+    DEFAULT_PROFILE_ID, InstanceStatus, Notice, NoticeResolution, OccurrenceOverride, Plan,
+    PlanStep, PlanStepOffset, Profile, Reminder, ReminderInstance, ReminderKind, SpacingRule,
+    WatchedSource, allows_instance_transition, instance_transition_problem, normalize_profile_id,
+    with_override,
 };
+use crate::plan::{PlanProposal, PlanProposedChange, validate_plan};
 
 use super::EventError;
 use super::crypto::{EVENT_KIND_SEALED_NOTICE_V1, MasterKey, open_envelope};
 use super::hlc::{Hlc, HlcClock};
 use super::model::{
-    DomainEvent, ImportReport, IngestReport, LegacySnapshot, PushAck, WireEvent,
+    DomainEvent, ImportReport, IngestReport, LegacySnapshot, PushAck, ReminderEventPatch,
+    WireEvent,
 };
 use super::projection::ProjectionState;
 
@@ -548,6 +551,7 @@ impl EventStore {
                     dosage: r.dosage.clone(),
                     instructions: r.instructions.clone(),
                     schedule: r.schedule.clone(),
+                    timezone_policy: r.timezone_policy.clone(),
                     priority: r.priority,
                     tags: r.tags.clone(),
                     pills_remaining: None,
@@ -920,6 +924,391 @@ impl EventStore {
     pub fn watched_emails(&self, user_id: &str) -> Result<Vec<String>, EventError> {
         let inner = self.lock_inner()?;
         Ok(inner.projection.watched_emails(user_id))
+    }
+
+    /// Creates or updates a profile-scoped [`SpacingRule`].
+    pub fn upsert_spacing_rule(
+        &self,
+        rule: &SpacingRule,
+        now_ms: i64,
+    ) -> Result<WireEvent, EventError> {
+        let rule_id = rule.id.trim();
+        if rule_id.is_empty() {
+            return Err(EventError::InvalidArgument(
+                "SpacingRule id cannot be empty".to_string(),
+            ));
+        }
+        let user_id = rule.user_id.trim();
+        if user_id.is_empty() {
+            return Err(EventError::InvalidArgument(
+                "SpacingRule user_id cannot be empty".to_string(),
+            ));
+        }
+        let reminder_a_id = rule.reminder_a_id.trim();
+        let reminder_b_id = rule.reminder_b_id.trim();
+        if reminder_a_id.is_empty() || reminder_b_id.is_empty() {
+            return Err(EventError::InvalidArgument(
+                "SpacingRule reminder ids cannot be empty".to_string(),
+            ));
+        }
+        if reminder_a_id == reminder_b_id {
+            return Err(EventError::InvalidArgument(
+                "SpacingRule must connect two distinct Reminders".to_string(),
+            ));
+        }
+        if rule.min_gap_minutes <= 0 {
+            return Err(EventError::InvalidArgument(
+                "SpacingRule min_gap_minutes must be positive".to_string(),
+            ));
+        }
+        let profile_id = normalize_profile_id(Some(&rule.profile_id));
+        let label = rule
+            .label
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+
+        let mut inner = self.lock_inner()?;
+        let StoreInner {
+            conn,
+            master_key,
+            clock,
+            projection,
+        } = &mut *inner;
+
+        for rid in [reminder_a_id, reminder_b_id] {
+            if let Some(rem) = projection.get_reminder(rid)
+                && normalize_profile_id(Some(&rem.profile_id)) != profile_id
+            {
+                return Err(EventError::InvalidArgument(format!(
+                    "Reminder '{rid}' belongs to profile '{}', not '{profile_id}'",
+                    rem.profile_id
+                )));
+            }
+        }
+
+        let event = DomainEvent::SpacingRuleUpserted {
+            rule_id: rule_id.to_string(),
+            user_id: user_id.to_string(),
+            profile_id,
+            reminder_a_id: reminder_a_id.to_string(),
+            reminder_b_id: reminder_b_id.to_string(),
+            min_gap_minutes: rule.min_gap_minutes,
+            label,
+            active: rule.active,
+            created_at: rule.created_at,
+            updated_at: rule.updated_at,
+        };
+
+        let mut next_clock = clock.clone();
+        let event_id = Uuid::new_v4().to_string();
+        let hlc = next_clock.tick(now_ms);
+        let wire = master_key.encrypt_event(&event_id, &hlc, &event)?;
+
+        let tx = conn.transaction()?;
+        insert_event_tx(&tx, &wire, false)?;
+        write_persisted_hlc_mark(&tx, next_clock.last_state())?;
+        tx.commit()?;
+
+        *clock = next_clock;
+        projection.apply(hlc, event_id, event);
+        Ok(wire)
+    }
+
+    pub fn delete_spacing_rule(
+        &self,
+        rule_id: &str,
+        deleted_at: i64,
+        now_ms: i64,
+    ) -> Result<WireEvent, EventError> {
+        let trimmed = rule_id.trim();
+        if trimmed.is_empty() {
+            return Err(EventError::InvalidArgument(
+                "SpacingRule id cannot be empty".to_string(),
+            ));
+        }
+        self.append_local(
+            DomainEvent::SpacingRuleDeleted {
+                rule_id: trimmed.to_string(),
+                deleted_at,
+            },
+            now_ms,
+        )
+    }
+
+    pub fn list_spacing_rules(
+        &self,
+        user_id: &str,
+        profile_id: Option<&str>,
+        include_inactive: bool,
+    ) -> Result<Vec<SpacingRule>, EventError> {
+        let inner = self.lock_inner()?;
+        Ok(inner
+            .projection
+            .list_spacing_rules(user_id, profile_id, include_inactive))
+    }
+
+    pub fn get_spacing_rule(&self, id: &str) -> Result<Option<SpacingRule>, EventError> {
+        let inner = self.lock_inner()?;
+        Ok(inner.projection.get_spacing_rule(id))
+    }
+
+    /// Creates or updates a profile-scoped anchored [`Plan`].
+    ///
+    /// Strictly persists ONLY `PlanUpserted` — never mutates linked Reminders automatically
+    /// (ADR 0024). Use [`crate::plan::plan_proposals`] + [`Self::apply_plan_proposals`] after
+    /// explicit user approval.
+    pub fn upsert_plan(&self, plan: &Plan, now_ms: i64) -> Result<WireEvent, EventError> {
+        validate_plan(plan).map_err(EventError::InvalidArgument)?;
+        let profile_id = normalize_profile_id(Some(&plan.profile_id));
+        let anchor_date = plan.anchor_date.as_deref().map(|d| d.trim().to_string());
+
+        let mut inner = self.lock_inner()?;
+        let StoreInner {
+            conn,
+            master_key,
+            clock,
+            projection,
+        } = &mut *inner;
+
+        for step in &plan.steps {
+            let rid = step.reminder_id.trim();
+            if let Some(rem) = projection.get_reminder(rid)
+                && normalize_profile_id(Some(&rem.profile_id)) != profile_id
+            {
+                return Err(EventError::InvalidArgument(format!(
+                    "Plan step '{}' references Reminder '{rid}' in profile '{}', not '{profile_id}'",
+                    step.id, rem.profile_id
+                )));
+            }
+        }
+
+        let normalized_steps: Vec<PlanStep> = plan
+            .steps
+            .iter()
+            .map(|step| PlanStep {
+                id: step.id.trim().to_string(),
+                reminder_id: step.reminder_id.trim().to_string(),
+                offset: match &step.offset {
+                    PlanStepOffset::MinutesFromAnchor { offset_minutes } => {
+                        PlanStepOffset::MinutesFromAnchor {
+                            offset_minutes: *offset_minutes,
+                        }
+                    }
+                    PlanStepOffset::CivilDayTime { offset_days, time } => {
+                        PlanStepOffset::CivilDayTime {
+                            offset_days: *offset_days,
+                            time: time.trim().to_string(),
+                        }
+                    }
+                },
+                action: step.action,
+                label: step
+                    .label
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+            })
+            .collect();
+
+        let event = DomainEvent::PlanUpserted {
+            plan_id: plan.id.trim().to_string(),
+            user_id: plan.user_id.trim().to_string(),
+            profile_id,
+            name: plan.name.trim().to_string(),
+            anchor_at: plan.anchor_at,
+            anchor_date,
+            steps: normalized_steps,
+            active: plan.active,
+            created_at: plan.created_at,
+            updated_at: plan.updated_at,
+        };
+
+        let mut next_clock = clock.clone();
+        let event_id = Uuid::new_v4().to_string();
+        let hlc = next_clock.tick(now_ms);
+        let wire = master_key.encrypt_event(&event_id, &hlc, &event)?;
+
+        let tx = conn.transaction()?;
+        insert_event_tx(&tx, &wire, false)?;
+        write_persisted_hlc_mark(&tx, next_clock.last_state())?;
+        tx.commit()?;
+
+        *clock = next_clock;
+        projection.apply(hlc, event_id, event);
+        Ok(wire)
+    }
+
+    pub fn delete_plan(
+        &self,
+        plan_id: &str,
+        deleted_at: i64,
+        now_ms: i64,
+    ) -> Result<WireEvent, EventError> {
+        let trimmed = plan_id.trim();
+        if trimmed.is_empty() {
+            return Err(EventError::InvalidArgument(
+                "Plan id cannot be empty".to_string(),
+            ));
+        }
+        self.append_local(
+            DomainEvent::PlanDeleted {
+                plan_id: trimmed.to_string(),
+                deleted_at,
+            },
+            now_ms,
+        )
+    }
+
+    pub fn list_plans(
+        &self,
+        user_id: &str,
+        profile_id: Option<&str>,
+        include_inactive: bool,
+    ) -> Result<Vec<Plan>, EventError> {
+        let inner = self.lock_inner()?;
+        Ok(inner
+            .projection
+            .list_plans(user_id, profile_id, include_inactive))
+    }
+
+    pub fn get_plan(&self, id: &str) -> Result<Option<Plan>, EventError> {
+        let inner = self.lock_inner()?;
+        Ok(inner.projection.get_plan(id))
+    }
+
+    /// Explicitly applies human-approved [`PlanProposal`]s as ordinary `ReminderFieldUpdated`
+    /// events in one atomic SQLite transaction (ADR 0024).
+    ///
+    /// Rejects the entire batch without writing anything if any proposal has a refusal, lacks a
+    /// concrete change, targets a missing/stopped/wrong-profile Reminder, has a malformed
+    /// schedule, or attempts to write an `OccurrenceOverride` onto a Medication (ADR 0013).
+    pub fn apply_plan_proposals(
+        &self,
+        proposals: &[PlanProposal],
+        updated_at: i64,
+        now_ms: i64,
+    ) -> Result<Vec<WireEvent>, EventError> {
+        if proposals.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut inner = self.lock_inner()?;
+        let StoreInner {
+            conn,
+            master_key,
+            clock,
+            projection,
+        } = &mut *inner;
+
+        let mut working_overrides: HashMap<String, Vec<OccurrenceOverride>> = HashMap::new();
+        let mut events: Vec<DomainEvent> = Vec::with_capacity(proposals.len());
+
+        for proposal in proposals {
+            if let Some(refusal) = proposal.refusal {
+                return Err(EventError::InvalidState(format!(
+                    "Cannot apply refused PlanProposal '{}' (reason: {})",
+                    proposal.step_id,
+                    refusal.wire()
+                )));
+            }
+            let Some(change) = &proposal.change else {
+                return Err(EventError::InvalidState(format!(
+                    "PlanProposal '{}' carries no change to apply",
+                    proposal.step_id
+                )));
+            };
+            let reminder = projection
+                .get_reminder(proposal.reminder_id.trim())
+                .ok_or_else(|| {
+                    EventError::NotFound(format!("Reminder not found: {}", proposal.reminder_id))
+                })?;
+            if !reminder.active {
+                return Err(EventError::InvalidState(format!(
+                    "Reminder '{}' is stopped and cannot be updated by a Plan proposal",
+                    reminder.id
+                )));
+            }
+            let expected_profile = normalize_profile_id(Some(&proposal.profile_id));
+            if normalize_profile_id(Some(&reminder.profile_id)) != expected_profile {
+                return Err(EventError::InvalidState(format!(
+                    "Reminder '{}' belongs to profile '{}', not '{expected_profile}'",
+                    reminder.id, reminder.profile_id
+                )));
+            }
+
+            let patch = match change {
+                PlanProposedChange::UpdateSchedule { schedule } => {
+                    if !crate::parser::is_well_formed_schedule(schedule) {
+                        return Err(EventError::InvalidArgument(format!(
+                            "PlanProposal '{}' produced a malformed schedule",
+                            proposal.step_id
+                        )));
+                    }
+                    ReminderEventPatch {
+                        schedule: Some(schedule.clone()),
+                        ..Default::default()
+                    }
+                }
+                PlanProposedChange::AddOverride {
+                    occurrence_override,
+                } => {
+                    if reminder.kind != ReminderKind::Task {
+                        return Err(EventError::InvalidState(format!(
+                            "OccurrenceOverride cannot be applied to Medication '{}'",
+                            reminder.id
+                        )));
+                    }
+                    if occurrence_override.to <= occurrence_override.from {
+                        return Err(EventError::InvalidArgument(format!(
+                            "OccurrenceOverride target must be strictly after source for '{}'",
+                            reminder.id
+                        )));
+                    }
+                    let current = working_overrides
+                        .entry(reminder.id.clone())
+                        .or_insert_with(|| reminder.overrides.clone());
+                    let next = with_override(current, occurrence_override.clone());
+                    *current = next.clone();
+                    ReminderEventPatch {
+                        overrides: Some(next),
+                        ..Default::default()
+                    }
+                }
+            };
+
+            events.push(DomainEvent::ReminderFieldUpdated {
+                reminder_id: reminder.id,
+                patch,
+                updated_at,
+            });
+        }
+
+        let mut next_clock = clock.clone();
+        let mut staged: Vec<(WireEvent, Hlc, DomainEvent)> = Vec::with_capacity(events.len());
+        for event in events {
+            let event_id = Uuid::new_v4().to_string();
+            let hlc = next_clock.tick(now_ms);
+            let wire = master_key.encrypt_event(&event_id, &hlc, &event)?;
+            staged.push((wire, hlc, event));
+        }
+
+        let tx = conn.transaction()?;
+        for (wire, _, _) in &staged {
+            insert_event_tx(&tx, wire, false)?;
+        }
+        write_persisted_hlc_mark(&tx, next_clock.last_state())?;
+        tx.commit()?;
+
+        *clock = next_clock;
+        let mut out = Vec::with_capacity(staged.len());
+        for (wire, hlc, domain_event) in staged {
+            projection.apply(hlc, wire.event_id.clone(), domain_event);
+            out.push(wire);
+        }
+        Ok(out)
     }
 }
 

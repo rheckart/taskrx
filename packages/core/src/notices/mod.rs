@@ -17,7 +17,7 @@ use crate::domain::{
     InstanceStatus, MoveRefusal, Notice, NoticeRule, Reminder, ReminderInstance, ReminderKind,
     move_refusal, normalize_source_value,
 };
-use crate::schedule::next_occurrences;
+use crate::schedule::{effective_zone, next_occurrences};
 use crate::sweep::GRACE_PERIOD_MS;
 use crate::time::{instant_at, local_date};
 
@@ -683,13 +683,15 @@ pub fn proposal_for_reading(
     };
     let date = *date;
     let time = *time;
-    let chosen = source.or_else(|| choose_source(reminder, end_of_day(date, tz), now, instances, tz));
+    let eff_tz = effective_zone(reminder, tz);
+    let chosen =
+        source.or_else(|| choose_source(reminder, end_of_day(date, &eff_tz), now, instances, &eff_tz));
     // The notice's time, else the moment's own, else 09:00.
     let at = time.or_else(|| {
         chosen.map(|c| {
             jiff::Timestamp::from_millisecond(c)
                 .expect("a moment")
-                .to_zoned(tz.clone())
+                .to_zoned(eff_tz.clone())
                 .time()
         })
     });
@@ -702,7 +704,7 @@ pub fn proposal_for_reading(
         at.minute(),
         at.second(),
         at.subsec_nanosecond() / 1_000_000,
-        tz,
+        &eff_tz,
     );
     let refusal = match chosen {
         None => Some(ProposalRefusal::NoOccurrence),

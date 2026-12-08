@@ -6,7 +6,7 @@
 //! jiff's "compatible" disambiguation is the same rule.
 
 use jiff::civil::Date;
-use jiff::tz::TimeZone;
+use jiff::tz::{Offset, TimeZone};
 use jiff::{Span, Timestamp};
 
 /// Midnight to the last millisecond of a local calendar day.
@@ -19,6 +19,51 @@ pub struct LocalDayBounds {
 /// The zone for an IANA name, from the bundled database.
 pub fn zone(name: &str) -> Option<TimeZone> {
     TimeZone::get(name).ok()
+}
+
+fn parse_fixed_offset(s: &str) -> Option<Offset> {
+    let (sign, rest) = if let Some(rest) = s.strip_prefix('+') {
+        (1i32, rest)
+    } else {
+        (-1i32, s.strip_prefix('-')?)
+    };
+    let (h, m, sec): (i32, i32, i32) = match rest.split(':').collect::<Vec<_>>().as_slice() {
+        [hh] if hh.len() == 2 => (hh.parse().ok()?, 0, 0),
+        [hhmm] if hhmm.len() == 4 => (hhmm[..2].parse().ok()?, hhmm[2..].parse().ok()?, 0),
+        [hh, mm] if hh.len() == 2 && mm.len() == 2 => (hh.parse().ok()?, mm.parse().ok()?, 0),
+        [hh, mm, ss] if hh.len() == 2 && mm.len() == 2 && ss.len() == 2 => {
+            (hh.parse().ok()?, mm.parse().ok()?, ss.parse().ok()?)
+        }
+        _ => return None,
+    };
+    if h > 18 || m > 59 || sec > 59 {
+        return None;
+    }
+    Offset::from_seconds(sign * (h * 3600 + m * 60 + sec)).ok()
+}
+
+/// Resolves an IANA timezone name (`"America/New_York"`), UTC alias (`"UTC"`, `"GMT"`, `"Z"`),
+/// or fixed offset (`"+05:30"`, `"UTC-04:00"`). Returns `None` if unrecognized or empty.
+pub fn resolve_zone(zone_id: &str) -> Option<TimeZone> {
+    let raw = zone_id.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if matches!(raw, "Z" | "UTC" | "UT" | "GMT") {
+        return Some(TimeZone::UTC);
+    }
+    if let Ok(tz) = TimeZone::get(raw) {
+        return Some(tz);
+    }
+    let trimmed = raw
+        .strip_prefix("UTC")
+        .or_else(|| raw.strip_prefix("GMT"))
+        .or_else(|| raw.strip_prefix("UT"))
+        .unwrap_or(raw);
+    if trimmed.is_empty() {
+        return Some(TimeZone::UTC);
+    }
+    parse_fixed_offset(trimmed).map(TimeZone::fixed)
 }
 
 /// The local date holding the instant `ms`.

@@ -34,6 +34,103 @@ pub struct Profile {
     pub updated_at: i64,
 }
 
+/// How a Reminder resolves calendar-based schedule times across timezone changes (ADR 0024).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, uniffi::Enum)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum TimezonePolicy {
+    /// Resolve wall-clock times in the device's current local timezone (default).
+    #[default]
+    FollowLocalClock,
+    /// Pin wall-clock times to a fixed IANA timezone (e.g., `"America/New_York"`), observing that
+    /// zone's civil calendar and DST rules regardless of travel.
+    FixedZone {
+        #[serde(rename = "zoneId")]
+        zone_id: String,
+    },
+}
+
+/// A user-declared minimum time separation between two Reminders in one Profile (ADR 0024).
+///
+/// Strictly user-declared gap arithmetic — carries no clinical adjudication or safety verdict.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
+pub struct SpacingRule {
+    pub id: String,
+    pub user_id: String,
+    #[serde(default = "default_profile_id")]
+    pub profile_id: String,
+    pub reminder_a_id: String,
+    pub reminder_b_id: String,
+    pub min_gap_minutes: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub active: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// How a [`PlanStep`] computes its proposed target time from a [`Plan`]'s anchor `T0` (ADR 0024).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum PlanStepOffset {
+    /// Elapsed offset in minutes from `Plan.anchor_at` (negative = before T0, positive = after T0).
+    MinutesFromAnchor {
+        #[serde(rename = "offsetMinutes")]
+        offset_minutes: i64,
+    },
+    /// Civil calendar day offset from `Plan`'s anchor date at a wall-clock `"HH:MM"` time.
+    CivilDayTime {
+        #[serde(rename = "offsetDays")]
+        offset_days: i32,
+        time: String,
+    },
+}
+
+/// How explicitly approving a [`PlanStep`]'s proposal updates its linked Reminder (ADR 0024).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "camelCase")]
+pub enum PlanStepAction {
+    /// Update the Reminder's concrete Schedule (e.g. `Once`, `Phased`, `Cycle`, `Interval`, `Daily`).
+    #[default]
+    UpdateSchedule,
+    /// Write an `OccurrenceOverride` (ADR 0013) on one occurrence (tasks only; respects `move_refusal`).
+    OverrideOccurrence,
+}
+
+/// One step in an anchored [`Plan`] tying a Reminder to an offset from `T0` (ADR 0024).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanStep {
+    pub id: String,
+    pub reminder_id: String,
+    pub offset: PlanStepOffset,
+    #[serde(default)]
+    pub action: PlanStepAction,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+/// A named, profile-scoped anchor moment `T0` coordinating multiple Reminders via human-approved
+/// proposals (ADR 0024). Never mutates Reminders automatically and is never consulted by
+/// `next_occurrences`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
+pub struct Plan {
+    pub id: String,
+    pub user_id: String,
+    #[serde(default = "default_profile_id")]
+    pub profile_id: String,
+    pub name: String,
+    pub anchor_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_date: Option<String>,
+    #[serde(default)]
+    pub steps: Vec<PlanStep>,
+    pub active: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct Reminder {
@@ -48,6 +145,8 @@ pub struct Reminder {
     #[serde(default)]
     pub instructions: Option<String>,
     pub schedule: ScheduleTimes,
+    #[serde(default)]
+    pub timezone_policy: TimezonePolicy,
     pub priority: Priority,
     #[serde(default)]
     pub tags: Vec<String>,

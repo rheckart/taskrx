@@ -65,6 +65,7 @@ fn sample_med_event(reminder_id: &str, user_id: &str, pills: Option<f64>) -> Dom
         schedule: ScheduleTimes::Daily {
             times: vec!["08:00".to_string()],
         },
+        timezone_policy: taskrx_core::domain::TimezonePolicy::FollowLocalClock,
         priority: Priority::High,
         tags: vec!["diabetes".to_string()],
         pills_remaining: pills,
@@ -257,6 +258,7 @@ fn lattice_causal_reopen_skew_immunity_and_pn_counter() {
                 schedule: ScheduleTimes::Daily {
                     times: vec!["08:00".to_string()],
                 },
+                timezone_policy: taskrx_core::domain::TimezonePolicy::FollowLocalClock,
                 priority: Priority::Normal,
                 tags: vec![],
                 pills_remaining: Some(30.0),
@@ -614,6 +616,7 @@ fn legacy_import_zero_data_loss_idempotency_and_sqlite_wal_reopen() {
         schedule: ScheduleTimes::Daily {
             times: vec!["21:00".to_string()],
         },
+        timezone_policy: taskrx_core::domain::TimezonePolicy::FollowLocalClock,
         priority: Priority::High,
         tags: vec!["lipid".to_string()],
         pills_remaining: Some(25.0),
@@ -646,6 +649,7 @@ fn legacy_import_zero_data_loss_idempotency_and_sqlite_wal_reopen() {
             days_of_week: vec![1, 4],
             times: vec!["09:00".to_string()],
         },
+        timezone_policy: taskrx_core::domain::TimezonePolicy::FollowLocalClock,
         priority: Priority::Normal,
         tags: vec!["home".to_string()],
         pills_remaining: None,
@@ -941,6 +945,7 @@ fn convergence_1000_trials_three_replicas_skew_shuffle_duplicates() {
                     schedule: ScheduleTimes::Daily {
                         times: vec!["12:00".to_string()],
                     },
+                    timezone_policy: taskrx_core::domain::TimezonePolicy::FollowLocalClock,
                     priority: Priority::Normal,
                     tags: vec![],
                     pills_remaining: None,
@@ -1512,6 +1517,7 @@ fn variable_units_consumed_pn_counter_backward_compat_and_reanchoring() {
                 schedule: ScheduleTimes::Daily {
                     times: vec!["09:00".into()],
                 },
+                timezone_policy: taskrx_core::domain::TimezonePolicy::FollowLocalClock,
                 priority: Priority::Normal,
                 tags: vec![],
                 pills_remaining: Some(20.0),
@@ -1890,6 +1896,7 @@ fn cycle_and_phased_e2ee_roundtrip_legacy_import_and_wal_reopen() {
             dosage: Some("10mg".into()),
             instructions: None,
             schedule: cycle_sched.clone(),
+            timezone_policy: taskrx_core::domain::TimezonePolicy::FollowLocalClock,
             priority: Priority::Normal,
             tags: vec![],
             pills_remaining: Some(30.0),
@@ -1917,6 +1924,7 @@ fn cycle_and_phased_e2ee_roundtrip_legacy_import_and_wal_reopen() {
             schedule: ScheduleTimes::Daily {
                 times: vec!["09:00".into()],
             },
+            timezone_policy: taskrx_core::domain::TimezonePolicy::FollowLocalClock,
             priority: Priority::Normal,
             tags: vec![],
             pills_remaining: Some(25.0),
@@ -2264,6 +2272,7 @@ fn multi_profile_events_crdt_adoption_and_zero_migration() {
                 schedule: ScheduleTimes::Daily {
                     times: vec!["09:00".into()],
                 },
+                timezone_policy: taskrx_core::domain::TimezonePolicy::FollowLocalClock,
                 priority: Priority::Normal,
                 tags: vec![],
                 pills_remaining: Some(30.0),
@@ -2443,6 +2452,7 @@ fn multi_profile_events_crdt_adoption_and_zero_migration() {
                     schedule: ScheduleTimes::Daily {
                         times: vec!["08:00".into()],
                     },
+                    timezone_policy: taskrx_core::domain::TimezonePolicy::FollowLocalClock,
                     priority: Priority::Normal,
                     tags: vec![],
                     pills_remaining: Some(14.0),

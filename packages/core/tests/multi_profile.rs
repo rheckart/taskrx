@@ -68,6 +68,7 @@ fn med_for(
         schedule: ScheduleTimes::Daily {
             times: times.iter().map(|s| (*s).into()).collect(),
         },
+        timezone_policy: taskrx_core::domain::TimezonePolicy::FollowLocalClock,
         priority: Priority::Normal,
         tags: vec![],
         pills_remaining,
@@ -95,6 +96,7 @@ fn task_for(id: &str, profile_id: &str, name: &str, time: &str) -> Reminder {
         schedule: ScheduleTimes::Daily {
             times: vec![time.into()],
         },
+        timezone_policy: taskrx_core::domain::TimezonePolicy::FollowLocalClock,
         priority: Priority::Normal,
         tags: vec![],
         pills_remaining: None,
@@ -276,10 +278,12 @@ fn batch_slots_isolate_by_profile_id_and_scheduled_time() {
             .map(|BatchSlot {
                      profile_id,
                      scheduled_time,
+                     batch_group,
                      rows,
                  }| FfiBatchSlot {
                 profile_id,
                 scheduled_time,
+                batch_group,
                 rows,
             })
             .collect::<Vec<_>>()
@@ -493,6 +497,7 @@ fn horizon_is_device_global_and_notifications_prefix_only_when_multiple_active_p
             min_gap_minutes: 240,
             max_per_24h: None,
         },
+        timezone_policy: taskrx_core::domain::TimezonePolicy::FollowLocalClock,
         priority: Priority::Normal,
         tags: vec![],
         pills_remaining: None,
