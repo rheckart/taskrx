@@ -26,16 +26,17 @@ pub struct RefillReconciliation {
 pub fn reconcile_refills<F: FnMut() -> String>(
     mut input: ReconcileRefillsInput<'_, F>,
 ) -> RefillReconciliation {
-    let mut standing_by_name: HashMap<String, Reminder> = HashMap::new();
+    let mut standing_by_name: HashMap<(String, String), Reminder> = HashMap::new();
     for task in input.standing {
-        standing_by_name.insert(task.name.clone(), task.clone());
+        standing_by_name.insert((task.profile_id.clone(), task.name.clone()), task.clone());
     }
     let mut raise = Vec::new();
     let mut retire = Vec::new();
 
     for medication in input.medications {
         let name = refill_reminder_name(medication);
-        let already_standing = standing_by_name.get(&name).cloned();
+        let key = (medication.profile_id.clone(), name);
+        let already_standing = standing_by_name.get(&key).cloned();
         let options = PlanRefillOptions {
             refill_reminder_id: (input.mint_id)(),
             now: input.now,
@@ -48,7 +49,7 @@ pub fn reconcile_refills<F: FnMut() -> String>(
                 continue;
             }
             raise.push(refill_reminder.clone());
-            standing_by_name.insert(name, refill_reminder);
+            standing_by_name.insert(key, refill_reminder);
             continue;
         }
 
@@ -63,7 +64,7 @@ pub fn reconcile_refills<F: FnMut() -> String>(
         );
         if withdrawable {
             retire.push(standing_task);
-            standing_by_name.remove(&name);
+            standing_by_name.remove(&key);
         }
     }
 

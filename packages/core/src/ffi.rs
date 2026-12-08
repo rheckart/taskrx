@@ -16,10 +16,10 @@ use crate::batch::{BatchAction, BatchText, MIN_BATCH_SIZE};
 use crate::catchup::{CATCH_UP_WINDOW_MS, CatchUpDay};
 use crate::domain::instance_id::INSTANCE_ID_NAMESPACE;
 use crate::domain::{
-    DAYS_OF_MONTH, InstanceAction, InstanceStatus, MAX_MOMENT_MS, MoveRefusal, Notice,
-    NoticeResolution, NoticeRule, NotificationType, OccurrenceOverride, PauseWindow, Priority,
-    Reminder, ReminderAction, ReminderInstance, ReminderKind, ReminderPhase, ScheduleTimes,
-    SourceKind, WatchedSource,
+    DAYS_OF_MONTH, DEFAULT_PROFILE_NAME, InstanceAction, InstanceStatus, MAX_MOMENT_MS,
+    MoveRefusal, Notice, NoticeResolution, NoticeRule, NotificationType, OccurrenceOverride,
+    PauseWindow, Priority, Profile, Reminder, ReminderAction, ReminderInstance, ReminderKind,
+    ReminderPhase, ScheduleTimes, SourceKind, WatchedSource,
 };
 use crate::events::store::AnswerOccurrenceInput;
 use crate::events::{
@@ -110,6 +110,13 @@ pub struct FfiOccurrenceKey {
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct FfiTimelineSlot {
+    pub scheduled_time: i64,
+    pub rows: Vec<TimelineRow>,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FfiBatchSlot {
+    pub profile_id: String,
     pub scheduled_time: i64,
     pub rows: Vec<TimelineRow>,
 }
@@ -284,6 +291,21 @@ fn keys_set(keys: Vec<FfiOccurrenceKey>) -> HashSet<(String, i64)> {
 }
 
 // ---- domain ---------------------------------------------------------------------------------
+
+#[uniffi::export]
+pub fn default_profile_id() -> String {
+    crate::domain::default_profile_id()
+}
+
+#[uniffi::export]
+pub fn default_profile_name() -> String {
+    DEFAULT_PROFILE_NAME.to_string()
+}
+
+#[uniffi::export]
+pub fn normalize_profile_id(raw: Option<String>) -> String {
+    crate::domain::normalize_profile_id(raw.as_deref())
+}
 
 #[uniffi::export]
 pub fn instance_id_namespace() -> String {
@@ -642,6 +664,26 @@ pub fn compute_adherence(
     ))
 }
 
+#[uniffi::export]
+pub fn compute_adherence_for_profile(
+    reminders: Vec<Reminder>,
+    instances: Vec<ReminderInstance>,
+    profile_id: String,
+    from_ms: i64,
+    to_ms: i64,
+    zone_id: String,
+) -> Result<AdherenceStats, TaskRxCoreError> {
+    let tz = resolve_tz(&zone_id)?;
+    Ok(crate::adherence::compute_adherence_for_profile(
+        &reminders,
+        &instances,
+        &profile_id,
+        from_ms,
+        to_ms,
+        &tz,
+    ))
+}
+
 // ---- asneeded -------------------------------------------------------------------------------
 
 #[uniffi::export]
@@ -716,12 +758,13 @@ pub fn batch_action_from_wire(wire: Option<String>) -> Option<BatchAction> {
 }
 
 #[uniffi::export]
-pub fn batch_slots(rows: Vec<TimelineRow>) -> Vec<FfiTimelineSlot> {
+pub fn batch_slots(rows: Vec<TimelineRow>) -> Vec<FfiBatchSlot> {
     crate::batch::batch_slots(&rows)
         .into_iter()
-        .map(|(scheduled_time, rows)| FfiTimelineSlot {
-            scheduled_time,
-            rows,
+        .map(|slot| FfiBatchSlot {
+            profile_id: slot.profile_id,
+            scheduled_time: slot.scheduled_time,
+            rows: slot.rows,
         })
         .collect()
 }
@@ -732,8 +775,18 @@ pub fn batch_notification_id(scheduled_time: i64) -> String {
 }
 
 #[uniffi::export]
+pub fn batch_notification_id_for_profile(profile_id: String, scheduled_time: i64) -> String {
+    crate::batch::batch_notification_id_for_profile(&profile_id, scheduled_time)
+}
+
+#[uniffi::export]
 pub fn batch_text(names: Vec<String>) -> BatchText {
     crate::batch::batch_text(&names)
+}
+
+#[uniffi::export]
+pub fn batch_text_for_profile(names: Vec<String>, profile_name: Option<String>) -> BatchText {
+    crate::batch::batch_text_for_profile(&names, profile_name.as_deref())
 }
 
 // ---- catchup --------------------------------------------------------------------------------
@@ -1161,6 +1214,28 @@ pub fn snooze_spec(
 }
 
 #[uniffi::export]
+pub fn format_profile_title(title: String, profile_name: Option<String>) -> String {
+    crate::notifications::format_profile_title(&title, profile_name.as_deref())
+}
+
+#[uniffi::export]
+pub fn snooze_spec_for_profiles(
+    reminder: Reminder,
+    profiles: Vec<Profile>,
+    scheduled_time: i64,
+    snooze_until: i64,
+    now: i64,
+) -> NotificationSpec {
+    crate::notifications::snooze_spec_for_profiles(
+        &reminder,
+        &profiles,
+        scheduled_time,
+        snooze_until,
+        now,
+    )
+}
+
+#[uniffi::export]
 pub fn desired_notifications(
     reminders: Vec<Reminder>,
     now: i64,
@@ -1172,6 +1247,22 @@ pub fn desired_notifications(
     let set = keys_set(answered);
     Ok(crate::notifications::desired_notifications(
         &reminders, now, &tz, &set, &takings,
+    ))
+}
+
+#[uniffi::export]
+pub fn desired_notifications_for_profiles(
+    reminders: Vec<Reminder>,
+    profiles: Vec<Profile>,
+    now: i64,
+    zone_id: String,
+    answered: Vec<FfiOccurrenceKey>,
+    takings: HashMap<String, Vec<i64>>,
+) -> Result<Vec<NotificationSpec>, TaskRxCoreError> {
+    let tz = resolve_tz(&zone_id)?;
+    let set = keys_set(answered);
+    Ok(crate::notifications::desired_notifications_for_profiles(
+        &reminders, &profiles, now, &tz, &set, &takings,
     ))
 }
 
@@ -2063,6 +2154,7 @@ impl FfiEventStore {
                 DomainEvent::ReminderCreated {
                     reminder_id: reminder.id,
                     user_id: reminder.user_id,
+                    profile_id: crate::domain::normalize_profile_id(Some(&reminder.profile_id)),
                     kind: reminder.kind,
                     name: reminder.name,
                     rxcui,
@@ -2385,6 +2477,51 @@ impl FfiEventStore {
             .map_err(event_err_to_ffi)
     }
 
+    pub fn upsert_profile(
+        &self,
+        profile: Profile,
+        now_ms: i64,
+    ) -> Result<String, TaskRxCoreError> {
+        let wire = self
+            .inner
+            .upsert_profile(&profile, now_ms)
+            .map_err(event_err_to_ffi)?;
+        Ok(wire.event_id)
+    }
+
+    pub fn archive_profile(
+        &self,
+        profile_id: String,
+        archived_at: i64,
+        now_ms: i64,
+    ) -> Result<String, TaskRxCoreError> {
+        let wire = self
+            .inner
+            .archive_profile(&profile_id, archived_at, now_ms)
+            .map_err(event_err_to_ffi)?;
+        Ok(wire.event_id)
+    }
+
+    pub fn list_profiles(
+        &self,
+        user_id: String,
+        include_archived: bool,
+    ) -> Result<Vec<Profile>, TaskRxCoreError> {
+        self.inner
+            .list_profiles(&user_id, include_archived)
+            .map_err(event_err_to_ffi)
+    }
+
+    pub fn get_profile(
+        &self,
+        user_id: String,
+        profile_id: String,
+    ) -> Result<Option<Profile>, TaskRxCoreError> {
+        self.inner
+            .get_profile(&user_id, &profile_id)
+            .map_err(event_err_to_ffi)
+    }
+
     pub fn list_reminders(
         &self,
         user_id: String,
@@ -2393,6 +2530,18 @@ impl FfiEventStore {
     ) -> Result<Vec<Reminder>, TaskRxCoreError> {
         self.inner
             .list_reminders(&user_id, kind, include_inactive)
+            .map_err(event_err_to_ffi)
+    }
+
+    pub fn list_reminders_for_profile(
+        &self,
+        user_id: String,
+        profile_id: Option<String>,
+        kind: Option<ReminderKind>,
+        include_inactive: bool,
+    ) -> Result<Vec<Reminder>, TaskRxCoreError> {
+        self.inner
+            .list_reminders_for_profile(&user_id, profile_id.as_deref(), kind, include_inactive)
             .map_err(event_err_to_ffi)
     }
 

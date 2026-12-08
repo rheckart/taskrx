@@ -1,9 +1,16 @@
 //! Several doses due at one moment, answered together. Kotlin: `core/batch/Batch.kt`.
 
-use crate::domain::{ReminderKind, is_answerable};
+use crate::domain::{DEFAULT_PROFILE_ID, ReminderKind, is_answerable, normalize_profile_id};
 use crate::timeline::TimelineRow;
 
 pub const MIN_BATCH_SIZE: usize = 2;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BatchSlot {
+    pub profile_id: String,
+    pub scheduled_time: i64,
+    pub rows: Vec<TimelineRow>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum BatchAction {
@@ -28,25 +35,41 @@ impl BatchAction {
     }
 }
 
-/// The open medication rows grouped by moment, keeping only moments with at least two, in the
-/// order each moment first appears.
-pub fn batch_slots(rows: &[TimelineRow]) -> Vec<(i64, Vec<TimelineRow>)> {
-    let mut slots: Vec<(i64, Vec<TimelineRow>)> = Vec::new();
+/// The open medication rows grouped by `(profile_id, scheduled_time)`, keeping only groups with
+/// at least two doses, in the order each `(profile_id, moment)` first appears.
+pub fn batch_slots(rows: &[TimelineRow]) -> Vec<BatchSlot> {
+    let mut slots: Vec<BatchSlot> = Vec::new();
     for row in rows
         .iter()
         .filter(|r| r.kind == ReminderKind::Medication && is_answerable(r.status))
     {
-        match slots.iter_mut().find(|(t, _)| *t == row.scheduled_time) {
-            Some((_, slot)) => slot.push(row.clone()),
-            None => slots.push((row.scheduled_time, vec![row.clone()])),
+        match slots.iter_mut().find(|s| {
+            s.profile_id.as_str() == row.profile_id.as_str()
+                && s.scheduled_time == row.scheduled_time
+        }) {
+            Some(slot) => slot.rows.push(row.clone()),
+            None => slots.push(BatchSlot {
+                profile_id: row.profile_id.clone(),
+                scheduled_time: row.scheduled_time,
+                rows: vec![row.clone()],
+            }),
         }
     }
-    slots.retain(|(_, slot)| slot.len() >= MIN_BATCH_SIZE);
+    slots.retain(|slot| slot.rows.len() >= MIN_BATCH_SIZE);
     slots
 }
 
 pub fn batch_notification_id(scheduled_time: i64) -> String {
     format!("batch-{scheduled_time}")
+}
+
+pub fn batch_notification_id_for_profile(profile_id: &str, scheduled_time: i64) -> String {
+    let normalized = normalize_profile_id(Some(profile_id));
+    if normalized == DEFAULT_PROFILE_ID {
+        batch_notification_id(scheduled_time)
+    } else {
+        format!("batch-{normalized}-{scheduled_time}")
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -62,5 +85,17 @@ pub fn batch_text(names: &[String]) -> BatchText {
     BatchText {
         title: format!("{} doses due", names.len()),
         body: sorted.join(", "),
+    }
+}
+
+/// Batch notification text, optionally prefixed with `"[<profile_name>] "` for multi-profile views.
+pub fn batch_text_for_profile(names: &[String], profile_name: Option<&str>) -> BatchText {
+    let base = batch_text(names);
+    match profile_name.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(name) => BatchText {
+            title: format!("[{name}] {}", base.title),
+            body: base.body,
+        },
+        None => base,
     }
 }

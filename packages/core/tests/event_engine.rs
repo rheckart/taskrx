@@ -4,8 +4,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use taskrx_core::domain::{
     InstanceStatus, Notice, NoticeResolution, NoticeRule, OccurrenceOverride, PauseWindow,
-    Priority, Reminder, ReminderInstance, ReminderKind, ScheduleTimes, SourceKind, WatchedSource,
-    instance_id_for,
+    Priority, Profile, Reminder, ReminderInstance, ReminderKind, ScheduleTimes, SourceKind,
+    WatchedSource, default_profile_id, instance_id_for,
 };
 use taskrx_core::events::crypto::{
     EVENT_KIND_SEALED_NOTICE_V1, MasterKey, generate_recovery_key, mailbox_pubkey_for_recovery_key,
@@ -56,6 +56,7 @@ fn sample_med_event(reminder_id: &str, user_id: &str, pills: Option<f64>) -> Dom
     DomainEvent::ReminderCreated {
         reminder_id: reminder_id.to_string(),
         user_id: user_id.to_string(),
+        profile_id: default_profile_id(),
         kind: ReminderKind::Medication,
         name: "Metformin".to_string(),
         rxcui: Some("6809".to_string()),
@@ -247,6 +248,7 @@ fn lattice_causal_reopen_skew_immunity_and_pn_counter() {
             DomainEvent::ReminderCreated {
                 reminder_id: "med-1".to_string(),
                 user_id: "u1".to_string(),
+                profile_id: default_profile_id(),
                 kind: ReminderKind::Medication,
                 name: "Lisinopril".to_string(),
                 rxcui: Some("29046".to_string()),
@@ -604,6 +606,7 @@ fn legacy_import_zero_data_loss_idempotency_and_sqlite_wal_reopen() {
     let med = Reminder {
         id: "rem-med-1".to_string(),
         user_id: "local-user".to_string(),
+        profile_id: default_profile_id(),
         kind: ReminderKind::Medication,
         name: "Atorvastatin".to_string(),
         dosage: Some("20mg".to_string()),
@@ -634,6 +637,7 @@ fn legacy_import_zero_data_loss_idempotency_and_sqlite_wal_reopen() {
     let task = Reminder {
         id: "rem-task-1".to_string(),
         user_id: "local-user".to_string(),
+        profile_id: default_profile_id(),
         kind: ReminderKind::Task,
         name: "Pay water bill".to_string(),
         dosage: None,
@@ -928,6 +932,7 @@ fn convergence_1000_trials_three_replicas_skew_shuffle_duplicates() {
                 DomainEvent::ReminderCreated {
                     reminder_id: task_id.clone(),
                     user_id: "local".to_string(),
+                    profile_id: default_profile_id(),
                     kind: ReminderKind::Task,
                     name: "Walk".to_string(),
                     rxcui: None,
@@ -1498,6 +1503,7 @@ fn variable_units_consumed_pn_counter_backward_compat_and_reanchoring() {
             DomainEvent::ReminderCreated {
                 reminder_id: "med-v".into(),
                 user_id: "u1".into(),
+                profile_id: default_profile_id(),
                 kind: ReminderKind::Medication,
                 name: "Prednisone".into(),
                 rxcui: None,
@@ -1877,6 +1883,7 @@ fn cycle_and_phased_e2ee_roundtrip_legacy_import_and_wal_reopen() {
         let cycle_created = DomainEvent::ReminderCreated {
             reminder_id: "rem-cycle".into(),
             user_id: "u1".into(),
+            profile_id: default_profile_id(),
             kind: ReminderKind::Medication,
             name: "CycleMed".into(),
             rxcui: None,
@@ -1901,6 +1908,7 @@ fn cycle_and_phased_e2ee_roundtrip_legacy_import_and_wal_reopen() {
         let phased_created = DomainEvent::ReminderCreated {
             reminder_id: "rem-phased".into(),
             user_id: "u1".into(),
+            profile_id: default_profile_id(),
             kind: ReminderKind::Medication,
             name: "Prednisone".into(),
             rxcui: None,
@@ -2048,4 +2056,439 @@ fn cycle_and_phased_e2ee_roundtrip_legacy_import_and_wal_reopen() {
     let _ = std::fs::remove_file(&tmp);
     let _ = std::fs::remove_file(format!("{}-wal", tmp.display()));
     let _ = std::fs::remove_file(format!("{}-shm", tmp.display()));
+}
+
+#[test]
+fn multi_profile_events_crdt_adoption_and_zero_migration() {
+    use taskrx_core::domain::{DEFAULT_PROFILE_ID, DEFAULT_PROFILE_NAME, normalize_profile_id};
+    use taskrx_core::events::EventError;
+    use taskrx_core::ffi::{FfiEventStore, TaskRxCoreError};
+
+    let key = MasterKey::generate();
+    let store_a = EventStore::open_in_memory(key.clone(), "dev-a").unwrap();
+    let store_b = EventStore::open_in_memory(key.clone(), "dev-b").unwrap();
+
+    // 1. Default synthesized "self" profile ("Me") when no ProfileUpserted exists
+    let initial = store_a.list_profiles("local-u", false).unwrap();
+    assert_eq!(
+        initial,
+        vec![Profile {
+            id: DEFAULT_PROFILE_ID.to_string(),
+            user_id: "local-u".to_string(),
+            name: DEFAULT_PROFILE_NAME.to_string(),
+            active: true,
+            created_at: 0,
+            updated_at: 0,
+        }]
+    );
+    assert_eq!(
+        store_a.get_profile("local-u", "self").unwrap(),
+        Some(initial[0].clone())
+    );
+    assert_eq!(store_a.get_profile("local-u", "").unwrap(), None);
+
+    // 2. Zero-migration: legacy ReminderCreated JSON without `profileId` & LegacyReminder without `profileId`
+    let pre_p3_event_json = r#"{
+        "type": "reminderCreated",
+        "reminderId": "rem-pre-p3",
+        "userId": "local-u",
+        "kind": "medication",
+        "name": "Aspirin",
+        "schedule": {"type": "daily", "times": ["08:00"]},
+        "priority": "normal",
+        "createdAt": 1000,
+        "updatedAt": 1000
+    }"#;
+    let parsed_ev: DomainEvent = serde_json::from_str(pre_p3_event_json).unwrap();
+    let w_pre = store_a.append_local(parsed_ev, 1_000).unwrap();
+    assert_eq!(
+        store_a.get_reminder("rem-pre-p3").unwrap().unwrap().profile_id,
+        "self"
+    );
+
+    let legacy_snap: LegacySnapshot = serde_json::from_str(
+        r#"{
+            "reminders": [{
+                "id": "rem-legacy-no-prof",
+                "userId": "local-u",
+                "kind": "task",
+                "name": "Legacy Task",
+                "schedule": {"type": "none"},
+                "priority": "normal",
+                "createdAt": 1100,
+                "updatedAt": 1100
+            }]
+        }"#,
+    )
+    .unwrap();
+    store_a.import_legacy_snapshot(&legacy_snap, 1_100).unwrap();
+    assert_eq!(
+        store_a
+            .get_reminder("rem-legacy-no-prof")
+            .unwrap()
+            .unwrap()
+            .profile_id,
+        "self"
+    );
+
+    // 3. Profile validation: reject empty id/name & archiving "self"
+    assert!(matches!(
+        store_a.upsert_profile(
+            &Profile {
+                id: "   ".into(),
+                user_id: "local-u".into(),
+                name: "Mom".into(),
+                active: true,
+                created_at: 2_000,
+                updated_at: 2_000,
+            },
+            2_000,
+        ),
+        Err(EventError::InvalidArgument(_))
+    ));
+    assert!(matches!(
+        store_a.upsert_profile(
+            &Profile {
+                id: "mom".into(),
+                user_id: "local-u".into(),
+                name: "  \t ".into(),
+                active: true,
+                created_at: 2_000,
+                updated_at: 2_000,
+            },
+            2_000,
+        ),
+        Err(EventError::InvalidArgument(_))
+    ));
+    assert!(matches!(
+        store_a.archive_profile("self", 2_000, 2_000),
+        Err(EventError::InvalidState(_))
+    ));
+
+    // 4. Upsert profiles + rename self + archive + re-upsert + out-of-order CRDT convergence
+    let w_self = store_a
+        .upsert_profile(
+            &Profile {
+                id: "self".into(),
+                user_id: "local-u".into(),
+                name: "Alex".into(),
+                active: true,
+                created_at: 2_000,
+                updated_at: 2_000,
+            },
+            2_000,
+        )
+        .unwrap();
+    let w_zoe = store_a
+        .upsert_profile(
+            &Profile {
+                id: "zoe".into(),
+                user_id: "local-u".into(),
+                name: "zoe".into(),
+                active: true,
+                created_at: 2_100,
+                updated_at: 2_100,
+            },
+            2_100,
+        )
+        .unwrap();
+    let w_mom = store_a
+        .upsert_profile(
+            &Profile {
+                id: "mom".into(),
+                user_id: "local-u".into(),
+                name: "Mom".into(),
+                active: true,
+                created_at: 2_200,
+                updated_at: 2_200,
+            },
+            2_200,
+        )
+        .unwrap();
+    let w_mom_arch = store_a.archive_profile("mom", 2_300, 2_300).unwrap();
+
+    // Ordering: "self" first, then case-insensitive (name.to_lowercase(), id)
+    let active_a = store_a.list_profiles("local-u", false).unwrap();
+    assert_eq!(
+        active_a.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+        vec!["self", "zoe"]
+    );
+    let all_a = store_a.list_profiles("local-u", true).unwrap();
+    assert_eq!(
+        all_a.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+        vec!["self", "mom", "zoe"]
+    );
+    assert!(!all_a[1].active);
+
+    // Rogue remote ProfileArchived("self") cannot archive or deactivate "self"
+    let rogue_self_arch = store_b
+        .append_local(
+            DomainEvent::ProfileArchived {
+                profile_id: "self".into(),
+                archived_at: 9_000,
+            },
+            9_000,
+        )
+        .unwrap();
+
+    // Deliver to store_b in reverse order (archive BEFORE upsert!)
+    let mut rev_wires = vec![
+        w_mom_arch.clone(),
+        w_mom.clone(),
+        w_zoe.clone(),
+        w_self.clone(),
+        w_pre,
+    ];
+    rev_wires.reverse();
+    store_b.ingest_remote(&rev_wires).unwrap();
+    store_a.ingest_remote(&[rogue_self_arch]).unwrap();
+
+    assert_eq!(
+        store_a.list_profiles("local-u", true).unwrap(),
+        store_b.list_profiles("local-u", true).unwrap()
+    );
+    assert!(store_b.get_profile("local-u", "self").unwrap().unwrap().active);
+
+    // Create reminders for "mom" and "zoe", then adopt local user -> cloud user
+    let w_mom_med = store_a
+        .append_local(
+            DomainEvent::ReminderCreated {
+                reminder_id: "rem-mom".into(),
+                user_id: "local-u".into(),
+                profile_id: " mom ".into(),
+                kind: ReminderKind::Medication,
+                name: "Lisinopril".into(),
+                rxcui: None,
+                dosage: None,
+                instructions: None,
+                schedule: ScheduleTimes::Daily {
+                    times: vec!["09:00".into()],
+                },
+                priority: Priority::Normal,
+                tags: vec![],
+                pills_remaining: Some(30.0),
+                pills_per_dose: Some(1.0),
+                refill_reminder_days: Some(7),
+                caregiver_ids: vec![],
+                active: true,
+                pauses: vec![],
+                overrides: vec![],
+                notice_rules: vec![],
+                created_at: 3_000,
+                updated_at: 3_000,
+            },
+            3_000,
+        )
+        .unwrap();
+    let w_adopt = store_a
+        .append_local(
+            DomainEvent::LocalUserAdopted {
+                from_user_id: "local-u".into(),
+                to_user_id: "acct-1".into(),
+            },
+            4_000,
+        )
+        .unwrap();
+    store_b.ingest_remote(&[w_adopt, w_mom_med]).unwrap();
+
+    assert_eq!(
+        store_a.list_profiles("acct-1", true).unwrap(),
+        store_b.list_profiles("acct-1", true).unwrap()
+    );
+    assert_eq!(
+        store_a
+            .list_profiles("acct-1", true)
+            .unwrap()
+            .into_iter()
+            .map(|p| (p.id, p.user_id, p.name, p.active))
+            .collect::<Vec<_>>(),
+        vec![
+            ("self".into(), "acct-1".into(), "Alex".into(), true),
+            ("mom".into(), "acct-1".into(), "Mom".into(), false),
+            ("zoe".into(), "acct-1".into(), "zoe".into(), true),
+        ]
+    );
+    assert_eq!(
+        store_a
+            .list_reminders_for_profile("acct-1", Some("mom"), None, true)
+            .unwrap()
+            .iter()
+            .map(|r| (r.id.as_str(), r.profile_id.as_str()))
+            .collect::<Vec<_>>(),
+        vec![("rem-mom", "mom")]
+    );
+    assert_eq!(
+        store_a
+            .list_reminders_for_profile("acct-1", Some("self"), None, true)
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        store_a
+            .list_reminders_for_profile("acct-1", None, None, true)
+            .unwrap()
+            .len(),
+        3
+    );
+
+    // Patching a reminder does not mutate profile_id (immutable ownership invariant, ADR 0023)
+    store_a
+        .append_local(
+            DomainEvent::ReminderFieldUpdated {
+                reminder_id: "rem-mom".into(),
+                patch: ReminderEventPatch {
+                    name: Some("Lisinopril XL".into()),
+                    ..Default::default()
+                },
+                updated_at: 5_000,
+            },
+            5_000,
+        )
+        .unwrap();
+    let updated_mom = store_a.get_reminder("rem-mom").unwrap().unwrap();
+    assert_eq!(updated_mom.name, "Lisinopril XL");
+    assert_eq!(updated_mom.profile_id, "mom");
+
+    // Re-upserting an archived profile restores active = true via LWW
+    let w_mom_reopen = store_b
+        .upsert_profile(
+            &Profile {
+                id: "mom".into(),
+                user_id: "acct-1".into(),
+                name: "Mom".into(),
+                active: true,
+                created_at: 6_000,
+                updated_at: 6_000,
+            },
+            6_000,
+        )
+        .unwrap();
+    store_a.ingest_remote(&[w_mom_reopen]).unwrap();
+    assert!(store_a.get_profile("acct-1", "mom").unwrap().unwrap().active);
+
+    // Instance ID remains pure UUIDv5 of reminderId@scheduledTime regardless of profile
+    let ns = uuid::Uuid::parse_str(taskrx_core::domain::instance_id::INSTANCE_ID_NAMESPACE).unwrap();
+    let expected_uuid = uuid::Uuid::new_v5(&ns, b"rem-mom@1700000000000").to_string();
+    assert_eq!(instance_id_for("rem-mom", 1_700_000_000_000), expected_uuid);
+    assert_eq!(normalize_profile_id(Some("  ")), "self");
+
+    // FfiEventStore profile endpoints, WAL reopen persistence & error mapping
+    let tmp_prof = std::env::temp_dir().join(format!(
+        "taskrx_p3_profiles_{}.sqlite3",
+        uuid::Uuid::new_v4()
+    ));
+    let rec_key = key.to_recovery_key();
+    {
+        let ffi_store =
+            FfiEventStore::open(tmp_prof.to_string_lossy().into_owned(), rec_key.clone(), "dev-ffi".into())
+                .unwrap();
+        ffi_store
+            .upsert_profile(
+                Profile {
+                    id: "kid".into(),
+                    user_id: "u1".into(),
+                    name: "Leo".into(),
+                    active: true,
+                    created_at: 100,
+                    updated_at: 100,
+                },
+                100,
+            )
+            .unwrap();
+        assert_eq!(
+            ffi_store
+                .list_profiles("u1".into(), false)
+                .unwrap()
+                .into_iter()
+                .map(|p| p.id)
+                .collect::<Vec<_>>(),
+            vec!["self", "kid"]
+        );
+        assert_eq!(
+            ffi_store
+                .get_profile("u1".into(), "kid".into())
+                .unwrap()
+                .map(|p| p.name),
+            Some("Leo".into())
+        );
+        assert!(matches!(
+            ffi_store.archive_profile("self".into(), 200, 200),
+            Err(TaskRxCoreError::Rejected { .. })
+        ));
+        assert!(matches!(
+            ffi_store.upsert_profile(
+                Profile {
+                    id: "".into(),
+                    user_id: "u1".into(),
+                    name: "Bad".into(),
+                    active: true,
+                    created_at: 200,
+                    updated_at: 200,
+                },
+                200,
+            ),
+            Err(TaskRxCoreError::InvalidArgument { .. })
+        ));
+        ffi_store
+            .create_reminder(
+                Reminder {
+                    id: "r-kid".into(),
+                    user_id: "u1".into(),
+                    profile_id: "kid".into(),
+                    kind: ReminderKind::Medication,
+                    name: "Amoxicillin".into(),
+                    dosage: Some("250mg".into()),
+                    instructions: None,
+                    schedule: ScheduleTimes::Daily {
+                        times: vec!["08:00".into()],
+                    },
+                    priority: Priority::Normal,
+                    tags: vec![],
+                    pills_remaining: Some(14.0),
+                    pills_per_dose: Some(1.0),
+                    refill_reminder_days: Some(3),
+                    caregiver_ids: vec![],
+                    active: true,
+                    created_at: 250,
+                    updated_at: 250,
+                    pauses: vec![],
+                    overrides: vec![],
+                    notice_rules: vec![],
+                },
+                None,
+                250,
+            )
+            .unwrap();
+        assert_eq!(
+            ffi_store
+                .list_reminders_for_profile("u1".into(), Some("kid".into()), None, false)
+                .unwrap()
+                .len(),
+            1
+        );
+        ffi_store.archive_profile("kid".into(), 300, 300).unwrap();
+        assert_eq!(ffi_store.list_profiles("u1".into(), false).unwrap().len(), 1);
+        assert_eq!(ffi_store.list_profiles("u1".into(), true).unwrap().len(), 2);
+    }
+    {
+        let reopened =
+            FfiEventStore::open(tmp_prof.to_string_lossy().into_owned(), rec_key, "dev-ffi".into())
+                .unwrap();
+        assert_eq!(reopened.list_profiles("u1".into(), false).unwrap().len(), 1);
+        let all = reopened.list_profiles("u1".into(), true).unwrap();
+        assert_eq!(all.len(), 2);
+        assert!(!all[1].active);
+        assert_eq!(
+            reopened
+                .list_reminders_for_profile("u1".into(), Some("kid".into()), None, true)
+                .unwrap()[0]
+                .profile_id,
+            "kid"
+        );
+    }
+
+    let _ = std::fs::remove_file(&tmp_prof);
+    let _ = std::fs::remove_file(format!("{}-wal", tmp_prof.display()));
+    let _ = std::fs::remove_file(format!("{}-shm", tmp_prof.display()));
 }

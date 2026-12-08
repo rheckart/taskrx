@@ -8,8 +8,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
 use crate::domain::{
-    InstanceStatus, Notice, NoticeResolution, Reminder, ReminderInstance, ReminderKind,
-    WatchedSource, allows_instance_transition, instance_transition_problem,
+    DEFAULT_PROFILE_ID, InstanceStatus, Notice, NoticeResolution, Profile, Reminder,
+    ReminderInstance, ReminderKind, WatchedSource, allows_instance_transition,
+    instance_transition_problem, normalize_profile_id,
 };
 
 use super::EventError;
@@ -540,6 +541,7 @@ impl EventStore {
                 DomainEvent::ReminderCreated {
                     reminder_id: r.id.clone(),
                     user_id: r.user_id.clone(),
+                    profile_id: normalize_profile_id(Some(&r.profile_id)),
                     kind: r.kind,
                     name: r.name.clone(),
                     rxcui: r.rxcui.clone(),
@@ -703,6 +705,83 @@ impl EventStore {
         Ok(report)
     }
 
+    /// Creates or updates a Profile, rejecting empty `profile_id`, `user_id`, or trimmed `name`.
+    pub fn upsert_profile(&self, profile: &Profile, now_ms: i64) -> Result<WireEvent, EventError> {
+        let profile_id = profile.id.trim();
+        if profile_id.is_empty() {
+            return Err(EventError::InvalidArgument(
+                "Profile id cannot be empty".to_string(),
+            ));
+        }
+        let user_id = profile.user_id.trim();
+        if user_id.is_empty() {
+            return Err(EventError::InvalidArgument(
+                "Profile user_id cannot be empty".to_string(),
+            ));
+        }
+        let name = profile.name.trim();
+        if name.is_empty() {
+            return Err(EventError::InvalidArgument(
+                "Profile name cannot be empty".to_string(),
+            ));
+        }
+        self.append_local(
+            DomainEvent::ProfileUpserted {
+                profile_id: profile_id.to_string(),
+                user_id: user_id.to_string(),
+                name: name.to_string(),
+                created_at: profile.created_at,
+                updated_at: profile.updated_at,
+            },
+            now_ms,
+        )
+    }
+
+    /// Archives a non-default Profile; refuses archiving `"self"` with `EventError::InvalidState`.
+    pub fn archive_profile(
+        &self,
+        profile_id: &str,
+        archived_at: i64,
+        now_ms: i64,
+    ) -> Result<WireEvent, EventError> {
+        let trimmed = profile_id.trim();
+        if trimmed.is_empty() {
+            return Err(EventError::InvalidArgument(
+                "Profile id cannot be empty".to_string(),
+            ));
+        }
+        if trimmed == DEFAULT_PROFILE_ID {
+            return Err(EventError::InvalidState(
+                "Cannot archive default 'self' profile".to_string(),
+            ));
+        }
+        self.append_local(
+            DomainEvent::ProfileArchived {
+                profile_id: trimmed.to_string(),
+                archived_at,
+            },
+            now_ms,
+        )
+    }
+
+    pub fn list_profiles(
+        &self,
+        user_id: &str,
+        include_archived: bool,
+    ) -> Result<Vec<Profile>, EventError> {
+        let inner = self.lock_inner()?;
+        Ok(inner.projection.list_profiles(user_id, include_archived))
+    }
+
+    pub fn get_profile(
+        &self,
+        user_id: &str,
+        profile_id: &str,
+    ) -> Result<Option<Profile>, EventError> {
+        let inner = self.lock_inner()?;
+        Ok(inner.projection.get_profile(user_id, profile_id))
+    }
+
     pub fn list_reminders(
         &self,
         user_id: &str,
@@ -713,6 +792,22 @@ impl EventStore {
         Ok(inner
             .projection
             .list_reminders(user_id, kind, include_inactive))
+    }
+
+    pub fn list_reminders_for_profile(
+        &self,
+        user_id: &str,
+        profile_id: Option<&str>,
+        kind: Option<ReminderKind>,
+        include_inactive: bool,
+    ) -> Result<Vec<Reminder>, EventError> {
+        let inner = self.lock_inner()?;
+        Ok(inner.projection.list_reminders_for_profile(
+            user_id,
+            profile_id,
+            kind,
+            include_inactive,
+        ))
     }
 
     pub fn get_reminder(&self, id: &str) -> Result<Option<Reminder>, EventError> {

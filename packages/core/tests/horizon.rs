@@ -1,6 +1,6 @@
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use taskrx_core::domain::{Priority, Reminder, ReminderKind, ScheduleTimes};
+use taskrx_core::domain::{Priority, Reminder, ReminderKind, ScheduleTimes, default_profile_id};
 use taskrx_core::schedule::{select_medication_horizon, select_task_horizon};
 
 fn ms(iso: &str) -> i64 {
@@ -11,6 +11,7 @@ fn item(id: &str, kind: ReminderKind, schedule: ScheduleTimes, active: bool) -> 
     Reminder {
         id: id.into(),
         user_id: "user-1".into(),
+        profile_id: default_profile_id(),
         kind,
         name: format!("Item {id}"),
         dosage: (kind == ReminderKind::Medication).then(|| "10mg".into()),

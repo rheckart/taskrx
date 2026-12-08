@@ -25,6 +25,7 @@ pub struct TimelineRow {
     pub reminder_id: String,
     /// `None` until the moment has been answered and an Instance exists.
     pub instance_id: Option<String>,
+    pub profile_id: String,
     pub name: String,
     pub dosage: Option<String>,
     pub kind: ReminderKind,
@@ -112,6 +113,7 @@ pub fn project_timeline(input: &ProjectTimelineInput) -> Vec<TimelineRow> {
             TimelineRow {
                 reminder_id: reminder.id.clone(),
                 instance_id: Some(instance.id.clone()),
+                profile_id: reminder.profile_id.clone(),
                 name: reminder.name.clone(),
                 dosage: reminder.dosage.clone(),
                 kind: reminder.kind,
@@ -162,6 +164,7 @@ pub fn project_timeline(input: &ProjectTimelineInput) -> Vec<TimelineRow> {
             rows.push(TimelineRow {
                 reminder_id: reminder.id.clone(),
                 instance_id: None,
+                profile_id: reminder.profile_id.clone(),
                 name: reminder.name.clone(),
                 dosage: reminder.dosage.clone(),
                 kind: reminder.kind,

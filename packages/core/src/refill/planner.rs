@@ -37,6 +37,7 @@ pub fn plan_refill(medication: &Reminder, options: &PlanRefillOptions<'_>) -> Re
         refill_reminder: Reminder {
             id: options.refill_reminder_id.clone(),
             user_id: medication.user_id.clone(),
+            profile_id: medication.profile_id.clone(),
             kind: ReminderKind::Task,
             name: refill_reminder_name(medication),
             dosage: None,

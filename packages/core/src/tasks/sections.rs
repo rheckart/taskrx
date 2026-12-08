@@ -196,6 +196,7 @@ pub fn assemble_tasks_tab(input: &TasksTabInput) -> TaskSections {
             Some(TimelineRow {
                 reminder_id: reminder.id.clone(),
                 instance_id: Some(instance.id.clone()),
+                profile_id: reminder.profile_id.clone(),
                 name: reminder.name.clone(),
                 dosage: reminder.dosage.clone(),
                 kind: reminder.kind,
@@ -230,6 +231,7 @@ pub fn assemble_tasks_tab(input: &TasksTabInput) -> TaskSections {
             Some(TimelineRow {
                 reminder_id: reminder.id.clone(),
                 instance_id: None,
+                profile_id: reminder.profile_id.clone(),
                 name: reminder.name.clone(),
                 dosage: reminder.dosage.clone(),
                 kind: reminder.kind,
@@ -268,6 +270,7 @@ mod tests {
         Reminder {
             id: id.to_string(),
             user_id: "u1".to_string(),
+            profile_id: crate::domain::default_profile_id(),
             kind: ReminderKind::Task,
             name: id.to_string(),
             dosage: None,

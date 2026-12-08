@@ -1,5 +1,7 @@
 use jiff::tz::TimeZone;
-use taskrx_core::domain::{InstanceStatus, Priority, Reminder, ReminderKind, ScheduleTimes};
+use taskrx_core::domain::{
+    InstanceStatus, Priority, Reminder, ReminderKind, ScheduleTimes, default_profile_id,
+};
 use taskrx_core::refill::{
     PlanRefillOptions, ReconcileRefillsInput, RefillDecision, RefillProjection, RefillReconciliation,
     SupplyNeed, plan_refill, project_refill, project_refill_over_occurrences,
@@ -42,6 +44,7 @@ fn med(
     Reminder {
         id: id.into(),
         user_id: "user-1".into(),
+        profile_id: default_profile_id(),
         kind: ReminderKind::Medication,
         name: name.into(),
         dosage: None,
@@ -66,6 +69,7 @@ fn standing_refill(id: &str, name: &str) -> Reminder {
     Reminder {
         id: id.into(),
         user_id: "user-1".into(),
+        profile_id: default_profile_id(),
         kind: ReminderKind::Task,
         name: name.into(),
         dosage: None,
@@ -318,6 +322,7 @@ fn walk_based_refill_and_supply_needed_integration() {
         ScheduledOccurrence {
             occurrence_id: "m-var:1".into(),
             reminder_id: "m-var".into(),
+            profile_id: default_profile_id(),
             name: "Prednisone".into(),
             dosage: None,
             fire_at: from,
@@ -326,6 +331,7 @@ fn walk_based_refill_and_supply_needed_integration() {
         ScheduledOccurrence {
             occurrence_id: "m-var:2".into(),
             reminder_id: "m-var".into(),
+            profile_id: default_profile_id(),
             name: "Prednisone".into(),
             dosage: None,
             fire_at: from + 86_400_000,
@@ -334,6 +340,7 @@ fn walk_based_refill_and_supply_needed_integration() {
         ScheduledOccurrence {
             occurrence_id: "m-var:3".into(),
             reminder_id: "m-var".into(),
+            profile_id: default_profile_id(),
             name: "Prednisone".into(),
             dosage: None,
             fire_at: from + 2 * 86_400_000,
@@ -372,6 +379,7 @@ fn walk_based_refill_and_supply_needed_integration() {
         vec![
             SupplyNeed {
                 reminder_id: "m-short".into(),
+                profile_id: default_profile_id(),
                 name: "Alpha".into(),
                 dosage: None,
                 occurrence_count: 5,
@@ -381,6 +389,7 @@ fn walk_based_refill_and_supply_needed_integration() {
             },
             SupplyNeed {
                 reminder_id: "m-var".into(),
+                profile_id: default_profile_id(),
                 name: "Prednisone".into(),
                 dosage: None,
                 occurrence_count: 5,

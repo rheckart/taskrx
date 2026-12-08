@@ -3,8 +3,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::domain::{
-    InstanceStatus, Notice, NoticeResolution, NoticeRule, OccurrenceOverride, PauseWindow,
-    Priority, Reminder, ReminderInstance, ReminderKind, ScheduleTimes, SourceKind, WatchedSource,
+    DEFAULT_PROFILE_ID, DEFAULT_PROFILE_NAME, InstanceStatus, Notice, NoticeResolution, NoticeRule,
+    OccurrenceOverride, PauseWindow, Priority, Profile, Reminder, ReminderInstance, ReminderKind,
+    ScheduleTimes, SourceKind, WatchedSource, normalize_profile_id,
 };
 use crate::refill::DEFAULT_PILLS_PER_DOSE;
 use crate::refill::supply::clean_non_negative_supply;
@@ -58,6 +59,7 @@ fn lww_patch<T>(slot: &mut Option<LwwReg<Option<T>>>, key: &EventKey, patch: Pat
 #[derive(Debug, Clone)]
 struct ReminderCreatedMeta {
     user_id: String,
+    profile_id: String,
     kind: ReminderKind,
     min_created_at: i64,
     earliest_key: EventKey,
@@ -352,6 +354,37 @@ impl WatchSourceAcc {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+struct ProfileAcc {
+    user_id: Option<LwwReg<String>>,
+    name: Option<LwwReg<String>>,
+    active: Option<LwwReg<bool>>,
+    min_created_at: Option<i64>,
+    max_updated_at: Option<i64>,
+}
+
+impl ProfileAcc {
+    fn project(&self, profile_id: &str, user_remap: &HashMap<String, String>) -> Option<Profile> {
+        let user_reg = self.user_id.as_ref()?;
+        let name_reg = self.name.as_ref()?;
+        let created_at = self.min_created_at?;
+        let updated_at = self.max_updated_at.unwrap_or(created_at);
+        let active = if profile_id == DEFAULT_PROFILE_ID {
+            true
+        } else {
+            self.active.as_ref().is_none_or(|r| r.value)
+        };
+        Some(Profile {
+            id: profile_id.to_string(),
+            user_id: resolve_user_id(&user_reg.value, user_remap),
+            name: name_reg.value.clone(),
+            active,
+            created_at,
+            updated_at,
+        })
+    }
+}
+
 fn resolve_user_id(raw: &str, remap: &HashMap<String, String>) -> String {
     let mut cur = raw;
     let mut seen: HashSet<&str> = HashSet::new();
@@ -372,6 +405,7 @@ pub struct ProjectionState {
     instances_by_reminder: HashMap<String, HashSet<String>>,
     notices: HashMap<String, NoticeAcc>,
     watch_sources: HashMap<String, WatchSourceAcc>,
+    profiles: HashMap<String, ProfileAcc>,
     user_adoptions: BTreeMap<EventKey, (String, String)>,
     user_remap: HashMap<String, String>,
     projected_instances: HashMap<String, ProjectedInstance>,
@@ -402,6 +436,7 @@ impl ProjectionState {
             DomainEvent::ReminderCreated {
                 reminder_id,
                 user_id,
+                profile_id,
                 kind,
                 name,
                 rxcui,
@@ -433,6 +468,7 @@ impl ProjectionState {
                         .map_or(created_at, |c| c.min_created_at.min(created_at));
                     acc.created = Some(ReminderCreatedMeta {
                         user_id,
+                        profile_id: normalize_profile_id(Some(&profile_id)),
                         kind,
                         min_created_at: min_created,
                         earliest_key: key.clone(),
@@ -656,6 +692,41 @@ impl ProjectionState {
                     }
                 }
             }
+            DomainEvent::ProfileUpserted {
+                profile_id,
+                user_id,
+                name,
+                created_at,
+                updated_at,
+            } => {
+                let pid = normalize_profile_id(Some(&profile_id));
+                let acc = self.profiles.entry(pid).or_default();
+                lww_set(&mut acc.user_id, &key, user_id);
+                lww_set(&mut acc.name, &key, name);
+                lww_set(&mut acc.active, &key, true);
+                acc.min_created_at = Some(match acc.min_created_at {
+                    Some(prev) => prev.min(created_at),
+                    None => created_at,
+                });
+                acc.max_updated_at = Some(match acc.max_updated_at {
+                    Some(prev) => prev.max(updated_at),
+                    None => updated_at,
+                });
+            }
+            DomainEvent::ProfileArchived {
+                profile_id,
+                archived_at,
+            } => {
+                let pid = normalize_profile_id(Some(&profile_id));
+                if pid != DEFAULT_PROFILE_ID {
+                    let acc = self.profiles.entry(pid).or_default();
+                    lww_set(&mut acc.active, &key, false);
+                    acc.max_updated_at = Some(match acc.max_updated_at {
+                        Some(prev) => prev.max(archived_at),
+                        None => archived_at,
+                    });
+                }
+            }
             DomainEvent::Unknown => {}
         }
     }
@@ -788,6 +859,7 @@ impl ProjectionState {
         let reminder = Reminder {
             id: id.to_string(),
             user_id: resolve_user_id(&meta.user_id, &self.user_remap),
+            profile_id: meta.profile_id.clone(),
             kind: meta.kind,
             name: acc.name.as_ref()?.value.clone(),
             dosage: acc.dosage.as_ref().and_then(|r| r.value.clone()),
@@ -834,12 +906,26 @@ impl ProjectionState {
         kind: Option<ReminderKind>,
         include_inactive: bool,
     ) -> Vec<Reminder> {
+        self.list_reminders_for_profile(user_id, None, kind, include_inactive)
+    }
+
+    pub fn list_reminders_for_profile(
+        &self,
+        user_id: &str,
+        profile_id: Option<&str>,
+        kind: Option<ReminderKind>,
+        include_inactive: bool,
+    ) -> Vec<Reminder> {
+        let target_profile = profile_id.map(|p| normalize_profile_id(Some(p)));
         let mut out: Vec<Reminder> = self
             .reminders
             .iter()
             .filter_map(|(id, acc)| self.build_reminder(id, acc).map(|(r, _)| r))
             .filter(|r| {
                 r.user_id == user_id
+                    && target_profile
+                        .as_ref()
+                        .is_none_or(|pid| &r.profile_id == pid)
                     && (include_inactive || r.active)
                     && kind.is_none_or(|k| r.kind == k)
             })
@@ -850,6 +936,51 @@ impl ProjectionState {
                 .then_with(|| a.id.cmp(&b.id))
         });
         out
+    }
+
+    pub fn list_profiles(&self, user_id: &str, include_archived: bool) -> Vec<Profile> {
+        let mut has_self = false;
+        let mut out: Vec<Profile> = self
+            .profiles
+            .iter()
+            .filter_map(|(id, acc)| acc.project(id, &self.user_remap))
+            .filter(|p| p.user_id == user_id)
+            .filter(|p| include_archived || p.active)
+            .inspect(|p| {
+                if p.id == DEFAULT_PROFILE_ID {
+                    has_self = true;
+                }
+            })
+            .collect();
+        if !has_self {
+            out.push(Profile {
+                id: DEFAULT_PROFILE_ID.to_string(),
+                user_id: user_id.to_string(),
+                name: DEFAULT_PROFILE_NAME.to_string(),
+                active: true,
+                created_at: 0,
+                updated_at: 0,
+            });
+        }
+        out.sort_by(|a, b| {
+            let a_is_self = a.id == DEFAULT_PROFILE_ID;
+            let b_is_self = b.id == DEFAULT_PROFILE_ID;
+            b_is_self
+                .cmp(&a_is_self)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        out
+    }
+
+    pub fn get_profile(&self, user_id: &str, profile_id: &str) -> Option<Profile> {
+        let trimmed = profile_id.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        self.list_profiles(user_id, true)
+            .into_iter()
+            .find(|p| p.id == trimmed)
     }
 
     pub fn get_reminder(&self, id: &str) -> Option<Reminder> {
@@ -1069,6 +1200,7 @@ mod tests {
         DomainEvent::ReminderCreated {
             reminder_id: id.to_string(),
             user_id: "u1".to_string(),
+            profile_id: DEFAULT_PROFILE_ID.to_string(),
             kind: ReminderKind::Medication,
             name: "Med".to_string(),
             rxcui: None,
