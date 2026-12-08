@@ -41,6 +41,7 @@ import com.taskrx.core.domain.ReminderAction
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.ReminderPhase
 import com.taskrx.core.domain.ScheduleTimes
+import com.taskrx.core.domain.TimezonePolicy
 import com.taskrx.core.domain.WeeklyTimes
 import com.taskrx.mobile.format.describeSchedule
 import com.taskrx.mobile.format.formatDayTime
@@ -59,6 +60,7 @@ data class RemindersActions(
     val onPause: (Reminder, PauseChoice) -> Unit,
     val onResume: (Reminder) -> Unit,
     val onSearchDrug: () -> Unit,
+    val onSpacingRules: () -> Unit = {},
 )
 
 /** Schedule filter for the Reminders list. Tasks default to [Recurring] so one-time tasks stay hidden. */
@@ -215,7 +217,10 @@ fun RemindersContent(
         ) {
             if (kind == ReminderKind.Medication) {
                 item(key = "search") {
-                    TextButton(onClick = actions.onSearchDrug, Modifier.padding(horizontal = 8.dp)) { Text("+ Find a medication") }
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = actions.onSearchDrug) { Text("+ Find a medication") }
+                        TextButton(onClick = actions.onSpacingRules) { Text("Spacing rules") }
+                    }
                     HorizontalDivider(color = TaskRxColors.Divider)
                 }
             }
@@ -338,6 +343,19 @@ private fun ReminderRow(
                 Modifier.padding(top = 4.dp),
                 color = TaskRxColors.BodyText,
             )
+            (reminder.timezonePolicy as? TimezonePolicy.FixedZone)?.let { fixed ->
+                Text(
+                    "Fixed timezone · ${fixed.zoneId}",
+                    Modifier
+                        .padding(top = 4.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(TaskRxColors.PanelBlue)
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                    color = TaskRxColors.Accent,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
             entry.pause?.let { Text(pauseLine(it, now), Modifier.padding(top = 4.dp), fontWeight = FontWeight.SemiBold, color = TaskRxColors.Secondary) }
             if (entry.phase == ReminderPhase.CourseCompleted) {
                 Text(

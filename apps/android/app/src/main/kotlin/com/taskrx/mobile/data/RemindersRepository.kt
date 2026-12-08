@@ -9,6 +9,7 @@ import com.taskrx.core.domain.Priority
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.ScheduleTimes
+import com.taskrx.core.domain.TimezonePolicy
 import com.taskrx.core.domain.addPause
 import com.taskrx.core.domain.resumePause
 import com.taskrx.core.domain.scheduleToEventJson
@@ -44,6 +45,7 @@ data class CreateReminderInput(
     val refillReminderDays: Int? = null,
     val caregiverIds: List<String>? = null,
     val profileId: String = DEFAULT_PROFILE_ID,
+    val timezonePolicy: TimezonePolicy = TimezonePolicy.FollowLocalClock,
 )
 
 /**
@@ -56,6 +58,7 @@ data class UpdateReminderPatch(
     val dosage: Change<String?> = Change.Keep,
     val instructions: Change<String?> = Change.Keep,
     val schedule: ScheduleTimes? = null,
+    val timezonePolicy: TimezonePolicy? = null,
     val priority: Priority? = null,
     val tags: List<String>? = null,
     val pillsRemaining: Change<Double?> = Change.Keep,
@@ -109,6 +112,7 @@ class RemindersRepository(
                 createdAt = now,
                 updatedAt = now,
                 profileId = normalizeProfileId(input.profileId),
+                timezonePolicy = input.timezonePolicy,
             )
         store.createReminder(reminder, input.rxcui, now)
         onWrite()
@@ -169,6 +173,7 @@ class RemindersRepository(
             putPatchString("dosage", patch.dosage)
             putPatchString("instructions", patch.instructions)
             patch.schedule?.let { put("schedule", scheduleToEventJson(it)) }
+            patch.timezonePolicy?.let { put("timezonePolicy", timezonePolicyJson(it)) }
             patch.priority?.let { put("priority", it.wire) }
             patch.tags?.let { tags -> put("tags", stringsArray(tags)) }
             putPatchDouble("pillsPerDose", patch.pillsPerDose)
@@ -266,4 +271,16 @@ class RemindersRepository(
 
     private fun stringsArray(values: List<String>): JsonArray =
         buildJsonArray { values.forEach { add(JsonPrimitive(it)) } }
+
+    companion object {
+        internal fun timezonePolicyJson(policy: TimezonePolicy): JsonObject =
+            when (policy) {
+                TimezonePolicy.FollowLocalClock -> buildJsonObject { put("type", "followLocalClock") }
+                is TimezonePolicy.FixedZone ->
+                    buildJsonObject {
+                        put("type", "fixedZone")
+                        put("zoneId", policy.zoneId)
+                    }
+            }
+    }
 }

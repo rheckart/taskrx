@@ -19,6 +19,7 @@ private class WireSpec(
     val snoozed: Boolean = false,
     val asNeeded: Boolean = false,
     val profileId: String = DEFAULT_PROFILE_ID,
+    val batchGroup: String? = null,
 )
 
 /**
@@ -44,6 +45,7 @@ object SpecCodec {
                 snoozed = spec.snoozed,
                 asNeeded = spec.asNeeded,
                 profileId = normalizeProfileId(spec.profileId),
+                batchGroup = spec.batchGroup?.trim()?.ifEmpty { null },
             ),
         )
 
@@ -62,6 +64,7 @@ object SpecCodec {
             snoozed = wire.snoozed,
             asNeeded = wire.asNeeded,
             profileId = normalizeProfileId(wire.profileId),
+            batchGroup = wire.batchGroup?.trim()?.ifEmpty { null },
         )
     }
 }

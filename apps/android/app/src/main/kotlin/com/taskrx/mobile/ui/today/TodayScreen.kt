@@ -57,7 +57,8 @@ import androidx.compose.ui.unit.sp
 import com.taskrx.core.asneeded.asNeededStatus
 import com.taskrx.core.asneeded.showsOnToday
 import com.taskrx.core.batch.BatchAction
-import com.taskrx.core.batch.batchSlots
+import com.taskrx.core.batch.BatchSlot
+import com.taskrx.core.batch.batchSlotsWithSpacing
 import com.taskrx.core.domain.InstanceStatus
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderKind
@@ -76,6 +77,7 @@ import com.taskrx.mobile.format.emptyDayBody
 import com.taskrx.mobile.format.formatTime
 import com.taskrx.mobile.format.kindLabel
 import com.taskrx.mobile.format.rowDescription
+import com.taskrx.mobile.format.spacingStatusLine
 import com.taskrx.mobile.format.statusLabel
 import com.taskrx.mobile.ui.TaskRxColors
 import com.taskrx.mobile.ui.components.Centered
@@ -113,6 +115,8 @@ data class TodayActions(
     val onSettings: () -> Unit,
     val onCatchUp: () -> Unit = {},
     val onNotices: () -> Unit = {},
+    val onSpacingRules: () -> Unit = {},
+    val onPlans: () -> Unit = {},
     /** Answer a task from its Overdue row: Done or Skip, without the answer screen. */
     val onAnswerTask: (TimelineRow, BatchAction) -> Unit = { _, _ -> },
     /** Record a dose of an as-needed medication as taken now. */
@@ -364,15 +368,32 @@ private fun MedicationTimeline(
                 }
             }
         } else {
-            // A slot's buttons sit above its first row, as a list entry of their own.
-            val slots = batchSlots(visible)
+            // A slot's buttons sit above its own member rows, keyed by `(scheduledTime, batchGroup)`
+            // so spaced doses split into independent batches never collide (ADR 0024).
+            val slots = batchSlotsWithSpacing(visible, state.spacingRules)
+            val slotByRowKey = HashMap<String, BatchSlot>()
+            for (slot in slots) {
+                for (slotRow in slot.rows) {
+                    slotByRowKey[timelineRowKey(slotRow.reminderId, slotRow.scheduledTime)] = slot
+                }
+            }
+            val emittedSlots = HashSet<Pair<Long, String?>>()
+            val emittedRows = HashSet<String>()
             val entries = mutableListOf<Entry>()
             for (row in visible) {
-                val slot = slots[row.scheduledTime]
-                if (slot != null && entries.none { it is Entry.Slot && it.scheduledTime == row.scheduledTime }) {
-                    entries += Entry.Slot(row.scheduledTime, slot)
+                val key = timelineRowKey(row.reminderId, row.scheduledTime)
+                if (key in emittedRows) continue
+                val slot = slotByRowKey[key]
+                if (slot != null && emittedSlots.add(slot.scheduledTime to slot.batchGroup)) {
+                    entries += Entry.Slot(slot.scheduledTime, slot.batchGroup, slot.rows)
+                    for (slotRow in slot.rows) {
+                        val slotKey = timelineRowKey(slotRow.reminderId, slotRow.scheduledTime)
+                        if (emittedRows.add(slotKey)) entries += Entry.Dose(slotRow)
+                    }
+                } else {
+                    emittedRows += key
+                    entries += Entry.Dose(row)
                 }
-                entries += Entry.Dose(row)
             }
             // Room under the last row for the + button to float over.
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 88.dp)) {
@@ -390,13 +411,25 @@ private fun MedicationTimeline(
                                     }
                                 },
                             )
-                        is Entry.Dose ->
+                        is Entry.Dose -> {
+                            val currentNow = now()
+                            val spacingLine =
+                                if (state.dayOffset == 0 && isAnswerable(entry.row.status)) {
+                                    state.spacingByReminderId[entry.row.reminderId]?.let { status ->
+                                        spacingStatusLine(status, currentNow, state.reminderNamesById)
+                                    }
+                                } else {
+                                    null
+                                }
                             TimelineRowView(
-                                shownStatus(entry.row, now()),
+                                shownStatus(entry.row, currentNow),
                                 onPress = { actions.onOpenAnswer(entry.row) },
                                 onLongPress = if (entry.row.status == InstanceStatus.Completed) ({ onEdit(entry.row) }) else null,
                                 onUndo = if (entry.row.instanceId in state.undoable) ({ actions.onUndo(entry.row) }) else null,
+                                spacingNotice = spacingLine,
+                                fixedZoneBadge = state.fixedZonesByReminderId[entry.row.reminderId],
                             )
+                        }
                     }
                 }
             }
@@ -633,8 +666,8 @@ private fun shownStatus(row: TimelineRow, now: Long): TimelineRow =
 private sealed interface Entry {
     val key: String
 
-    class Slot(val scheduledTime: Long, val rows: List<TimelineRow>) : Entry {
-        override val key = "slot-$scheduledTime"
+    class Slot(val scheduledTime: Long, val batchGroup: String?, val rows: List<TimelineRow>) : Entry {
+        override val key = "slot-$scheduledTime-${batchGroup ?: "default"}"
     }
 
     class Dose(val row: TimelineRow) : Entry {
@@ -693,11 +726,21 @@ fun TimelineRowView(
     actions: (@Composable () -> Unit)? = null,
     /** The clock time shown on the row (a snoozed task shows when it was deferred to). */
     displayTime: Long = row.scheduledTime,
+    /** Pure user-declared spacing wait line (ADR 0024); never a clinical claim. */
+    spacingNotice: String? = null,
+    /** Fixed IANA zone badge when the reminder uses TimezonePolicy.FixedZone. */
+    fixedZoneBadge: String? = null,
 ) {
     val answered = !isAnswerable(row.status)
     val label = statusText ?: statusLabel(row)
     val kindColor = if (row.kind == ReminderKind.Medication) TaskRxColors.Medication else TaskRxColors.Task
-    val description = rowDescription(row, statusText = statusText, dayText = dayText, displayTime = displayTime)
+    val baseDescription = rowDescription(row, statusText = statusText, dayText = dayText, displayTime = displayTime)
+    val description =
+        listOfNotNull(
+            baseDescription,
+            fixedZoneBadge?.let { "Fixed timezone $it" },
+            spacingNotice,
+        ).joinToString(". ")
 
     val press =
         if (answered) {
@@ -776,6 +819,28 @@ fun TimelineRowView(
                         )
                     }
                     row.dosage?.let { Text(it, Modifier.padding(top = 2.dp), color = TaskRxColors.Secondary, fontSize = 14.sp) }
+                    fixedZoneBadge?.let { zone ->
+                        Text(
+                            "Fixed · $zone",
+                            Modifier.padding(top = 2.dp),
+                            color = TaskRxColors.Accent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                    spacingNotice?.let { note ->
+                        Text(
+                            note,
+                            Modifier
+                                .padding(top = 4.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(TaskRxColors.PanelBlue)
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            color = TaskRxColors.Accent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
                     if (label.isNotEmpty()) {
                         Text(label, Modifier.padding(top = 4.dp), color = statusColor(row.status), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
@@ -852,6 +917,8 @@ private fun MoreMenu(actions: TodayActions, noticeCount: Int) {
                 listOf(
                     (if (noticeCount > 0) "Notices ($noticeCount)" else "Notices") to actions.onNotices,
                     "Reminders" to actions.onReminders,
+                    "Spacing rules" to actions.onSpacingRules,
+                    "Plans" to actions.onPlans,
                     "Backlog" to actions.onBacklog,
                     "Catch up" to actions.onCatchUp,
                     "How it's going" to actions.onAdherence,

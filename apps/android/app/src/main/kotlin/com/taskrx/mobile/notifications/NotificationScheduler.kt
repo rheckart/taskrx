@@ -6,15 +6,16 @@ import com.taskrx.core.domain.InstanceStatus
 import com.taskrx.core.domain.Profile
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderKind
+import com.taskrx.core.domain.SpacingRule
 import com.taskrx.core.domain.isAnswerable
 import com.taskrx.core.domain.isMomentAnswered
 import com.taskrx.core.notifications.RearmCause
 import com.taskrx.core.notifications.ReschedulePlan
 import com.taskrx.core.notifications.Tier
 import com.taskrx.core.notifications.belongsToReminder
-import com.taskrx.core.notifications.desiredNotificationsForProfiles
+import com.taskrx.core.notifications.desiredNotificationsWithSpacing
 import com.taskrx.core.notifications.planReschedule
-import com.taskrx.core.notifications.snoozeSpecForProfiles
+import com.taskrx.core.notifications.snoozeSpecWithSpacing
 import com.taskrx.core.notifications.snoozesToRearm
 import com.taskrx.core.notifications.tiersToRearm
 import com.taskrx.mobile.data.Clock
@@ -22,6 +23,7 @@ import com.taskrx.mobile.data.InstanceFilter
 import com.taskrx.mobile.data.ProfilesRepository
 import com.taskrx.mobile.data.ReminderInstancesRepository
 import com.taskrx.mobile.data.RemindersRepository
+import com.taskrx.mobile.data.SpacingRulesRepository
 import java.time.ZoneId
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -48,6 +50,7 @@ class NotificationScheduler(
     private val clock: Clock,
     private val zone: () -> ZoneId = { ZoneId.systemDefault() },
     private val profiles: ProfilesRepository? = null,
+    private val spacingRules: SpacingRulesRepository? = null,
 ) {
     private val lock = Mutex()
 
@@ -75,15 +78,22 @@ class NotificationScheduler(
     private suspend fun arm(userId: String, list: List<Reminder>, cause: RearmCause?): ReschedulePlan {
         val now = clock()
         val profileList = profiles?.active(userId).orEmpty()
+        val spacingList = spacingRules?.active(userId).orEmpty()
         val sig = profileSignature(profileList)
         val previousSig = snoozes.profileSignature()
         val profilesChanged = previousSig != null && previousSig != sig
+        val spacingSig = spacingSignature(spacingList)
+        val previousSpacingSig = snoozes.spacingSignature()
+        val spacingChanged = previousSpacingSig != null && previousSpacingSig != spacingSig
         val rearm =
             buildSet {
                 if (cause != null) addAll(tiersToRearm(cause))
                 if (profilesChanged) {
                     add(Tier.Medication)
                     add(Tier.Task)
+                }
+                if (spacingChanged) {
+                    add(Tier.Medication)
                 }
             }
 
@@ -112,7 +122,16 @@ class NotificationScheduler(
                         (it.reminderKind == ReminderKind.Task && it.status == InstanceStatus.Snoozed && (it.snoozedUntil ?: 0L) > now)
                 }
                 .mapTo(HashSet()) { it.reminderId to it.scheduledTime }
-        val desired = desiredNotificationsForProfiles(list, profileList, now, zone(), answered, takingsOf(userId, list, now))
+        val desired =
+            desiredNotificationsWithSpacing(
+                reminders = list,
+                profiles = profileList,
+                spacingRules = spacingList,
+                now = now,
+                zone = zone(),
+                answered = answered,
+                takings = takingsOf(userId, list, now),
+            )
         val armed = medication.armed() + tasks.armed()
         val plan = planReschedule(desired, armed, exactAllowed(), rearm)
 
@@ -123,10 +142,10 @@ class NotificationScheduler(
         // armed is the medication set.
         for (spec in plan.create) gateway(spec.tier).arm(spec)
 
-        if (profilesChanged) {
+        if (profilesChanged || spacingChanged) {
             for (spec in snoozes.all().filter { it.fireAt > now }) {
                 val reminder = reminders.get(spec.reminderId) ?: continue
-                val updated = snoozeSpecForProfiles(reminder, profileList, spec.scheduledTime, spec.fireAt, now)
+                val updated = snoozeSpecWithSpacing(reminder, profileList, spacingList, spec.scheduledTime, spec.fireAt, now)
                 snoozes.put(updated)
                 if (cause == null) gateway(updated.tier).arm(updated)
             }
@@ -135,12 +154,24 @@ class NotificationScheduler(
             for (spec in snoozesToRearm(snoozes.all(), cause, now)) gateway(spec.tier).arm(spec)
         }
         snoozes.setProfileSignature(sig)
+        snoozes.setSpacingSignature(spacingSig)
         return plan
     }
 
     private fun profileSignature(profiles: List<Profile>): String {
         val active = profiles.filter { it.active }
         return if (active.size <= 1) "single" else active.sortedBy { it.id }.joinToString("|") { "${it.id}=${it.name}" }
+    }
+
+    private fun spacingSignature(rules: List<SpacingRule>): String {
+        val active = rules.filter { it.active && it.minGapMinutes > 0 }
+        return if (active.isEmpty()) {
+            "none"
+        } else {
+            active
+                .sortedWith(compareBy<SpacingRule>({ it.profileId }, { it.id }))
+                .joinToString("|") { "${it.profileId}:${it.id}:${it.reminderAId}:${it.reminderBId}:${it.minGapMinutes}" }
+        }
     }
 
     /**
@@ -166,7 +197,8 @@ class NotificationScheduler(
     suspend fun snooze(reminderId: String, scheduledTime: Long, snoozeUntil: Long): Boolean {
         val reminder = reminders.get(reminderId) ?: return false
         val profileList = profiles?.active(reminder.userId).orEmpty()
-        val spec = snoozeSpecForProfiles(reminder, profileList, scheduledTime, snoozeUntil, clock())
+        val spacingList = spacingRules?.active(reminder.userId).orEmpty()
+        val spec = snoozeSpecWithSpacing(reminder, profileList, spacingList, scheduledTime, snoozeUntil, clock())
         lock.withLock {
             for (prior in snoozes.removeForOccurrence(reminderId, scheduledTime)) {
                 gateway(prior.tier).cancel(prior.id)

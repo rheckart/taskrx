@@ -71,6 +71,8 @@ import com.taskrx.mobile.ui.notices.ShareIntake
 import com.taskrx.mobile.ui.notices.ShareViewModel
 import com.taskrx.mobile.ui.notices.taskDraftFromShare
 import com.taskrx.mobile.ui.notices.taskDraftFromText
+import com.taskrx.mobile.ui.plans.PlansContent
+import com.taskrx.mobile.ui.plans.PlansViewModel
 import com.taskrx.mobile.ui.reminders.EditReminderContent
 import com.taskrx.mobile.ui.reminders.EditReminderViewModel
 import com.taskrx.mobile.ui.reminders.EditState
@@ -80,6 +82,8 @@ import com.taskrx.mobile.ui.reminders.RemindersViewModel
 import com.taskrx.mobile.ui.search.DrugSearchContent
 import com.taskrx.mobile.ui.settings.SettingsContent
 import com.taskrx.mobile.ui.settings.SettingsViewModel
+import com.taskrx.mobile.ui.spacing.SpacingRulesContent
+import com.taskrx.mobile.ui.spacing.SpacingRulesViewModel
 import com.taskrx.mobile.ui.search.DrugSearchViewModel
 import com.taskrx.mobile.ui.sync.SyncProblemsContent
 import com.taskrx.mobile.ui.sync.SyncProblemsViewModel
@@ -344,6 +348,8 @@ private fun AppNavHost(
                         onHistory = { host.navigate(Routes.HISTORY) },
                         onCatchUp = { host.navigate(Routes.CATCH_UP) },
                         onNotices = { host.navigate(Routes.NOTICES) },
+                        onSpacingRules = { host.navigate(Routes.SPACING_RULES) },
+                        onPlans = { host.navigate(Routes.PLANS) },
                         onSettings = { host.navigate(Routes.SETTINGS) },
                     ),
                 banner = {
@@ -598,6 +604,7 @@ private fun AppNavHost(
                     onPause = vm::pause,
                     onResume = vm::resume,
                     onSearchDrug = { host.navigate(Routes.DRUG_SEARCH) },
+                    onSpacingRules = { host.navigate(Routes.SPACING_RULES) },
                 ),
                 now = container.clock::invoke,
             )
@@ -673,6 +680,55 @@ private fun AppNavHost(
                 state,
                 onQuery = { vm.setQuery(it) },
                 onPick = { host.navigate(Routes.newMedication(it.name, it.rxcui)) },
+            )
+        }
+
+        composable(Routes.SPACING_RULES) {
+            val vm = screenViewModel { SpacingRulesViewModel(container) }
+            val state by vm.state.collectAsState()
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+            RefreshOnSync(syncVersion) { vm.refresh() }
+            RefreshOnProfile(activeProfileId) { vm.refresh() }
+            SpacingRulesContent(
+                state = state,
+                onRefresh = { vm.refresh(pulled = true) },
+                onStartAdd = vm::startAdd,
+                onStartEdit = vm::startEdit,
+                onCancelForm = vm::cancelForm,
+                onReminderA = vm::setReminderA,
+                onReminderB = vm::setReminderB,
+                onMinGapMinutesText = vm::setMinGapMinutesText,
+                onLabel = vm::setLabel,
+                onSave = vm::save,
+                onDelete = vm::delete,
+            )
+        }
+
+        composable(Routes.PLANS) {
+            val vm = screenViewModel { PlansViewModel(container) }
+            val state by vm.state.collectAsState()
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+            RefreshOnSync(syncVersion) { vm.refresh() }
+            RefreshOnProfile(activeProfileId) { vm.refresh() }
+            PlansContent(
+                state = state,
+                onRefresh = { vm.refresh(pulled = true) },
+                onStartCreate = vm::startCreate,
+                onStartEdit = vm::startEdit,
+                onCancelEditor = vm::cancelEditor,
+                onEditorName = vm::setEditorName,
+                onEditorAnchorAt = vm::setEditorAnchorAt,
+                onAddStep = vm::addStep,
+                onUpdateStep = vm::updateStep,
+                onRemoveStep = vm::removeStep,
+                onSavePlan = vm::savePlan,
+                onOpenReview = vm::openReview,
+                onDismissReview = vm::dismissReview,
+                onShiftAnchorAt = vm::setShiftAnchorAt,
+                onToggleProposal = vm::toggleProposalSelection,
+                onApproveProposals = vm::approveSelectedProposals,
+                onDeletePlan = vm::deletePlan,
+                now = container.clock::invoke,
             )
         }
     }

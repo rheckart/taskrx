@@ -7,6 +7,7 @@ import com.taskrx.core.domain.Priority
 import com.taskrx.core.domain.Profile
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.ScheduleTimes
+import com.taskrx.core.domain.TimezonePolicy
 import com.taskrx.core.domain.normalizeProfileId
 import com.taskrx.core.parser.ReadPhraseOptions
 import com.taskrx.core.parser.ReminderDraft
@@ -14,10 +15,12 @@ import com.taskrx.core.parser.isSavableDraft
 import com.taskrx.core.parser.readPhrase
 import com.taskrx.core.parser.withKind
 import com.taskrx.core.parser.withName
+import com.taskrx.core.schedule.isValidTimezone
 import com.taskrx.mobile.AppContainer
 import com.taskrx.mobile.data.CreateReminderInput
 import com.taskrx.mobile.ui.components.ToastKind
 import com.taskrx.mobile.ui.components.ToastRequest
+import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -100,9 +103,17 @@ data class AddState(
     val error: String? = null,
     val profileId: String = DEFAULT_PROFILE_ID,
     val profiles: List<Profile> = emptyList(),
+    val useFixedTimezone: Boolean = false,
+    val fixedZoneId: String = ZoneId.systemDefault().id,
 ) {
+    val timezonePolicy: TimezonePolicy
+        get() = if (useFixedTimezone) TimezonePolicy.FixedZone(fixedZoneId.trim()) else TimezonePolicy.FollowLocalClock
+
+    val timezoneValid: Boolean
+        get() = !useFixedTimezone || isValidTimezone(fixedZoneId.trim())
+
     val canRead: Boolean get() = phrase.trim().isNotEmpty()
-    val canSave: Boolean get() = draft != null && isSavableDraft(draft) && !saving && !saved
+    val canSave: Boolean get() = draft != null && isSavableDraft(draft) && timezoneValid && !saving && !saved
 }
 
 /**
@@ -186,6 +197,10 @@ class AddViewModel(
 
     fun setSchedule(schedule: ScheduleTimes) = patch { it.copy(schedule = schedule) }
 
+    fun setUseFixedTimezone(fixed: Boolean) = mutable.update { it.copy(useFixedTimezone = fixed) }
+
+    fun setFixedZoneId(zoneId: String) = mutable.update { it.copy(fixedZoneId = zoneId) }
+
     fun setPillsRemaining(value: Double?) = patch { it.copy(pillsRemaining = value) }
 
     fun setPillsPerDose(value: Double?) = patch { it.copy(pillsPerDose = value) }
@@ -198,7 +213,7 @@ class AddViewModel(
         viewModelScope.launch {
             val current = mutable.value
             val draft = current.draft ?: return@launch
-            if (current.saving || current.saved || !isSavableDraft(draft)) return@launch
+            if (current.saving || current.saved || !isSavableDraft(draft) || !current.timezoneValid) return@launch
             mutable.update { it.copy(saving = true, error = null) }
             try {
                 val userId = app.session.userId
@@ -218,6 +233,7 @@ class AddViewModel(
                         pillsPerDose = draft.pillsPerDose,
                         refillReminderDays = draft.refillReminderDays,
                         profileId = current.profileId,
+                        timezonePolicy = current.timezonePolicy,
                     ),
                 )
                 app.notifications.rescheduleAfterWrite(userId)

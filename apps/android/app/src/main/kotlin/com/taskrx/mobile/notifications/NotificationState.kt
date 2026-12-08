@@ -92,8 +92,17 @@ class SnoozeStore(private val store: NotificationPrefs) {
         store.prefs.edit().putString(PROFILE_SIG_KEY, signature).commit()
     }
 
+    @Synchronized
+    fun spacingSignature(): String? = store.prefs.getString(SPACING_SIG_KEY, null)
+
+    @Synchronized
+    fun setSpacingSignature(signature: String) {
+        store.prefs.edit().putString(SPACING_SIG_KEY, signature).commit()
+    }
+
     private companion object {
         const val PROFILE_SIG_KEY = "profile_signature"
+        const val SPACING_SIG_KEY = "spacing_signature"
     }
 }
 

@@ -6,9 +6,20 @@ import com.taskrx.core.internal.toDomain
 import com.taskrx.core.internal.toFfi
 import java.time.ZoneId
 import uniffi.taskrx_core.ScheduledOccurrence as FfiScheduledOccurrence
+import uniffi.taskrx_core.effectiveZoneId as ffiEffectiveZoneId
+import uniffi.taskrx_core.isValidTimezone as ffiIsValidTimezone
 import uniffi.taskrx_core.latestOccurrenceBefore as ffiLatestOccurrenceBefore
 import uniffi.taskrx_core.nextOccurrences as ffiNextOccurrences
 import uniffi.taskrx_core.scheduledDoseUnitsAt as ffiScheduledDoseUnitsAt
+
+/** Whether [zoneId] resolves to a valid IANA timezone in `taskrx_core`. */
+fun isValidTimezone(zoneId: String): Boolean = ffiIsValidTimezone(zoneId)
+
+/** Resolves [reminder]'s effective IANA timezone against [deviceZone], falling back safely. */
+fun effectiveZoneId(
+    reminder: Reminder,
+    deviceZone: ZoneId = ZoneId.systemDefault(),
+): String = ffiCall { ffiEffectiveZoneId(reminder.toFfi(), deviceZone.id) }
 
 /** The C# `count` default on `NextOccurrences`. */
 private const val DEFAULT_COUNT = 64

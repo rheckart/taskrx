@@ -300,6 +300,8 @@ class RelaySyncCoordinator(
         val store = eventStoreProvider()
         val beforeProfiles = store.listProfiles(userId, includeArchived = true).associateBy { it.id }
         val beforeReminders = store.listReminders(userId, kind = null, includeInactive = true).associateBy { it.id }
+        val beforeSpacingRules = store.listSpacingRules(userId, profileId = null, includeInactive = true).associateBy { it.id }
+        val beforePlans = store.listPlans(userId, profileId = null, includeInactive = true).associateBy { it.id }
         val beforeInstances =
             store.listInstances(userId, null, null, null, null, null).associateBy { it.id }
         val beforeNotices = store.listNotices(userId, resolution = null).associateBy { it.id }
@@ -317,6 +319,8 @@ class RelaySyncCoordinator(
 
         val afterProfiles = store.listProfiles(userId, includeArchived = true).associateBy { it.id }
         val afterReminders = store.listReminders(userId, kind = null, includeInactive = true).associateBy { it.id }
+        val afterSpacingRules = store.listSpacingRules(userId, profileId = null, includeInactive = true).associateBy { it.id }
+        val afterPlans = store.listPlans(userId, profileId = null, includeInactive = true).associateBy { it.id }
         val afterInstances =
             store.listInstances(userId, null, null, null, null, null)
         val afterNotices = store.listNotices(userId, resolution = null)
@@ -331,7 +335,13 @@ class RelaySyncCoordinator(
             onAnswersApplied(changedInstances)
         }
 
-        if (beforeProfiles != afterProfiles || beforeReminders != afterReminders || changedInstances.isNotEmpty()) {
+        if (
+            beforeProfiles != afterProfiles ||
+            beforeReminders != afterReminders ||
+            beforeSpacingRules != afterSpacingRules ||
+            beforePlans != afterPlans ||
+            changedInstances.isNotEmpty()
+        ) {
             onScheduleApplied()
         }
     }

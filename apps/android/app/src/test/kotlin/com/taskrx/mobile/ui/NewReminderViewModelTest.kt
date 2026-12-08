@@ -4,6 +4,7 @@ import com.taskrx.core.domain.DailyTimes
 import com.taskrx.core.domain.NoneTimes
 import com.taskrx.core.domain.OnceTimes
 import com.taskrx.core.domain.ReminderKind
+import com.taskrx.core.domain.TimezonePolicy
 import com.taskrx.core.domain.dailyTimes
 import com.taskrx.core.domain.intervalTimes
 import com.taskrx.mobile.Fixture
@@ -214,5 +215,37 @@ class NewReminderViewModelTest {
             selfVm.setName("Order refills")
             selfVm.save().join()
             assertEquals("self", saved().single { it.name == "Order refills" }.profileId)
+        }
+
+    @Test
+    fun `validates and saves TimezonePolicy FixedZone vs FollowLocalClock`() =
+        withUi(NOW) {
+            val vm = vm(ReminderKind.Medication)
+            vm.setName("Thyroid")
+            assertEquals(TimezonePolicy.FollowLocalClock, vm.state.value.timezonePolicy)
+            assertTrue(vm.state.value.canSave)
+
+            vm.setUseFixedTimezone(true)
+            vm.setFixedZoneId("Not/A_Zone")
+            assertFalse(vm.state.value.timezoneValid)
+            assertFalse(vm.state.value.canSave)
+
+            vm.setFixedZoneId("America/New_York")
+            assertTrue(vm.state.value.timezoneValid)
+            assertTrue(vm.state.value.canSave)
+            vm.save().join()
+
+            val created = saved().single()
+            assertEquals(TimezonePolicy.FixedZone("America/New_York"), created.timezonePolicy)
+
+            val editVm = com.taskrx.mobile.ui.reminders.EditReminderViewModel(container)
+            editVm.load(created.id).join()
+            val editing = assertIs<com.taskrx.mobile.ui.reminders.EditState.Editing>(editVm.state.value)
+            assertTrue(editing.useFixedTimezone)
+            assertEquals("America/New_York", editing.fixedZoneId)
+
+            editVm.setFixedZoneId("Europe/London")
+            editVm.save().join()
+            assertEquals(TimezonePolicy.FixedZone("Europe/London"), container.reminders.get(created.id)?.timezonePolicy)
         }
 }

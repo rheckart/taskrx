@@ -18,6 +18,10 @@ import com.taskrx.core.domain.OnceTimes
 import com.taskrx.core.domain.PauseWindow
 import com.taskrx.core.domain.PhaseRule
 import com.taskrx.core.domain.PhasedTimes
+import com.taskrx.core.domain.Plan
+import com.taskrx.core.domain.PlanStep
+import com.taskrx.core.domain.PlanStepAction
+import com.taskrx.core.domain.PlanStepOffset
 import com.taskrx.core.domain.Priority
 import com.taskrx.core.domain.Profile
 import com.taskrx.core.domain.Reminder
@@ -27,6 +31,8 @@ import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.ReminderPhase
 import com.taskrx.core.domain.ScheduleTimes
 import com.taskrx.core.domain.SourceKind
+import com.taskrx.core.domain.SpacingRule
+import com.taskrx.core.domain.TimezonePolicy
 import com.taskrx.core.domain.WatchedSource
 import com.taskrx.core.domain.WeeklyTimes
 import com.taskrx.core.events.AnswerOccurrenceInput
@@ -47,6 +53,10 @@ import uniffi.taskrx_core.NotificationType as FfiNotificationType
 import uniffi.taskrx_core.OccurrenceOverride as FfiOccurrenceOverride
 import uniffi.taskrx_core.PauseWindow as FfiPauseWindow
 import uniffi.taskrx_core.PhaseRule as FfiPhaseRule
+import uniffi.taskrx_core.Plan as FfiPlan
+import uniffi.taskrx_core.PlanStep as FfiPlanStep
+import uniffi.taskrx_core.PlanStepAction as FfiPlanStepAction
+import uniffi.taskrx_core.PlanStepOffset as FfiPlanStepOffset
 import uniffi.taskrx_core.Priority as FfiPriority
 import uniffi.taskrx_core.Profile as FfiProfile
 import uniffi.taskrx_core.Reminder as FfiReminder
@@ -55,7 +65,9 @@ import uniffi.taskrx_core.ReminderInstance as FfiReminderInstance
 import uniffi.taskrx_core.ReminderKind as FfiReminderKind
 import uniffi.taskrx_core.ScheduleTimes as FfiScheduleTimes
 import uniffi.taskrx_core.SourceKind as FfiSourceKind
+import uniffi.taskrx_core.SpacingRule as FfiSpacingRule
 import uniffi.taskrx_core.TaskRxCoreException
+import uniffi.taskrx_core.TimezonePolicy as FfiTimezonePolicy
 import uniffi.taskrx_core.WatchedSource as FfiWatchedSource
 
 internal val bridgeJson = Json { ignoreUnknownKeys = true }
@@ -242,6 +254,29 @@ internal fun FfiMoveRefusal.toDomain(): MoveRefusal =
         FfiMoveRefusal.IN_A_PAUSE -> MoveRefusal.InAPause
     }
 
+internal fun MoveRefusal.toFfi(): FfiMoveRefusal =
+    when (this) {
+        MoveRefusal.NotATask -> FfiMoveRefusal.NOT_A_TASK
+        MoveRefusal.NotAfter -> FfiMoveRefusal.NOT_AFTER
+        MoveRefusal.InThePast -> FfiMoveRefusal.IN_THE_PAST
+        MoveRefusal.TooLate -> FfiMoveRefusal.TOO_LATE
+        MoveRefusal.AlreadyAnswered -> FfiMoveRefusal.ALREADY_ANSWERED
+        MoveRefusal.InProgress -> FfiMoveRefusal.IN_PROGRESS
+        MoveRefusal.InAPause -> FfiMoveRefusal.IN_A_PAUSE
+    }
+
+internal fun TimezonePolicy.toFfi(): FfiTimezonePolicy =
+    when (this) {
+        TimezonePolicy.FollowLocalClock -> FfiTimezonePolicy.FollowLocalClock
+        is TimezonePolicy.FixedZone -> FfiTimezonePolicy.FixedZone(zoneId)
+    }
+
+internal fun FfiTimezonePolicy.toDomain(): TimezonePolicy =
+    when (this) {
+        FfiTimezonePolicy.FollowLocalClock -> TimezonePolicy.FollowLocalClock
+        is FfiTimezonePolicy.FixedZone -> TimezonePolicy.FixedZone(zoneId)
+    }
+
 internal fun FfiReminderPhase.toDomain(): ReminderPhase =
     when (this) {
         FfiReminderPhase.Active -> ReminderPhase.Active
@@ -275,6 +310,7 @@ internal fun Reminder.toFfi(): FfiReminder =
         dosage = dosage,
         instructions = instructions,
         schedule = schedule.toFfi(),
+        timezonePolicy = timezonePolicy.toFfi(),
         priority = priority.toFfi(),
         tags = tags,
         pillsRemaining = pillsRemaining,
@@ -311,6 +347,7 @@ internal fun FfiReminder.toDomain(): Reminder =
         overrides = overrides.map(FfiOccurrenceOverride::toDomain),
         noticeRules = noticeRules.map(FfiNoticeRule::toDomain),
         profileId = profileId,
+        timezonePolicy = timezonePolicy.toDomain(),
     )
 
 internal fun ReminderInstance.toFfi(): FfiReminderInstance =
@@ -433,6 +470,104 @@ internal fun FfiProfile.toDomain(): Profile =
         id = id,
         userId = userId,
         name = name,
+        active = active,
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+    )
+
+internal fun SpacingRule.toFfi(): FfiSpacingRule =
+    FfiSpacingRule(
+        id = id,
+        userId = userId,
+        profileId = profileId,
+        reminderAId = reminderAId,
+        reminderBId = reminderBId,
+        minGapMinutes = minGapMinutes,
+        label = label,
+        active = active,
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+    )
+
+internal fun FfiSpacingRule.toDomain(): SpacingRule =
+    SpacingRule(
+        id = id,
+        userId = userId,
+        profileId = profileId,
+        reminderAId = reminderAId,
+        reminderBId = reminderBId,
+        minGapMinutes = minGapMinutes,
+        label = label,
+        active = active,
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+    )
+
+internal fun PlanStepOffset.toFfi(): FfiPlanStepOffset =
+    when (this) {
+        is PlanStepOffset.MinutesFromAnchor -> FfiPlanStepOffset.MinutesFromAnchor(offsetMinutes)
+        is PlanStepOffset.CivilDayTime -> FfiPlanStepOffset.CivilDayTime(offsetDays, time)
+    }
+
+internal fun FfiPlanStepOffset.toDomain(): PlanStepOffset =
+    when (this) {
+        is FfiPlanStepOffset.MinutesFromAnchor -> PlanStepOffset.MinutesFromAnchor(offsetMinutes)
+        is FfiPlanStepOffset.CivilDayTime -> PlanStepOffset.CivilDayTime(offsetDays, time)
+    }
+
+internal fun PlanStepAction.toFfi(): FfiPlanStepAction =
+    when (this) {
+        PlanStepAction.UpdateSchedule -> FfiPlanStepAction.UPDATE_SCHEDULE
+        PlanStepAction.OverrideOccurrence -> FfiPlanStepAction.OVERRIDE_OCCURRENCE
+    }
+
+internal fun FfiPlanStepAction.toDomain(): PlanStepAction =
+    when (this) {
+        FfiPlanStepAction.UPDATE_SCHEDULE -> PlanStepAction.UpdateSchedule
+        FfiPlanStepAction.OVERRIDE_OCCURRENCE -> PlanStepAction.OverrideOccurrence
+    }
+
+internal fun PlanStep.toFfi(): FfiPlanStep =
+    FfiPlanStep(
+        id = id,
+        reminderId = reminderId,
+        offset = offset.toFfi(),
+        action = action.toFfi(),
+        label = label,
+    )
+
+internal fun FfiPlanStep.toDomain(): PlanStep =
+    PlanStep(
+        id = id,
+        reminderId = reminderId,
+        offset = offset.toDomain(),
+        action = action.toDomain(),
+        label = label,
+    )
+
+internal fun Plan.toFfi(): FfiPlan =
+    FfiPlan(
+        id = id,
+        userId = userId,
+        profileId = profileId,
+        name = name,
+        anchorAt = anchorAt,
+        anchorDate = anchorDate,
+        steps = steps.map(PlanStep::toFfi),
+        active = active,
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+    )
+
+internal fun FfiPlan.toDomain(): Plan =
+    Plan(
+        id = id,
+        userId = userId,
+        profileId = profileId,
+        name = name,
+        anchorAt = anchorAt,
+        anchorDate = anchorDate,
+        steps = steps.map(FfiPlanStep::toDomain),
         active = active,
         createdAt = createdAt,
         updatedAt = updatedAt,

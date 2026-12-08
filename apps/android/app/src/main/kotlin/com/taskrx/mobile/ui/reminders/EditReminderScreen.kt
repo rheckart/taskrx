@@ -68,6 +68,10 @@ fun EditReminderContent(
                     schedule = state.schedule,
                     onSchedule = vm::setSchedule,
                     now = now,
+                    useFixedTimezone = state.useFixedTimezone,
+                    fixedZoneId = state.fixedZoneId,
+                    onUseFixedTimezone = vm::setUseFixedTimezone,
+                    onFixedZoneId = vm::setFixedZoneId,
                 )
                 if (state.reminder.kind == ReminderKind.Task && state.reminder.overrides.isNotEmpty()) {
                     MovedOccurrences(state.reminder, vm::removeOverride, now = now)

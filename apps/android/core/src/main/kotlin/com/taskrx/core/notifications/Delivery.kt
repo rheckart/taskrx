@@ -3,6 +3,7 @@ package com.taskrx.core.notifications
 import com.taskrx.core.domain.DEFAULT_PROFILE_ID
 import com.taskrx.core.domain.Profile
 import com.taskrx.core.domain.Reminder
+import com.taskrx.core.domain.SpacingRule
 import com.taskrx.core.internal.ffiCall
 import com.taskrx.core.internal.toDomain
 import com.taskrx.core.internal.toFfi
@@ -15,12 +16,14 @@ import uniffi.taskrx_core.belongsToReminder as ffiBelongsToReminder
 import uniffi.taskrx_core.deliveryFor as ffiDeliveryFor
 import uniffi.taskrx_core.desiredNotifications as ffiDesiredNotifications
 import uniffi.taskrx_core.desiredNotificationsForProfiles as ffiDesiredNotificationsForProfiles
+import uniffi.taskrx_core.desiredNotificationsWithSpacing as ffiDesiredNotificationsWithSpacing
 import uniffi.taskrx_core.medicationNotificationId as ffiMedicationNotificationId
 import uniffi.taskrx_core.medicationSpec as ffiMedicationSpec
 import uniffi.taskrx_core.readyNotificationId as ffiReadyNotificationId
 import uniffi.taskrx_core.snoozeNotificationId as ffiSnoozeNotificationId
 import uniffi.taskrx_core.snoozeSpec as ffiSnoozeSpec
 import uniffi.taskrx_core.snoozeSpecForProfiles as ffiSnoozeSpecForProfiles
+import uniffi.taskrx_core.snoozeSpecWithSpacing as ffiSnoozeSpecWithSpacing
 import uniffi.taskrx_core.taskIdPrefixFor as ffiTaskIdPrefixFor
 import uniffi.taskrx_core.taskNotificationId as ffiTaskNotificationId
 import uniffi.taskrx_core.taskSpec as ffiTaskSpec
@@ -92,6 +95,7 @@ data class NotificationSpec(
     val snoozed: Boolean = false,
     val asNeeded: Boolean = false,
     val profileId: String = DEFAULT_PROFILE_ID,
+    val batchGroup: String? = null,
 )
 
 fun medicationSpec(occurrence: ScheduledOccurrence): NotificationSpec =
@@ -116,6 +120,23 @@ fun snoozeSpecForProfiles(
     ffiSnoozeSpecForProfiles(
         reminder.toFfi(),
         profiles.map(Profile::toFfi),
+        scheduledTime,
+        snoozeUntil,
+        now,
+    ).toDomain()
+
+fun snoozeSpecWithSpacing(
+    reminder: Reminder,
+    profiles: List<Profile>,
+    spacingRules: List<SpacingRule>,
+    scheduledTime: Long,
+    snoozeUntil: Long,
+    now: Long,
+): NotificationSpec =
+    ffiSnoozeSpecWithSpacing(
+        reminder.toFfi(),
+        profiles.map(Profile::toFfi),
+        spacingRules.map(SpacingRule::toFfi),
         scheduledTime,
         snoozeUntil,
         now,
@@ -153,6 +174,27 @@ fun desiredNotificationsForProfiles(
         ffiDesiredNotificationsForProfiles(
             reminders = reminders.map(Reminder::toFfi),
             profiles = profiles.map(Profile::toFfi),
+            now = now,
+            zoneId = zone.id,
+            answered = answered.toFfiKeys(),
+            takings = takings,
+        )
+    }.map(FfiNotificationSpec::toDomain)
+
+fun desiredNotificationsWithSpacing(
+    reminders: List<Reminder>,
+    profiles: List<Profile>,
+    spacingRules: List<SpacingRule>,
+    now: Long,
+    zone: ZoneId = ZoneId.systemDefault(),
+    answered: Set<Pair<String, Long>> = emptySet(),
+    takings: Map<String, List<Long>> = emptyMap(),
+): List<NotificationSpec> =
+    ffiCall {
+        ffiDesiredNotificationsWithSpacing(
+            reminders = reminders.map(Reminder::toFfi),
+            profiles = profiles.map(Profile::toFfi),
+            spacingRules = spacingRules.map(SpacingRule::toFfi),
             now = now,
             zoneId = zone.id,
             answered = answered.toFfiKeys(),

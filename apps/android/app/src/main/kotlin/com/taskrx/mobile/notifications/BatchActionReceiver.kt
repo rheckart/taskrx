@@ -28,15 +28,17 @@ class BatchActionReceiver : BroadcastReceiver() {
         val action = BatchAction.fromWire(intent.getStringExtra(EXTRA_ACTION))
         val scheduledTime = intent.getLongExtra(EXTRA_TIME, -1L)
         val profileId = normalizeProfileId(intent.getStringExtra(EXTRA_PROFILE_ID))
+        val batchGroup = intent.getStringExtra(EXTRA_BATCH_GROUP)?.trim()?.ifEmpty { null }
         val reminderIds = intent.getStringArrayListExtra(EXTRA_REMINDER_IDS)
         if (intent.action != ACTION_BATCH || action == null || scheduledTime < 0 || reminderIds.isNullOrEmpty()) {
             Log.w("batch", "ignored a batch intent that could not be read")
             return null
         }
-        // The batch button stands for the whole moment within its profile, so it never sweeps another profile's doses.
+        // The batch button stands for its `(profileId, scheduledTime, batchGroup)` only, so it never
+        // sweeps another profile's doses or a spaced batch group (ADR 0024).
         val ids =
             if (intent.getBooleanExtra(EXTRA_WHOLE_MOMENT, false)) {
-                (reminderIds + NotificationPoster.doseReminderIds(context, scheduledTime, profileId)).distinct()
+                (reminderIds + NotificationPoster.doseReminderIds(context, scheduledTime, profileId, batchGroup)).distinct()
             } else {
                 reminderIds
             }
@@ -51,6 +53,7 @@ class BatchActionReceiver : BroadcastReceiver() {
         const val ACTION_BATCH = "com.taskrx.mobile.action.BATCH_ANSWER"
         const val EXTRA_ACTION = "action"
         const val EXTRA_PROFILE_ID = "profileId"
+        const val EXTRA_BATCH_GROUP = "batchGroup"
         const val EXTRA_TIME = "scheduledTime"
         /** Set on the batch notification's buttons only; a single dose's buttons answer that dose. */
         const val EXTRA_WHOLE_MOMENT = "wholeMoment"
