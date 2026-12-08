@@ -47,6 +47,7 @@ fn task_rem(
         dosage: None,
         instructions: None,
         schedule,
+        timezone_policy: taskrx_core::domain::TimezonePolicy::FollowLocalClock,
         priority: Priority::Normal,
         tags: Vec::new(),
         pills_remaining: None,

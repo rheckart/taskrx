@@ -5,7 +5,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use jiff::civil::{Date, Time};
-use jiff::tz::{Offset, TimeZone};
+use jiff::tz::TimeZone;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -18,8 +18,8 @@ use crate::domain::instance_id::INSTANCE_ID_NAMESPACE;
 use crate::domain::{
     DAYS_OF_MONTH, DEFAULT_PROFILE_NAME, InstanceAction, InstanceStatus, MAX_MOMENT_MS,
     MoveRefusal, Notice, NoticeResolution, NoticeRule, NotificationType, OccurrenceOverride,
-    PauseWindow, Priority, Profile, Reminder, ReminderAction, ReminderInstance, ReminderKind,
-    ReminderPhase, ScheduleTimes, SourceKind, WatchedSource,
+    PauseWindow, Plan, Priority, Profile, Reminder, ReminderAction, ReminderInstance, ReminderKind,
+    ReminderPhase, ScheduleTimes, SourceKind, SpacingRule, TimezonePolicy, WatchedSource,
 };
 use crate::events::store::AnswerOccurrenceInput;
 use crate::events::{
@@ -43,12 +43,14 @@ use crate::notifications::{
 use crate::parser::{
     ParseReminderOptions, PhraseReading, ReminderDraft, ReminderParseResult, ScheduleParseResult,
 };
+use crate::plan::{PlanProposal, PlanProposalRefusal};
 use crate::refill::{
     DEFAULT_PILLS_PER_DOSE, DEFAULT_REFILL_REMINDER_DAYS, RefillDecision, RefillProjection,
     RefillReconciliation, SupplyNeed, UnprojectableReason,
 };
 use crate::schedule::ScheduledOccurrence;
 use crate::snooze::{DEFAULT_SNOOZE_MINUTES, SNOOZE_CHOICES_MINUTES};
+use crate::spacing::SpacingStatus;
 use crate::sweep::{
     GRACE_PERIOD_MS, MAX_MISSED_PER_REMINDER, MissedVerdict, PlanMissedSweepInput,
     SWEEP_LOOKBACK_MS,
@@ -118,6 +120,7 @@ pub struct FfiTimelineSlot {
 pub struct FfiBatchSlot {
     pub profile_id: String,
     pub scheduled_time: i64,
+    pub batch_group: Option<String>,
     pub rows: Vec<TimelineRow>,
 }
 
@@ -183,46 +186,8 @@ pub trait FfiIdGenerator: Send + Sync {
     fn next_id(&self) -> String;
 }
 
-fn parse_fixed_offset(s: &str) -> Option<Offset> {
-    let (sign, rest) = if let Some(rest) = s.strip_prefix('+') {
-        (1i32, rest)
-    } else {
-        (-1i32, s.strip_prefix('-')?)
-    };
-    let (h, m, sec): (i32, i32, i32) = match rest.split(':').collect::<Vec<_>>().as_slice() {
-        [hh] if hh.len() == 2 => (hh.parse().ok()?, 0, 0),
-        [hhmm] if hhmm.len() == 4 => (hhmm[..2].parse().ok()?, hhmm[2..].parse().ok()?, 0),
-        [hh, mm] if hh.len() == 2 && mm.len() == 2 => (hh.parse().ok()?, mm.parse().ok()?, 0),
-        [hh, mm, ss] if hh.len() == 2 && mm.len() == 2 && ss.len() == 2 => {
-            (hh.parse().ok()?, mm.parse().ok()?, ss.parse().ok()?)
-        }
-        _ => return None,
-    };
-    if h > 18 || m > 59 || sec > 59 {
-        return None;
-    }
-    Offset::from_seconds(sign * (h * 3600 + m * 60 + sec)).ok()
-}
-
 fn resolve_tz(zone_id: &str) -> Result<TimeZone, TaskRxCoreError> {
-    if matches!(zone_id, "Z" | "UTC" | "UT" | "GMT") {
-        return Ok(TimeZone::UTC);
-    }
-    if let Ok(tz) = TimeZone::get(zone_id) {
-        return Ok(tz);
-    }
-    let trimmed = zone_id
-        .strip_prefix("UTC")
-        .or_else(|| zone_id.strip_prefix("GMT"))
-        .or_else(|| zone_id.strip_prefix("UT"))
-        .unwrap_or(zone_id);
-    if trimmed.is_empty() {
-        return Ok(TimeZone::UTC);
-    }
-    if let Some(offset) = parse_fixed_offset(trimmed) {
-        return Ok(TimeZone::fixed(offset));
-    }
-    Err(TaskRxCoreError::InvalidTimezone {
+    crate::time::resolve_zone(zone_id).ok_or_else(|| TaskRxCoreError::InvalidTimezone {
         zone_id: zone_id.to_string(),
     })
 }
@@ -764,6 +729,23 @@ pub fn batch_slots(rows: Vec<TimelineRow>) -> Vec<FfiBatchSlot> {
         .map(|slot| FfiBatchSlot {
             profile_id: slot.profile_id,
             scheduled_time: slot.scheduled_time,
+            batch_group: slot.batch_group,
+            rows: slot.rows,
+        })
+        .collect()
+}
+
+#[uniffi::export]
+pub fn batch_slots_with_spacing(
+    rows: Vec<TimelineRow>,
+    spacing_rules: Vec<SpacingRule>,
+) -> Vec<FfiBatchSlot> {
+    crate::batch::batch_slots_with_spacing(&rows, &spacing_rules)
+        .into_iter()
+        .map(|slot| FfiBatchSlot {
+            profile_id: slot.profile_id,
+            scheduled_time: slot.scheduled_time,
+            batch_group: slot.batch_group,
             rows: slot.rows,
         })
         .collect()
@@ -777,6 +759,83 @@ pub fn batch_notification_id(scheduled_time: i64) -> String {
 #[uniffi::export]
 pub fn batch_notification_id_for_profile(profile_id: String, scheduled_time: i64) -> String {
     crate::batch::batch_notification_id_for_profile(&profile_id, scheduled_time)
+}
+
+#[uniffi::export]
+pub fn batch_notification_id_for_group(
+    profile_id: String,
+    scheduled_time: i64,
+    batch_group: Option<String>,
+) -> String {
+    crate::batch::batch_notification_id_for_group(
+        &profile_id,
+        scheduled_time,
+        batch_group.as_deref(),
+    )
+}
+
+#[uniffi::export]
+pub fn batch_group_for_reminder(
+    profile_id: String,
+    reminder_id: String,
+    spacing_rules: Vec<SpacingRule>,
+) -> Option<String> {
+    crate::spacing::batch_group_for_reminder(&profile_id, &reminder_id, &spacing_rules)
+}
+
+// ---- spacing (ADR 0024) ---------------------------------------------------------------------
+
+#[uniffi::export]
+pub fn spacing_status(
+    reminder_id: String,
+    profile_id: String,
+    rules: Vec<SpacingRule>,
+    instances: Vec<ReminderInstance>,
+    now: i64,
+) -> SpacingStatus {
+    crate::spacing::spacing_status(&reminder_id, &profile_id, &rules, &instances, now)
+}
+
+#[uniffi::export]
+pub fn spacing_is_waiting(status: SpacingStatus, now: i64) -> bool {
+    status.is_waiting(now)
+}
+
+#[uniffi::export]
+pub fn spacing_statuses_for_profile(
+    reminders: Vec<Reminder>,
+    profile_id: String,
+    rules: Vec<SpacingRule>,
+    instances: Vec<ReminderInstance>,
+    now: i64,
+) -> Vec<SpacingStatus> {
+    crate::spacing::spacing_statuses_for_profile(&reminders, &profile_id, &rules, &instances, now)
+}
+
+// ---- plan (ADR 0024) ------------------------------------------------------------------------
+
+#[uniffi::export]
+pub fn plan_proposals(
+    plan: Plan,
+    reminders: Vec<Reminder>,
+    instances: Vec<ReminderInstance>,
+    now: i64,
+    zone_id: String,
+) -> Result<Vec<PlanProposal>, TaskRxCoreError> {
+    let tz = resolve_tz(&zone_id)?;
+    Ok(crate::plan::plan_proposals(
+        &plan, &reminders, &instances, now, &tz,
+    ))
+}
+
+#[uniffi::export]
+pub fn plan_proposal_applies(proposal: PlanProposal) -> bool {
+    proposal.applies()
+}
+
+#[uniffi::export]
+pub fn plan_proposal_refusal_wire(refusal: PlanProposalRefusal) -> String {
+    refusal.wire().to_string()
 }
 
 #[uniffi::export]
@@ -1236,6 +1295,25 @@ pub fn snooze_spec_for_profiles(
 }
 
 #[uniffi::export]
+pub fn snooze_spec_with_spacing(
+    reminder: Reminder,
+    profiles: Vec<Profile>,
+    spacing_rules: Vec<SpacingRule>,
+    scheduled_time: i64,
+    snooze_until: i64,
+    now: i64,
+) -> NotificationSpec {
+    crate::notifications::snooze_spec_with_spacing(
+        &reminder,
+        &profiles,
+        &spacing_rules,
+        scheduled_time,
+        snooze_until,
+        now,
+    )
+}
+
+#[uniffi::export]
 pub fn desired_notifications(
     reminders: Vec<Reminder>,
     now: i64,
@@ -1267,6 +1345,29 @@ pub fn desired_notifications_for_profiles(
 }
 
 #[uniffi::export]
+pub fn desired_notifications_with_spacing(
+    reminders: Vec<Reminder>,
+    profiles: Vec<Profile>,
+    spacing_rules: Vec<SpacingRule>,
+    now: i64,
+    zone_id: String,
+    answered: Vec<FfiOccurrenceKey>,
+    takings: HashMap<String, Vec<i64>>,
+) -> Result<Vec<NotificationSpec>, TaskRxCoreError> {
+    let tz = resolve_tz(&zone_id)?;
+    let set = keys_set(answered);
+    Ok(crate::notifications::desired_notifications_with_spacing(
+        &reminders,
+        &profiles,
+        &spacing_rules,
+        now,
+        &tz,
+        &set,
+        &takings,
+    ))
+}
+
+#[uniffi::export]
 pub fn due_while_away(
     reminders: Vec<Reminder>,
     now: i64,
@@ -1277,6 +1378,25 @@ pub fn due_while_away(
     let set = keys_set(handled);
     Ok(crate::notifications::due_while_away(
         &reminders, now, &set, &tz,
+    ))
+}
+
+#[uniffi::export]
+pub fn due_while_away_with_spacing(
+    reminders: Vec<Reminder>,
+    spacing_rules: Vec<SpacingRule>,
+    now: i64,
+    handled: Vec<FfiOccurrenceKey>,
+    zone_id: String,
+) -> Result<Vec<NotificationSpec>, TaskRxCoreError> {
+    let tz = resolve_tz(&zone_id)?;
+    let set = keys_set(handled);
+    Ok(crate::notifications::due_while_away_with_spacing(
+        &reminders,
+        &spacing_rules,
+        now,
+        &set,
+        &tz,
     ))
 }
 
@@ -1512,6 +1632,30 @@ pub fn supply_after_refill(
 }
 
 // ---- schedule -------------------------------------------------------------------------------
+
+#[uniffi::export]
+pub fn is_valid_timezone(zone_id: String) -> bool {
+    crate::time::resolve_zone(&zone_id).is_some()
+}
+
+#[uniffi::export]
+pub fn effective_zone_id(
+    reminder: Reminder,
+    device_zone_id: String,
+) -> Result<String, TaskRxCoreError> {
+    let _ = resolve_tz(&device_zone_id)?;
+    match &reminder.timezone_policy {
+        TimezonePolicy::FollowLocalClock => Ok(device_zone_id),
+        TimezonePolicy::FixedZone { zone_id } => {
+            let trimmed = zone_id.trim();
+            if crate::time::resolve_zone(trimmed).is_some() {
+                Ok(trimmed.to_string())
+            } else {
+                Ok(device_zone_id)
+            }
+        }
+    }
+}
 
 #[uniffi::export]
 pub fn next_occurrences(
@@ -2161,6 +2305,7 @@ impl FfiEventStore {
                     dosage: reminder.dosage,
                     instructions: reminder.instructions,
                     schedule: reminder.schedule,
+                    timezone_policy: reminder.timezone_policy,
                     priority: reminder.priority,
                     tags: reminder.tags,
                     pills_remaining: reminder.pills_remaining,
@@ -2657,5 +2802,94 @@ impl FfiEventStore {
 
     pub fn watched_emails(&self, user_id: String) -> Result<Vec<String>, TaskRxCoreError> {
         self.inner.watched_emails(&user_id).map_err(event_err_to_ffi)
+    }
+
+    pub fn upsert_spacing_rule(
+        &self,
+        rule: SpacingRule,
+        now_ms: i64,
+    ) -> Result<String, TaskRxCoreError> {
+        let wire = self
+            .inner
+            .upsert_spacing_rule(&rule, now_ms)
+            .map_err(event_err_to_ffi)?;
+        Ok(wire.event_id)
+    }
+
+    pub fn delete_spacing_rule(
+        &self,
+        rule_id: String,
+        deleted_at: i64,
+        now_ms: i64,
+    ) -> Result<String, TaskRxCoreError> {
+        let wire = self
+            .inner
+            .delete_spacing_rule(&rule_id, deleted_at, now_ms)
+            .map_err(event_err_to_ffi)?;
+        Ok(wire.event_id)
+    }
+
+    pub fn list_spacing_rules(
+        &self,
+        user_id: String,
+        profile_id: Option<String>,
+        include_inactive: bool,
+    ) -> Result<Vec<SpacingRule>, TaskRxCoreError> {
+        self.inner
+            .list_spacing_rules(&user_id, profile_id.as_deref(), include_inactive)
+            .map_err(event_err_to_ffi)
+    }
+
+    pub fn get_spacing_rule(&self, id: String) -> Result<Option<SpacingRule>, TaskRxCoreError> {
+        self.inner.get_spacing_rule(&id).map_err(event_err_to_ffi)
+    }
+
+    pub fn upsert_plan(&self, plan: Plan, now_ms: i64) -> Result<String, TaskRxCoreError> {
+        let wire = self
+            .inner
+            .upsert_plan(&plan, now_ms)
+            .map_err(event_err_to_ffi)?;
+        Ok(wire.event_id)
+    }
+
+    pub fn delete_plan(
+        &self,
+        plan_id: String,
+        deleted_at: i64,
+        now_ms: i64,
+    ) -> Result<String, TaskRxCoreError> {
+        let wire = self
+            .inner
+            .delete_plan(&plan_id, deleted_at, now_ms)
+            .map_err(event_err_to_ffi)?;
+        Ok(wire.event_id)
+    }
+
+    pub fn list_plans(
+        &self,
+        user_id: String,
+        profile_id: Option<String>,
+        include_inactive: bool,
+    ) -> Result<Vec<Plan>, TaskRxCoreError> {
+        self.inner
+            .list_plans(&user_id, profile_id.as_deref(), include_inactive)
+            .map_err(event_err_to_ffi)
+    }
+
+    pub fn get_plan(&self, id: String) -> Result<Option<Plan>, TaskRxCoreError> {
+        self.inner.get_plan(&id).map_err(event_err_to_ffi)
+    }
+
+    pub fn apply_plan_proposals(
+        &self,
+        proposals: Vec<PlanProposal>,
+        updated_at: i64,
+        now_ms: i64,
+    ) -> Result<Vec<String>, TaskRxCoreError> {
+        let wires = self
+            .inner
+            .apply_plan_proposals(&proposals, updated_at, now_ms)
+            .map_err(event_err_to_ffi)?;
+        Ok(wires.into_iter().map(|w| w.event_id).collect())
     }
 }

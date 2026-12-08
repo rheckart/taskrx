@@ -165,6 +165,7 @@ pub fn reminder_from_fixture(doc: &Value) -> Result<Reminder, String> {
         dosage: f.dosage,
         instructions: f.instructions,
         schedule: schedule_from_fixture(Some(&f.schedule)).unwrap_or(ScheduleTimes::None),
+        timezone_policy: taskrx_core::domain::TimezonePolicy::FollowLocalClock,
         priority: Priority::from_wire(&f.priority).unwrap_or(Priority::Normal),
         tags: f.tags,
         pills_remaining: f.pills_remaining,

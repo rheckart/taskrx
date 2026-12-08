@@ -43,6 +43,7 @@ fn make_reminder(id: &str, kind: ReminderKind, priority: Priority, schedule: Sch
         dosage: None,
         instructions: None,
         schedule,
+        timezone_policy: taskrx_core::domain::TimezonePolicy::FollowLocalClock,
         priority,
         tags: Vec::new(),
         pills_remaining: None,
@@ -324,6 +325,7 @@ fn reschedule_diff_rearm_and_tap_routing() {
         scheduled_time: 1,
         snoozed: false,
         as_needed: false,
+        batch_group: None,
     };
     let plan = plan_reschedule(
         &[spec("a", Tier::Medication, 100), spec("b", Tier::Medication, 200)],

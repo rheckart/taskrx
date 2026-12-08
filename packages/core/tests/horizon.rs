@@ -17,6 +17,7 @@ fn item(id: &str, kind: ReminderKind, schedule: ScheduleTimes, active: bool) -> 
         dosage: (kind == ReminderKind::Medication).then(|| "10mg".into()),
         instructions: None,
         schedule,
+        timezone_policy: taskrx_core::domain::TimezonePolicy::FollowLocalClock,
         priority: Priority::Normal,
         tags: Vec::new(),
         pills_remaining: None,

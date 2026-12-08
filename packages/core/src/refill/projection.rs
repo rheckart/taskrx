@@ -273,7 +273,7 @@ pub fn project_supply_needed(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{OccurrenceOverride, PauseWindow, Priority};
+    use crate::domain::{OccurrenceOverride, PauseWindow, Priority, TimezonePolicy};
 
     fn utc() -> TimeZone {
         TimeZone::UTC
@@ -308,6 +308,7 @@ mod tests {
             dosage: Some("10mg".into()),
             instructions: None,
             schedule,
+            timezone_policy: TimezonePolicy::FollowLocalClock,
             priority: Priority::Normal,
             tags: Vec::new(),
             pills_remaining,

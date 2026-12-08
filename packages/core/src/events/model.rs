@@ -5,9 +5,10 @@ use serde_json::Value;
 
 use crate::domain::{
     DAYS_OF_MONTH, InstanceStatus, Notice, NoticeResolution, NoticeRule, OccurrenceOverride,
-    PauseWindow, PhaseRule, Priority, Reminder, ReminderInstance, ReminderKind, ScheduleTimes,
-    SourceKind, WatchedSource, default_profile_id, normalize_profile_id, notice_rules_from_json,
-    overrides_from_json, parse_civil_date, parse_schedule_times, pauses_from_json, whole,
+    PauseWindow, PhaseRule, PlanStep, Priority, Reminder, ReminderInstance, ReminderKind,
+    ScheduleTimes, SourceKind, TimezonePolicy, WatchedSource, default_profile_id,
+    normalize_profile_id, notice_rules_from_json, overrides_from_json, parse_civil_date,
+    parse_schedule_times, pauses_from_json, whole,
 };
 
 use super::hlc::Hlc;
@@ -150,6 +151,8 @@ pub struct ReminderEventPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedule: Option<ScheduleTimes>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timezone_policy: Option<TimezonePolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub priority: Option<Priority>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
@@ -190,6 +193,8 @@ pub enum DomainEvent {
         #[serde(default)]
         instructions: Option<String>,
         schedule: ScheduleTimes,
+        #[serde(default)]
+        timezone_policy: TimezonePolicy,
         priority: Priority,
         #[serde(default)]
         tags: Vec<String>,
@@ -319,6 +324,49 @@ pub enum DomainEvent {
     ProfileArchived {
         profile_id: String,
         archived_at: i64,
+    },
+    #[serde(rename_all = "camelCase")]
+    SpacingRuleUpserted {
+        rule_id: String,
+        user_id: String,
+        #[serde(default = "default_profile_id")]
+        profile_id: String,
+        reminder_a_id: String,
+        reminder_b_id: String,
+        min_gap_minutes: i32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+        #[serde(default = "default_true")]
+        active: bool,
+        created_at: i64,
+        updated_at: i64,
+    },
+    #[serde(rename_all = "camelCase")]
+    SpacingRuleDeleted {
+        rule_id: String,
+        deleted_at: i64,
+    },
+    #[serde(rename_all = "camelCase")]
+    PlanUpserted {
+        plan_id: String,
+        user_id: String,
+        #[serde(default = "default_profile_id")]
+        profile_id: String,
+        name: String,
+        anchor_at: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        anchor_date: Option<String>,
+        #[serde(default)]
+        steps: Vec<PlanStep>,
+        #[serde(default = "default_true")]
+        active: bool,
+        created_at: i64,
+        updated_at: i64,
+    },
+    #[serde(rename_all = "camelCase")]
+    PlanDeleted {
+        plan_id: String,
+        deleted_at: i64,
     },
     /// Forward-compatibility fallback for `e2ee_v1` event types introduced by newer clients.
     #[serde(skip_serializing)]
@@ -567,6 +615,8 @@ pub struct LegacyReminder {
     pub instructions: Option<String>,
     #[serde(deserialize_with = "de_legacy_schedule")]
     pub schedule: ScheduleTimes,
+    #[serde(default)]
+    pub timezone_policy: TimezonePolicy,
     #[serde(default = "default_priority")]
     pub priority: Priority,
     #[serde(default, deserialize_with = "de_legacy_strings")]
@@ -605,6 +655,7 @@ impl From<Reminder> for LegacyReminder {
             dosage: r.dosage,
             instructions: r.instructions,
             schedule: r.schedule,
+            timezone_policy: r.timezone_policy,
             priority: r.priority,
             tags: r.tags,
             pills_remaining: r.pills_remaining,

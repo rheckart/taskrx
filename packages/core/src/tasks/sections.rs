@@ -264,7 +264,7 @@ pub fn assemble_tasks_tab(input: &TasksTabInput) -> TaskSections {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{Priority, ScheduleTimes};
+    use crate::domain::{Priority, ScheduleTimes, TimezonePolicy};
 
     fn task(id: &str, active: bool, scheduled_at: i64) -> Reminder {
         Reminder {
@@ -276,6 +276,7 @@ mod tests {
             dosage: None,
             instructions: None,
             schedule: ScheduleTimes::Once { at: scheduled_at },
+            timezone_policy: TimezonePolicy::FollowLocalClock,
             priority: Priority::Normal,
             tags: Vec::new(),
             pills_remaining: None,
