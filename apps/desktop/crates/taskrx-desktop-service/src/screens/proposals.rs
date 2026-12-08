@@ -5,12 +5,13 @@
 use jiff::ToSpan;
 use jiff::tz::TimeZone;
 use taskrx_core::domain::{
-    MoveRefusal, Notice, NoticeResolution, OccurrenceOverride, ReminderKind, move_refusal,
+    MoveRefusal, Notice, NoticeResolution, OccurrenceOverride, Plan, ReminderKind, move_refusal,
     with_override,
 };
 use taskrx_core::notices::{
     DEFAULT_NOTICE_HOUR, Proposal, ReadDate, notice_text, proposals_for, read_notice_date,
 };
+use taskrx_core::plan::{PlanProposal, plan_proposals};
 use taskrx_core::time::{instant_at, local_date};
 
 use crate::data::Data;
@@ -145,11 +146,69 @@ pub fn apply_patch(
     })
 }
 
+/// User-authored anchored Plan proposals, strictly separate from external `NoticeView`s
+/// so ADR 0014's ban on external notices moving medications remains absolute (ADR 0024).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlanProposalsGroup {
+    pub plan: Plan,
+    pub proposals: Vec<PlanProposal>,
+}
+
+/// Derives `PlanProposal`s for one anchored `Plan` without mutating any Reminder.
+pub fn plan_proposals_for_plan(
+    data: &Data,
+    plan: &Plan,
+    now: i64,
+    zone: &TimeZone,
+) -> Vec<PlanProposal> {
+    let reminders: Vec<_> = data
+        .reminders_for_profile(&plan.profile_id)
+        .into_iter()
+        .cloned()
+        .collect();
+    let instances: Vec<_> = data
+        .instances_for_profile(&plan.profile_id)
+        .into_iter()
+        .cloned()
+        .collect();
+    plan_proposals(plan, &reminders, &instances, now, zone)
+}
+
+/// Derives `PlanProposal`s for every active anchored `Plan` in `profile_id` without mutating
+/// any Reminder.
+pub fn plan_proposals_for_profile(
+    data: &Data,
+    profile_id: &str,
+    now: i64,
+    zone: &TimeZone,
+) -> Vec<PlanProposalsGroup> {
+    let reminders: Vec<_> = data
+        .reminders_for_profile(profile_id)
+        .into_iter()
+        .cloned()
+        .collect();
+    let instances: Vec<_> = data
+        .instances_for_profile(profile_id)
+        .into_iter()
+        .cloned()
+        .collect();
+    data.active_plans_for_profile(profile_id)
+        .into_iter()
+        .map(|plan| PlanProposalsGroup {
+            proposals: plan_proposals(plan, &reminders, &instances, now, zone),
+            plan: plan.clone(),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use taskrx_core::domain::{Priority, ScheduleTimes, SourceKind, default_profile_id};
-    use taskrx_core::events::{LegacyNotice, LegacyReminder, LegacySnapshot};
+    use taskrx_core::domain::{
+        PlanStep, PlanStepAction, PlanStepOffset, Priority, ScheduleTimes, SourceKind,
+        TimezonePolicy, default_profile_id,
+    };
+    use taskrx_core::events::{EventStore, LegacyNotice, LegacyReminder, LegacySnapshot, MasterKey};
 
     fn at(local: &str) -> i64 {
         format!("{local}[America/New_York]")
@@ -174,6 +233,7 @@ mod tests {
                     days_of_week: vec![5],
                     times: vec!["17:00".into()],
                 },
+                timezone_policy: TimezonePolicy::default(),
                 priority: Priority::Normal,
                 tags: Vec::new(),
                 pills_remaining: None,
@@ -283,5 +343,103 @@ mod tests {
         let mom_views = proposals(&data(), "mom", now, &zone);
         assert_eq!(mom_views.len(), 2);
         assert!(mom_views.iter().all(|v| v.offers.is_empty()));
+    }
+
+    #[test]
+    fn plan_proposals_are_separate_from_external_notices_and_keep_adr_0014_guard() {
+        let store = EventStore::open_in_memory(MasterKey::generate(), "dev_test").unwrap();
+        let now = at("2026-11-18T10:00");
+        store
+            .import_legacy_snapshot(
+                &LegacySnapshot {
+                    reminders: vec![LegacyReminder {
+                        id: "med1".into(),
+                        user_id: "u".into(),
+                        profile_id: default_profile_id(),
+                        kind: ReminderKind::Medication,
+                        name: "Prep solution".into(),
+                        rxcui: None,
+                        dosage: None,
+                        instructions: None,
+                        schedule: ScheduleTimes::Daily {
+                            times: vec!["08:00".into()],
+                        },
+                        timezone_policy: TimezonePolicy::default(),
+                        priority: Priority::Normal,
+                        tags: Vec::new(),
+                        pills_remaining: None,
+                        pills_per_dose: None,
+                        refill_reminder_days: None,
+                        caregiver_ids: Vec::new(),
+                        active: true,
+                        created_at: 1,
+                        updated_at: 1,
+                        pauses: Vec::new(),
+                        overrides: Vec::new(),
+                        notice_rules: vec![taskrx_core::domain::NoticeRule {
+                            source_kind: SourceKind::Email,
+                            source_value: "clinic@example.com".into(),
+                            terms: Vec::new(),
+                        }],
+                    }],
+                    notices: vec![LegacyNotice {
+                        id: "n_clinic".into(),
+                        user_id: "u".into(),
+                        source_kind: SourceKind::Email,
+                        source_value: "clinic@example.com".into(),
+                        title: "Appointment moved".into(),
+                        sentence: Some("Your visit is moved to November 25 at 3pm.".into()),
+                        received_at: now - 60_000,
+                        external_id: None,
+                        resolution: NoticeResolution::None,
+                        resolved_at: None,
+                        created_at: 1,
+                        updated_at: 1,
+                    }],
+                    ..LegacySnapshot::default()
+                },
+                now,
+            )
+            .unwrap();
+        store
+            .upsert_plan(
+                &Plan {
+                    id: "p1".into(),
+                    user_id: "u".into(),
+                    profile_id: default_profile_id(),
+                    name: "Procedure prep".into(),
+                    anchor_at: at("2026-11-25T09:00"),
+                    anchor_date: Some("2026-11-25".into()),
+                    steps: vec![PlanStep {
+                        id: "s1".into(),
+                        reminder_id: "med1".into(),
+                        offset: PlanStepOffset::CivilDayTime {
+                            offset_days: -1,
+                            time: "18:00".into(),
+                        },
+                        action: PlanStepAction::UpdateSchedule,
+                        label: Some("Evening before".into()),
+                    }],
+                    active: true,
+                    created_at: now,
+                    updated_at: now,
+                },
+                now,
+            )
+            .unwrap();
+
+        let data = Data::from_store(&store, "u").unwrap();
+        let zone = TimeZone::get("America/New_York").unwrap();
+
+        // External notice NEVER proposes moving the medication (ADR 0014).
+        let notice_views = proposals(&data, "self", now, &zone);
+        assert_eq!(notice_views.len(), 1);
+        assert!(notice_views[0].offers.is_empty());
+
+        // User-authored Plan DOES generate a human-approved PlanProposal for the medication.
+        let groups = plan_proposals_for_profile(&data, "self", now, &zone);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].proposals.len(), 1);
+        assert!(groups[0].proposals[0].applies());
     }
 }

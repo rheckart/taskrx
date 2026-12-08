@@ -572,12 +572,18 @@ private slots:
         };
         const QVariantList batchSlots = {
             QVariantMap{
+                {"key", "batch-2000-default"},
                 {"scheduled_time_ms", 2000},
+                {"batch_group", QVariant()},
                 {"time_text", "12:00 PM"},
                 {"title", "2 doses due"},
                 {"body", "Aspirin, Zinc"},
                 {"count", 2},
                 {"in_flight", false},
+                {"rows", QVariantList{
+                    QVariantMap{{"reminder_id", "r2"}, {"scheduled_time_ms", 2000}, {"name", "Aspirin"}},
+                    QVariantMap{{"reminder_id", "r3"}, {"scheduled_time_ms", 2000}, {"name", "Zinc"}},
+                }},
             },
         };
         const QVariantList asNeeded = {
@@ -1019,7 +1025,7 @@ private slots:
 
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         QVERIFY(window);
-        window->resize(980, 900);
+        window->resize(1040, 1320);
         QVERIFY(QTest::qWaitForWindowExposed(window));
         window->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(window));
@@ -1155,6 +1161,268 @@ private slots:
 
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!profilesDialog->property("visible").toBool());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
+    void phase4TimezoneSpacingSplitBatchesAndPlansWorkWithoutWarnings() {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        Bridge bridge;
+        QVERIFY(bridge.loadScene("day"));
+
+        QStringList warnings;
+
+        // 1. Standalone TodayView test: two split batch_slots at the same timestamp render
+        // separately even when rows are interleaved, plus fixed-zone chip and non-clinical wait text.
+        QQmlEngine compEngine;
+        connect(&compEngine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        compEngine.rootContext()->setContextProperty("theme", &theme);
+        compEngine.rootContext()->setContextProperty("bridge", &bridge);
+        QQmlComponent todayComp(&compEngine, QUrl("qrc:/TodayView.qml"));
+        QVERIFY2(todayComp.status() == QQmlComponent::Ready, qPrintable(todayComp.errorString()));
+        std::unique_ptr<QObject> todayObj(todayComp.create());
+        auto *todayView = qobject_cast<QQuickItem *>(todayObj.get());
+        QVERIFY(todayView);
+
+        QQuickWindow compWin;
+        compWin.resize(900, 760);
+        todayView->setParentItem(compWin.contentItem());
+        todayView->setWidth(860);
+
+        const QVariantList medications = {
+            QVariantMap{
+                {"key", "row-m1-1000"}, {"reminder_id", "m1"}, {"name", "Aspirin"},
+                {"scheduled_time_ms", 1000}, {"time_text", "8:00 AM"}, {"status", "pending"},
+                {"status_text", "Due"}, {"status_tone", "neutral"}, {"is_next", true},
+                {"answerable", true}, {"undoable", false}, {"in_flight", false}, {"take_label", "Take"},
+            },
+            QVariantMap{
+                {"key", "row-m3-1000"}, {"reminder_id", "m3"}, {"name", "Calcium"},
+                {"scheduled_time_ms", 1000}, {"time_text", "8:00 AM"}, {"status", "pending"},
+                {"status_text", "Due"}, {"status_tone", "neutral"}, {"is_next", false},
+                {"answerable", true}, {"undoable", false}, {"in_flight", false}, {"take_label", "Take"},
+                {"spacing_wait_text", "Spacing rule: wait until 12:00 PM (4 hours after Levothyroxine)"},
+            },
+            QVariantMap{
+                {"key", "row-m2-1000"}, {"reminder_id", "m2"}, {"name", "Levothyroxine"},
+                {"scheduled_time_ms", 1000}, {"time_text", "8:00 AM"}, {"status", "pending"},
+                {"status_text", "Due"}, {"status_tone", "neutral"}, {"is_next", false},
+                {"answerable", true}, {"undoable", false}, {"in_flight", false}, {"take_label", "Take"},
+                {"timezone_label", "America/New_York"},
+            },
+            QVariantMap{
+                {"key", "row-m4-1000"}, {"reminder_id", "m4"}, {"name", "Vitamin D"},
+                {"scheduled_time_ms", 1000}, {"time_text", "8:00 AM"}, {"status", "pending"},
+                {"status_text", "Due"}, {"status_tone", "neutral"}, {"is_next", false},
+                {"answerable", true}, {"undoable", false}, {"in_flight", false}, {"take_label", "Take"},
+            },
+        };
+        const QVariantList splitSlots = {
+            QVariantMap{
+                {"key", "batch-1000-default"},
+                {"scheduled_time_ms", 1000},
+                {"batch_group", QVariant()},
+                {"time_text", "8:00 AM"},
+                {"title", "2 doses due"},
+                {"body", "Aspirin, Levothyroxine"},
+                {"count", 2},
+                {"in_flight", false},
+                {"rows", QVariantList{
+                    QVariantMap{{"reminder_id", "m1"}, {"scheduled_time_ms", 1000}, {"name", "Aspirin"}},
+                    QVariantMap{{"reminder_id", "m2"}, {"scheduled_time_ms", 1000}, {"name", "Levothyroxine"}},
+                }},
+            },
+            QVariantMap{
+                {"key", "batch-1000-g1"},
+                {"scheduled_time_ms", 1000},
+                {"batch_group", "g1"},
+                {"time_text", "8:00 AM"},
+                {"title", "2 doses due"},
+                {"body", "Calcium, Vitamin D"},
+                {"count", 2},
+                {"in_flight", false},
+                {"rows", QVariantList{
+                    QVariantMap{{"reminder_id", "m3"}, {"scheduled_time_ms", 1000}, {"name", "Calcium"}},
+                    QVariantMap{{"reminder_id", "m4"}, {"scheduled_time_ms", 1000}, {"name", "Vitamin D"}},
+                }},
+            },
+        };
+        todayView->setProperty("today", QVariantMap{
+            {"tab", "medication"},
+            {"day_offset", 0},
+            {"day_heading", "Today"},
+            {"can_go_next_day", false},
+            {"hide_done", false},
+            {"as_needed_expanded", false},
+            {"medications", medications},
+            {"batch_slots", splitSlots},
+            {"as_needed", QVariantList{}},
+        });
+        compWin.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&compWin));
+        QTest::qWait(50);
+
+        const auto batchCards = findAllVisibleItems(compWin.contentItem(), "batchSlotCard");
+        QCOMPARE(batchCards.size(), 2);
+        const auto tzChips = findAllVisibleItems(compWin.contentItem(), "rowTimezoneChip");
+        QCOMPARE(tzChips.size(), 1);
+        QCOMPARE(tzChips[0]->property("text").toString(), QString("Fixed TZ: America/New_York"));
+        const auto spacingWaits = findAllVisibleItems(compWin.contentItem(), "rowSpacingWait");
+        QCOMPARE(spacingWaits.size(), 1);
+        QVERIFY(spacingWaits[0]->property("text").toString().contains("Spacing rule: wait until 12:00 PM"));
+
+        // 2. End-to-end Main.qml test: TimezonePolicy in Add/Reminders, SpacingRulesDialog,
+        // PlansDialog anchor shift, and separated Plan Proposals approval in ProposalsView.
+        QQmlApplicationEngine engine;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("bridge", &bridge);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        window->resize(1040, 1320);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        // 2a. Add a FixedZone medication in AddView.
+        bridge.switchScreen("add");
+        auto *addTzFixedBtn = findItem(window->contentItem(), "addTzFixedButton");
+        QVERIFY(addTzFixedBtn && addTzFixedBtn->isVisible());
+        clickItem(window, addTzFixedBtn);
+        auto *addTzInput = findItem(window->contentItem(), "addTzZoneInput");
+        QVERIFY(addTzInput);
+        QTRY_VERIFY(addTzInput->isVisible());
+
+        bridge.dispatch({{"type", "set_add_field"}, {"field", "name"}, {"value", "Travel Med"}});
+        bridge.dispatch({{"type", "set_add_schedule_field"}, {"field", "times"}, {"value", "9:00 AM"}});
+        bridge.dispatch({{"type", "set_add_timezone_policy"}, {"mode", "fixed_zone"}, {"zone_id", "Europe/London"}});
+        auto *saveAddBtn = findItem(window->contentItem(), "saveAddButton");
+        QVERIFY(saveAddBtn);
+        QTRY_VERIFY(saveAddBtn->isVisible());
+        clickItem(window, saveAddBtn);
+        QTRY_COMPARE(bridge.screen(), QString("today"));
+
+        // Verify fixed timezone chip on RemindersView and edit back to local clock.
+        bridge.switchScreen("reminders");
+        QTRY_VERIFY(!findAllVisibleItems(window->contentItem(), "reminderTimezoneChip").isEmpty());
+        const auto remTzChips = findAllVisibleItems(window->contentItem(), "reminderTimezoneChip");
+        QCOMPARE(remTzChips[0]->property("text").toString(), QString("Fixed TZ: Europe/London"));
+
+        QString travelId;
+        for (const QVariant &item : bridge.state().value("reminders").toMap().value("items").toList()) {
+            const QVariantMap m = item.toMap();
+            if (m.value("name").toString() == "Travel Med")
+                travelId = m.value("id").toString();
+        }
+        QVERIFY(!travelId.isEmpty());
+        bridge.dispatch({{"type", "toggle_edit_reminder"}, {"reminder_id", travelId}});
+        auto *editTzLocalBtn = findItem(window->contentItem(), "editTzLocalButton");
+        QVERIFY(editTzLocalBtn);
+        QTRY_VERIFY(editTzLocalBtn->isVisible());
+        clickItem(window, editTzLocalBtn);
+        auto *saveEditBtn = findItem(window->contentItem(), "saveEditReminderButton");
+        QVERIFY(saveEditBtn);
+        QTRY_VERIFY(saveEditBtn->isVisible());
+        clickItem(window, saveEditBtn);
+        QTRY_VERIFY(findAllVisibleItems(window->contentItem(), "reminderTimezoneChip").isEmpty());
+
+        // 2b. SpacingRulesDialog: open, create a rule, toggle active, delete, close.
+        auto *spacingBtn = findItem(window->contentItem(), "spacingRulesButton");
+        QVERIFY(spacingBtn && spacingBtn->isVisible());
+        clickItem(window, spacingBtn);
+        auto *spacingDialog = window->findChild<QObject *>("spacingRulesDialog");
+        QVERIFY(spacingDialog);
+        QTRY_VERIFY(spacingDialog->property("opened").toBool());
+        auto *spacingRoot = spacingDialog->property("contentItem").value<QQuickItem *>();
+        QVERIFY(spacingRoot);
+
+        const QVariantList srCandidates =
+            bridge.state().value("spacing_rules").toMap().value("candidate_reminders").toList();
+        QVERIFY(srCandidates.size() >= 2);
+        const QString remAId = srCandidates[0].toMap().value("id").toString();
+        const QString remBId = srCandidates[1].toMap().value("id").toString();
+
+        bridge.dispatch({
+            {"type", "set_spacing_rule_draft"},
+            {"reminder_a_id", remAId},
+            {"reminder_b_id", remBId},
+            {"min_gap_minutes", "240"},
+            {"label", "4 hours apart"},
+        });
+        auto *saveRuleBtn = findItem(spacingRoot, "saveSpacingRuleButton");
+        QVERIFY(saveRuleBtn);
+        QTRY_VERIFY(saveRuleBtn->isEnabled());
+        clickItem(window, saveRuleBtn);
+        QTRY_COMPARE(bridge.state().value("spacing_rules").toMap().value("items").toList().size(), 1);
+
+        const QString ruleId =
+            bridge.state().value("spacing_rules").toMap().value("items").toList()[0].toMap().value("id").toString();
+        bridge.dispatch({{"type", "toggle_spacing_rule_active"}, {"rule_id", ruleId}});
+        QTRY_COMPARE(bridge.state().value("spacing_rules").toMap().value("active_count").toInt(), 0);
+        bridge.dispatch({{"type", "delete_spacing_rule"}, {"rule_id", ruleId}});
+        QTRY_COMPARE(bridge.state().value("spacing_rules").toMap().value("items").toList().size(), 0);
+
+        auto *closeSpacingBtn = findItem(spacingRoot, "closeSpacingRulesDialogButton");
+        QVERIFY(closeSpacingBtn);
+        clickItem(window, closeSpacingBtn);
+        QTRY_VERIFY(!spacingDialog->property("visible").toBool());
+
+        // 2c. PlansDialog + separated Plan Proposals in ProposalsView.
+        auto *plansBtn = findItem(window->contentItem(), "plansButton");
+        QVERIFY(plansBtn && plansBtn->isVisible());
+        clickItem(window, plansBtn);
+        auto *plansDialog = window->findChild<QObject *>("plansDialog");
+        QVERIFY(plansDialog);
+        QTRY_VERIFY(plansDialog->property("opened").toBool());
+        auto *plansRoot = plansDialog->property("contentItem").value<QQuickItem *>();
+        QVERIFY(plansRoot);
+
+        bridge.dispatch({{"type", "set_plan_draft_field"}, {"field", "name"}, {"value", "Procedure prep"}});
+        bridge.dispatch({{"type", "set_plan_draft_field"}, {"field", "anchor_date"}, {"value", "2026-11-25"}});
+        bridge.dispatch({{"type", "set_plan_draft_field"}, {"field", "anchor_time"}, {"value", "09:00"}});
+        bridge.dispatch({{"type", "set_plan_step_field"}, {"index", 0}, {"field", "reminder_id"}, {"value", travelId}});
+        bridge.dispatch({{"type", "set_plan_step_field"}, {"index", 0}, {"field", "offset_days"}, {"value", "-1"}});
+        bridge.dispatch({{"type", "set_plan_step_field"}, {"index", 0}, {"field", "time"}, {"value", "18:30"}});
+        auto *savePlanBtn = findItem(plansRoot, "savePlanButton");
+        QVERIFY(savePlanBtn);
+        clickItem(window, savePlanBtn);
+
+        QTRY_COMPARE(bridge.state().value("plans").toMap().value("plans_count").toInt(), 1);
+        QTRY_COMPARE(bridge.state().value("plans").toMap().value("pending_proposals_count").toInt(), 1);
+
+        const QString planId =
+            bridge.state().value("plans").toMap().value("items").toList()[0].toMap().value("id").toString();
+        bridge.dispatch({
+            {"type", "shift_plan_anchor"},
+            {"plan_id", planId},
+            {"anchor_date", "2026-11-27"},
+            {"anchor_time", "10:00"},
+        });
+        QTRY_COMPARE(bridge.state().value("plans").toMap().value("pending_proposals_count").toInt(), 1);
+
+        auto *closePlansBtn = findItem(plansRoot, "closePlansDialogButton");
+        QVERIFY(closePlansBtn);
+        clickItem(window, closePlansBtn);
+        QTRY_VERIFY(!plansDialog->property("visible").toBool());
+
+        // Approve the anchored plan proposal from ProposalsView (strictly separate from External Notices).
+        bridge.switchScreen("proposals");
+        auto *planPropsSection = findItem(window->contentItem(), "planProposalsSection");
+        QVERIFY(planPropsSection && planPropsSection->isVisible());
+        auto *approveStepBtn = findItem(window->contentItem(), "proposalsApproveStep_" + planId + "_step-1");
+        QVERIFY(approveStepBtn);
+        QTRY_VERIFY(approveStepBtn->isVisible());
+        clickItem(window, approveStepBtn);
+        QTRY_COMPARE(bridge.state().value("plans").toMap().value("pending_proposals_count").toInt(), 0);
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }

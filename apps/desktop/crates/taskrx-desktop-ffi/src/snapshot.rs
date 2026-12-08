@@ -1,19 +1,24 @@
 //! Full serialized snapshot of `UiState` for the Qt6/QML frontend.
 
+use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde::Serialize;
-use taskrx_core::batch::{batch_slots, batch_text};
+use taskrx_core::batch::{batch_slots_with_spacing, batch_text};
 use taskrx_core::domain::{
-    DEFAULT_PROFILE_ID, DEFAULT_PROFILE_NAME, InstanceStatus, ReminderAction, ReminderKind,
-    ReminderPhase, ScheduleTimes, normalize_profile_id, reminder_actions, reminder_phase_in_zone,
+    DEFAULT_PROFILE_ID, DEFAULT_PROFILE_NAME, InstanceStatus, PlanStepAction, ReminderAction,
+    ReminderKind, ReminderPhase, ScheduleTimes, TimezonePolicy, normalize_profile_id,
+    reminder_actions, reminder_phase_in_zone,
 };
-use taskrx_core::schedule::scheduled_dose_units_at;
+use taskrx_core::schedule::{effective_zone, scheduled_dose_units_at};
 use taskrx_core::tasks::plus_days_at_same_time;
+use taskrx_core::time::local_date;
 use taskrx_core::timeline::TimelineRow;
 use taskrx_desktop_service::data::Data;
 use taskrx_desktop_service::screens::backlog::{BacklogEntry, backlog, just_recorded};
 use taskrx_desktop_service::screens::catch_up::{CatchUpDay, catch_up, total};
-use taskrx_desktop_service::screens::proposals::{NoticeView, proposals};
+use taskrx_desktop_service::screens::proposals::{
+    NoticeView, PlanProposalsGroup, plan_proposals_for_profile, proposals,
+};
 use taskrx_desktop_service::screens::timing::{
     GapUnit, IntervalUnit, TimingForm, TimingKind, in_the_past, read_form,
 };
@@ -56,6 +61,8 @@ pub struct Snapshot {
     pub zone: String,
     pub toast: Option<ToastSnapshot>,
     pub profiles: ProfilesSnapshot,
+    pub spacing_rules: SpacingRulesSnapshot,
+    pub plans: PlansSnapshot,
     pub badges: BadgesSnapshot,
     pub today: Option<TodaySnapshot>,
     pub catch_up: Option<CatchUpSnapshot>,
@@ -95,6 +102,7 @@ pub struct BadgesSnapshot {
     pub catch_up: usize,
     pub backlog: usize,
     pub proposals: usize,
+    pub plan_proposals: usize,
     pub medications: usize,
     pub tasks: usize,
 }
@@ -126,6 +134,9 @@ pub struct TimelineRowSnapshot {
     pub dose_units: Option<f64>,
     pub units_consumed: Option<f64>,
     pub dose_text: Option<String>,
+    pub timezone_label: Option<String>,
+    pub spacing_wait_text: Option<String>,
+    pub spacing_ready_at_ms: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -157,7 +168,9 @@ pub struct BatchSlotRowRef {
 
 #[derive(Debug, Serialize)]
 pub struct BatchSlotSnapshot {
+    pub key: String,
     pub scheduled_time_ms: i64,
+    pub batch_group: Option<String>,
     pub time_text: String,
     pub title: String,
     pub body: String,
@@ -332,9 +345,138 @@ pub struct NoticeSnapshot {
 }
 
 #[derive(Debug, Serialize)]
+pub struct PlanProposalItemSnapshot {
+    pub key: String,
+    pub plan_id: String,
+    pub step_id: String,
+    pub reminder_id: String,
+    pub reminder_name: String,
+    pub reminder_kind: Option<&'static str>,
+    pub label: Option<String>,
+    pub line: String,
+    pub applies: bool,
+    pub dismissed: bool,
+    pub refusal_wire: Option<&'static str>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PlanProposalGroupSnapshot {
+    pub key: String,
+    pub plan_id: String,
+    pub plan_name: String,
+    pub anchor_at_ms: i64,
+    pub anchor_date: String,
+    pub anchor_text: String,
+    pub applicable_count: usize,
+    pub proposals: Vec<PlanProposalItemSnapshot>,
+}
+
+#[derive(Debug, Serialize)]
 pub struct ProposalsSnapshot {
     pub empty_text: Option<&'static str>,
     pub notices: Vec<NoticeSnapshot>,
+    pub plan_proposals: Vec<PlanProposalGroupSnapshot>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ReminderOptionSnapshot {
+    pub id: String,
+    pub name: String,
+    pub kind: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SpacingRuleItemSnapshot {
+    pub id: String,
+    pub reminder_a_id: String,
+    pub reminder_a_name: String,
+    pub reminder_b_id: String,
+    pub reminder_b_name: String,
+    pub min_gap_minutes: i32,
+    pub gap_text: String,
+    pub label: Option<String>,
+    pub active: bool,
+    pub editing: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SpacingRuleDraftSnapshot {
+    pub rule_id: Option<String>,
+    pub reminder_a_id: String,
+    pub reminder_b_id: String,
+    pub min_gap_minutes: String,
+    pub label: String,
+    pub active: bool,
+    pub can_save: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SpacingRulesSnapshot {
+    pub open: bool,
+    pub profile_name: String,
+    pub active_count: usize,
+    pub items: Vec<SpacingRuleItemSnapshot>,
+    pub candidate_reminders: Vec<ReminderOptionSnapshot>,
+    pub draft: SpacingRuleDraftSnapshot,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PlanStepItemSnapshot {
+    pub id: String,
+    pub reminder_id: String,
+    pub reminder_name: String,
+    pub offset_text: String,
+    pub action: &'static str,
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PlanItemSnapshot {
+    pub id: String,
+    pub name: String,
+    pub anchor_at_ms: i64,
+    pub anchor_date: String,
+    pub anchor_time: String,
+    pub anchor_text: String,
+    pub active: bool,
+    pub editing: bool,
+    pub steps: Vec<PlanStepItemSnapshot>,
+    pub applicable_count: usize,
+    pub proposals: Vec<PlanProposalItemSnapshot>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PlanStepDraftSnapshot {
+    pub id: String,
+    pub reminder_id: String,
+    pub offset_mode: &'static str,
+    pub offset_days: String,
+    pub time: String,
+    pub offset_minutes: String,
+    pub action: &'static str,
+    pub label: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PlanDraftSnapshot {
+    pub plan_id: Option<String>,
+    pub name: String,
+    pub anchor_date: String,
+    pub anchor_time: String,
+    pub steps: Vec<PlanStepDraftSnapshot>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PlansSnapshot {
+    pub open: bool,
+    pub profile_name: String,
+    pub plans_count: usize,
+    pub pending_proposals_count: usize,
+    pub items: Vec<PlanItemSnapshot>,
+    pub candidate_reminders: Vec<ReminderOptionSnapshot>,
+    pub draft: PlanDraftSnapshot,
 }
 
 #[derive(Debug, Serialize)]
@@ -352,6 +494,9 @@ pub struct AddSnapshot {
     pub instructions: String,
     pub schedule_text: Option<String>,
     pub schedule: ScheduleFormSnapshot,
+    pub timezone_policy: &'static str,
+    pub timezone_zone_id: String,
+    pub timezone_valid: bool,
     pub saving: bool,
     pub waiting_word: Option<&'static str>,
     pub can_save: bool,
@@ -368,6 +513,9 @@ pub struct EditReminderSnapshot {
     pub dosage: String,
     pub instructions: String,
     pub schedule: ScheduleFormSnapshot,
+    pub timezone_policy: &'static str,
+    pub timezone_zone_id: String,
+    pub timezone_valid: bool,
     pub can_save: bool,
     pub cannot_save_hint: Option<String>,
 }
@@ -389,6 +537,9 @@ pub struct ReminderItemSnapshot {
     pub title: String,
     pub kind: &'static str,
     pub schedule_text: String,
+    pub timezone_policy: &'static str,
+    pub timezone_zone_id: Option<String>,
+    pub timezone_label: Option<String>,
     pub phase: &'static str,
     pub phase_text: &'static str,
     pub paused: bool,
@@ -547,6 +698,16 @@ fn dose_snapshot_fields(
     (dose_units, recorded_units, dose_text)
 }
 
+fn timezone_label_for(data: &Data, reminder_id: &str) -> Option<String> {
+    match &data.reminder(reminder_id)?.timezone_policy {
+        TimezonePolicy::FollowLocalClock => None,
+        TimezonePolicy::FixedZone { zone_id } => {
+            let trimmed = zone_id.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        }
+    }
+}
+
 fn build_today_row(s: &UiState, data: &Data, r: &Row, task: bool) -> TimelineRowSnapshot {
     let key = row_key(&r.row.reminder_id, r.row.scheduled_time);
     let status_text = if r.shown == InstanceStatus::Snoozed {
@@ -566,6 +727,22 @@ fn build_today_row(s: &UiState, data: &Data, r: &Row, task: bool) -> TimelineRow
     };
     let answerable = r.is_answerable();
     let (dose_units, units_consumed, dose_text) = dose_snapshot_fields(s, data, &r.row);
+    let timezone_label = timezone_label_for(data, &r.row.reminder_id);
+    let (spacing_wait_text, spacing_ready_at_ms) = match r.spacing_status.as_ref() {
+        Some(status) => {
+            let partner_name = status
+                .active_waits
+                .first()
+                .and_then(|w| data.reminder(&w.partner_reminder_id))
+                .map(|rem| rem.name.as_str())
+                .unwrap_or("");
+            (
+                words::spacing_wait_line(status, partner_name, &s.zone),
+                status.ready_at,
+            )
+        }
+        None => (None, None),
+    };
     TimelineRowSnapshot {
         key,
         reminder_id: r.row.reminder_id.clone(),
@@ -592,6 +769,9 @@ fn build_today_row(s: &UiState, data: &Data, r: &Row, task: bool) -> TimelineRow
         dose_units,
         units_consumed,
         dose_text,
+        timezone_label,
+        spacing_wait_text,
+        spacing_ready_at_ms,
     }
 }
 
@@ -599,6 +779,7 @@ fn build_late_row(s: &UiState, data: &Data, r: &TimelineRow) -> TimelineRowSnaps
     let key = row_key(&r.reminder_id, r.scheduled_time);
     let task = r.kind == ReminderKind::Task;
     let (dose_units, units_consumed, dose_text) = dose_snapshot_fields(s, data, r);
+    let timezone_label = timezone_label_for(data, &r.reminder_id);
     TimelineRowSnapshot {
         key,
         reminder_id: r.reminder_id.clone(),
@@ -625,6 +806,9 @@ fn build_late_row(s: &UiState, data: &Data, r: &TimelineRow) -> TimelineRowSnaps
         dose_units,
         units_consumed,
         dose_text,
+        timezone_label,
+        spacing_wait_text: None,
+        spacing_ready_at_ms: None,
     }
 }
 
@@ -677,17 +861,26 @@ fn build_today(s: &UiState, data: &Data, today: &Today, now: i64) -> TodaySnapsh
         Vec::new()
     };
 
+    let profile_id = s.resolved_active_profile_id();
+    let spacing_rules = data.active_spacing_rules_for_profile(&profile_id);
     let raw_meds: Vec<TimelineRow> = today.medications.iter().map(|r| r.row.clone()).collect();
-    let slots = batch_slots(&raw_meds)
+    let slots = batch_slots_with_spacing(&raw_meds, &spacing_rules)
         .into_iter()
         .filter(|slot| slot.scheduled_time <= now + BATCH_DUE_SOON_MS)
         .map(|slot| {
             let scheduled_time_ms = slot.scheduled_time;
+            let batch_group = slot.batch_group;
+            let key = format!(
+                "batch-{scheduled_time_ms}-{}",
+                batch_group.as_deref().unwrap_or("default")
+            );
             let rows = slot.rows;
             let names: Vec<String> = rows.iter().map(|r| r.name.clone()).collect();
             let text = batch_text(&names);
             BatchSlotSnapshot {
+                key,
                 scheduled_time_ms,
+                batch_group,
                 time_text: words::clock(scheduled_time_ms, &s.zone),
                 title: text.title,
                 body: text.body,
@@ -951,7 +1144,42 @@ fn build_backlog(s: &UiState, entries: &[BacklogEntry], now: i64) -> BacklogSnap
     }
 }
 
-fn build_proposals(s: &UiState, notices: &[NoticeView]) -> ProposalsSnapshot {
+fn build_plan_proposal_items(
+    s: &UiState,
+    plan_updated_at: i64,
+    group: &PlanProposalsGroup,
+) -> Vec<PlanProposalItemSnapshot> {
+    group
+        .proposals
+        .iter()
+        .map(|p| {
+            let dismissed =
+                s.is_plan_proposal_dismissed(&group.plan.id, plan_updated_at, &p.step_id);
+            PlanProposalItemSnapshot {
+                key: format!("plan-prop-{}-{}", group.plan.id, p.step_id),
+                plan_id: group.plan.id.clone(),
+                step_id: p.step_id.clone(),
+                reminder_id: p.reminder_id.clone(),
+                reminder_name: p
+                    .reminder_name
+                    .clone()
+                    .unwrap_or_else(|| p.reminder_id.clone()),
+                reminder_kind: p.reminder_kind.map(ReminderKind::wire),
+                label: p.label.clone(),
+                line: words::plan_proposal_line(p, &s.zone),
+                applies: p.applies() && !dismissed,
+                dismissed,
+                refusal_wire: p.refusal.map(|r| r.wire()),
+            }
+        })
+        .collect()
+}
+
+fn build_proposals(
+    s: &UiState,
+    notices: &[NoticeView],
+    plan_groups: &[PlanProposalsGroup],
+) -> ProposalsSnapshot {
     let items = notices
         .iter()
         .map(|v| {
@@ -1013,9 +1241,250 @@ fn build_proposals(s: &UiState, notices: &[NoticeView]) -> ProposalsSnapshot {
             }
         })
         .collect();
+
+    let plan_proposals = plan_groups
+        .iter()
+        .filter_map(|group| {
+            let proposals = build_plan_proposal_items(s, group.plan.updated_at, group);
+            let applicable_count = proposals.iter().filter(|p| p.applies).count();
+            if applicable_count == 0 {
+                return None;
+            }
+            let anchor_date = group.plan.anchor_date.clone().unwrap_or_else(|| {
+                let d = local_date(group.plan.anchor_at, &s.zone);
+                format!("{:04}-{:02}-{:02}", d.year(), d.month(), d.day())
+            });
+            Some(PlanProposalGroupSnapshot {
+                key: format!("plan-group-{}", group.plan.id),
+                plan_id: group.plan.id.clone(),
+                plan_name: group.plan.name.clone(),
+                anchor_at_ms: group.plan.anchor_at,
+                anchor_date,
+                anchor_text: format!(
+                    "{}, {}",
+                    words::day(group.plan.anchor_at, &s.zone),
+                    words::clock(group.plan.anchor_at, &s.zone)
+                ),
+                applicable_count,
+                proposals,
+            })
+        })
+        .collect();
+
     ProposalsSnapshot {
         empty_text: notices.is_empty().then_some("No notices waiting."),
         notices: items,
+        plan_proposals,
+    }
+}
+
+fn candidate_reminders_for_profile(data: &Data, profile_id: &str) -> Vec<ReminderOptionSnapshot> {
+    let mut list: Vec<ReminderOptionSnapshot> = data
+        .reminders_for_profile(profile_id)
+        .into_iter()
+        .filter(|r| r.active)
+        .map(|r| ReminderOptionSnapshot {
+            id: r.id.clone(),
+            name: r.name.clone(),
+            kind: r.kind.wire(),
+        })
+        .collect();
+    list.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    list
+}
+
+fn build_spacing_rules(s: &UiState) -> SpacingRulesSnapshot {
+    let Some(data) = s.data.as_ref() else {
+        return SpacingRulesSnapshot {
+            open: false,
+            profile_name: DEFAULT_PROFILE_NAME.to_string(),
+            active_count: 0,
+            items: Vec::new(),
+            candidate_reminders: Vec::new(),
+            draft: SpacingRuleDraftSnapshot {
+                rule_id: None,
+                reminder_a_id: String::new(),
+                reminder_b_id: String::new(),
+                min_gap_minutes: "240".to_string(),
+                label: String::new(),
+                active: true,
+                can_save: false,
+                error: None,
+            },
+        };
+    };
+    let profile_id = s.resolved_active_profile_id();
+    let profile_name = data.active_profile_name(&profile_id);
+    let candidate_reminders = candidate_reminders_for_profile(data, &profile_id);
+    let rules = data.spacing_rules_for_profile(&profile_id);
+    let active_count = rules.iter().filter(|r| r.active).count();
+    let editing_id = s.spacing_rule_draft.rule_id.as_deref();
+    let items: Vec<SpacingRuleItemSnapshot> = rules
+        .into_iter()
+        .map(|r| {
+            let a_name = data
+                .reminder(&r.reminder_a_id)
+                .map_or_else(|| r.reminder_a_id.clone(), |rem| rem.name.clone());
+            let b_name = data
+                .reminder(&r.reminder_b_id)
+                .map_or_else(|| r.reminder_b_id.clone(), |rem| rem.name.clone());
+            SpacingRuleItemSnapshot {
+                id: r.id.clone(),
+                reminder_a_id: r.reminder_a_id.clone(),
+                reminder_a_name: a_name,
+                reminder_b_id: r.reminder_b_id.clone(),
+                reminder_b_name: b_name,
+                min_gap_minutes: r.min_gap_minutes,
+                gap_text: words::gap_minutes(r.min_gap_minutes),
+                label: r.label.clone(),
+                active: r.active,
+                editing: editing_id == Some(r.id.as_str()),
+            }
+        })
+        .collect();
+    let d = &s.spacing_rule_draft;
+    let can_save = !d.reminder_a_id.trim().is_empty()
+        && !d.reminder_b_id.trim().is_empty()
+        && d.reminder_a_id.trim() != d.reminder_b_id.trim()
+        && d.parsed_gap_minutes().is_some();
+    SpacingRulesSnapshot {
+        open: s.spacing_rules_panel_open,
+        profile_name,
+        active_count,
+        items,
+        candidate_reminders,
+        draft: SpacingRuleDraftSnapshot {
+            rule_id: d.rule_id.clone(),
+            reminder_a_id: d.reminder_a_id.clone(),
+            reminder_b_id: d.reminder_b_id.clone(),
+            min_gap_minutes: d.min_gap_minutes.clone(),
+            label: d.label.clone(),
+            active: d.active,
+            can_save,
+            error: d.error.clone(),
+        },
+    }
+}
+
+fn build_plans(s: &UiState, plan_groups: &[PlanProposalsGroup]) -> PlansSnapshot {
+    let Some(data) = s.data.as_ref() else {
+        return PlansSnapshot {
+            open: false,
+            profile_name: DEFAULT_PROFILE_NAME.to_string(),
+            plans_count: 0,
+            pending_proposals_count: 0,
+            items: Vec::new(),
+            candidate_reminders: Vec::new(),
+            draft: PlanDraftSnapshot {
+                plan_id: None,
+                name: String::new(),
+                anchor_date: String::new(),
+                anchor_time: "09:00".to_string(),
+                steps: Vec::new(),
+                error: None,
+            },
+        };
+    };
+    let profile_id = s.resolved_active_profile_id();
+    let profile_name = data.active_profile_name(&profile_id);
+    let candidate_reminders = candidate_reminders_for_profile(data, &profile_id);
+    let editing_id = s.plan_draft.plan_id.as_deref();
+    let mut pending_proposals_count = 0usize;
+    let items: Vec<PlanItemSnapshot> = data
+        .plans_for_profile(&profile_id)
+        .into_iter()
+        .map(|plan| {
+            let anchor_date = plan.anchor_date.clone().unwrap_or_else(|| {
+                let d = local_date(plan.anchor_at, &s.zone);
+                format!("{:04}-{:02}-{:02}", d.year(), d.month(), d.day())
+            });
+            let anchor_time = Timestamp::from_millisecond(plan.anchor_at)
+                .map(|t| {
+                    let tm = t.to_zoned(s.zone.clone()).time();
+                    format!("{:02}:{:02}", tm.hour(), tm.minute())
+                })
+                .unwrap_or_else(|_| "09:00".to_string());
+            let steps: Vec<PlanStepItemSnapshot> = plan
+                .steps
+                .iter()
+                .map(|step| PlanStepItemSnapshot {
+                    id: step.id.clone(),
+                    reminder_id: step.reminder_id.clone(),
+                    reminder_name: data
+                        .reminder(&step.reminder_id)
+                        .map_or_else(|| step.reminder_id.clone(), |r| r.name.clone()),
+                    offset_text: words::plan_step_offset_text(&step.offset),
+                    action: match step.action {
+                        PlanStepAction::UpdateSchedule => "update_schedule",
+                        PlanStepAction::OverrideOccurrence => "override_occurrence",
+                    },
+                    label: step.label.clone(),
+                })
+                .collect();
+            let proposals = plan_groups
+                .iter()
+                .find(|g| g.plan.id == plan.id)
+                .map(|g| build_plan_proposal_items(s, plan.updated_at, g))
+                .unwrap_or_default();
+            let applicable_count = proposals.iter().filter(|p| p.applies).count();
+            pending_proposals_count += applicable_count;
+            PlanItemSnapshot {
+                id: plan.id.clone(),
+                name: plan.name.clone(),
+                anchor_at_ms: plan.anchor_at,
+                anchor_date,
+                anchor_time,
+                anchor_text: format!(
+                    "{}, {}",
+                    words::day(plan.anchor_at, &s.zone),
+                    words::clock(plan.anchor_at, &s.zone)
+                ),
+                active: plan.active,
+                editing: editing_id == Some(plan.id.as_str()),
+                steps,
+                applicable_count,
+                proposals,
+            }
+        })
+        .collect();
+    let d = &s.plan_draft;
+    let draft = PlanDraftSnapshot {
+        plan_id: d.plan_id.clone(),
+        name: d.name.clone(),
+        anchor_date: d.anchor_date.clone(),
+        anchor_time: d.anchor_time.clone(),
+        steps: d
+            .steps
+            .iter()
+            .map(|step| PlanStepDraftSnapshot {
+                id: step.id.clone(),
+                reminder_id: step.reminder_id.clone(),
+                offset_mode: step.offset_mode.wire(),
+                offset_days: step.offset_days.clone(),
+                time: step.time.clone(),
+                offset_minutes: step.offset_minutes.clone(),
+                action: match step.action {
+                    PlanStepAction::UpdateSchedule => "update_schedule",
+                    PlanStepAction::OverrideOccurrence => "override_occurrence",
+                },
+                label: step.label.clone(),
+            })
+            .collect(),
+        error: d.error.clone(),
+    };
+    PlansSnapshot {
+        open: s.plans_panel_open,
+        profile_name,
+        plans_count: items.len(),
+        pending_proposals_count,
+        items,
+        candidate_reminders,
+        draft,
     }
 }
 
@@ -1086,10 +1555,13 @@ fn build_add(s: &UiState, now: i64) -> AddSnapshot {
         }
         None => (false, false, Vec::new(), None),
     };
+    let timezone_valid = a.resolved_timezone_policy().is_some();
     let can_save = s.can_save();
     let cannot_save_hint = if !can_save {
         if a.name.trim().is_empty() {
             Some("Give it a name".to_string())
+        } else if !timezone_valid {
+            Some("Enter a valid IANA timezone, like America/New_York".to_string())
         } else if !schedule.reading_valid {
             Some(schedule.reading_text.clone())
         } else {
@@ -1115,6 +1587,13 @@ fn build_add(s: &UiState, now: i64) -> AddSnapshot {
         instructions: a.instructions.clone(),
         schedule_text,
         schedule,
+        timezone_policy: if a.timezone_fixed {
+            "fixed_zone"
+        } else {
+            "follow_local_clock"
+        },
+        timezone_zone_id: a.timezone_zone_id.clone(),
+        timezone_valid,
         saving: false,
         waiting_word: None,
         can_save,
@@ -1130,10 +1609,13 @@ fn build_edit_reminder(s: &UiState, data: &Data, now: i64) -> Option<EditReminde
         .map_or_else(|| DEFAULT_PROFILE_NAME.to_string(), |p| p.name.clone());
     let is_medication = edit.kind == ReminderKind::Medication;
     let schedule = build_schedule_form(&edit.schedule, is_medication, true, now, &s.zone);
+    let timezone_valid = edit.resolved_timezone_policy().is_some();
     let can_save = s.can_save_edit();
     let cannot_save_hint = if !can_save {
         if edit.name.trim().is_empty() {
             Some("Give it a name".to_string())
+        } else if !timezone_valid {
+            Some("Enter a valid IANA timezone, like America/New_York".to_string())
         } else if !schedule.reading_valid {
             Some(schedule.reading_text.clone())
         } else {
@@ -1151,6 +1633,13 @@ fn build_edit_reminder(s: &UiState, data: &Data, now: i64) -> Option<EditReminde
         dosage: edit.dosage.clone(),
         instructions: edit.instructions.clone(),
         schedule,
+        timezone_policy: if edit.timezone_fixed {
+            "fixed_zone"
+        } else {
+            "follow_local_clock"
+        },
+        timezone_zone_id: edit.timezone_zone_id.clone(),
+        timezone_valid,
         can_save,
         cannot_save_hint,
     })
@@ -1309,6 +1798,15 @@ fn build_reminders(s: &UiState, data: &Data, profile_id: &str, now: i64) -> Remi
                     }
                 })
                 .collect();
+            let (timezone_policy, timezone_zone_id, timezone_label) = match &r.timezone_policy {
+                TimezonePolicy::FollowLocalClock => ("follow_local_clock", None, None),
+                TimezonePolicy::FixedZone { zone_id } => {
+                    let trimmed = zone_id.trim();
+                    let z = (!trimmed.is_empty()).then(|| trimmed.to_string());
+                    ("fixed_zone", z.clone(), z)
+                }
+            };
+            let eff_zone = effective_zone(r, &s.zone);
             ReminderItemSnapshot {
                 key,
                 id: r.id.clone(),
@@ -1317,7 +1815,10 @@ fn build_reminders(s: &UiState, data: &Data, profile_id: &str, now: i64) -> Remi
                 instructions: r.instructions.clone(),
                 title,
                 kind: r.kind.wire(),
-                schedule_text: words::schedule(&r.schedule, &s.zone),
+                schedule_text: words::schedule(&r.schedule, &eff_zone),
+                timezone_policy,
+                timezone_zone_id,
+                timezone_label,
                 phase: phase_wire,
                 phase_text,
                 paused,
@@ -1462,44 +1963,58 @@ impl Snapshot {
             .clone()
             .unwrap_or_else(|| "Opening local encrypted store…".to_string());
 
-        let (badges, today_snap, catch_up_snap, backlog_snap, proposals_snap, reminders_snap) =
-            if let Some(data) = s.data.as_ref() {
-                let profile_id = s.resolved_active_profile_id();
-                let today_data = s.today().expect("data is decoded");
-                let late = catch_up(data, &profile_id, now, &s.zone);
-                let loose = backlog(data, &profile_id);
-                let notices = proposals(data, &profile_id, now, &s.zone);
-                let badges = BadgesSnapshot {
-                    catch_up: total(&late),
-                    backlog: loose.len(),
-                    proposals: notices.len(),
-                    medications: today_data.to_do(ReminderKind::Medication),
-                    tasks: today_data.to_do(ReminderKind::Task),
-                };
-                (
-                    badges,
-                    Some(build_today(s, data, &today_data, now)),
-                    Some(build_catch_up(s, data, &late)),
-                    Some(build_backlog(s, &loose, now)),
-                    Some(build_proposals(s, &notices)),
-                    Some(build_reminders(s, data, &profile_id, now)),
-                )
-            } else {
-                (
-                    BadgesSnapshot {
-                        catch_up: 0,
-                        backlog: 0,
-                        proposals: 0,
-                        medications: 0,
-                        tasks: 0,
-                    },
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                )
+        let (
+            badges,
+            today_snap,
+            catch_up_snap,
+            backlog_snap,
+            proposals_snap,
+            reminders_snap,
+            plans_snap,
+        ) = if let Some(data) = s.data.as_ref() {
+            let profile_id = s.resolved_active_profile_id();
+            let today_data = s.today().expect("data is decoded");
+            let late = catch_up(data, &profile_id, now, &s.zone);
+            let loose = backlog(data, &profile_id);
+            let notices = proposals(data, &profile_id, now, &s.zone);
+            let plan_groups = plan_proposals_for_profile(data, &profile_id, now, &s.zone);
+            let plans_snap = build_plans(s, &plan_groups);
+            let plan_proposals_count = plans_snap.pending_proposals_count;
+            let badges = BadgesSnapshot {
+                catch_up: total(&late),
+                backlog: loose.len(),
+                proposals: notices.len() + plan_proposals_count,
+                plan_proposals: plan_proposals_count,
+                medications: today_data.to_do(ReminderKind::Medication),
+                tasks: today_data.to_do(ReminderKind::Task),
             };
+            (
+                badges,
+                Some(build_today(s, data, &today_data, now)),
+                Some(build_catch_up(s, data, &late)),
+                Some(build_backlog(s, &loose, now)),
+                Some(build_proposals(s, &notices, &plan_groups)),
+                Some(build_reminders(s, data, &profile_id, now)),
+                plans_snap,
+            )
+        } else {
+            (
+                BadgesSnapshot {
+                    catch_up: 0,
+                    backlog: 0,
+                    proposals: 0,
+                    plan_proposals: 0,
+                    medications: 0,
+                    tasks: 0,
+                },
+                None,
+                None,
+                None,
+                None,
+                None,
+                build_plans(s, &[]),
+            )
+        };
 
         Snapshot {
             phase,
@@ -1530,6 +2045,8 @@ impl Snapshot {
                 failed: t.failed,
             }),
             profiles: build_profiles(s),
+            spacing_rules: build_spacing_rules(s),
+            plans: plans_snap,
             badges,
             today: today_snap,
             catch_up: catch_up_snap,

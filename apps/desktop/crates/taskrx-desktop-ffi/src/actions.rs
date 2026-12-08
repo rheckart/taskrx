@@ -4,14 +4,14 @@ use jiff::Timestamp;
 use jiff::civil::Time;
 use serde::Deserialize;
 use taskrx_core::batch::BatchAction;
-use taskrx_core::domain::{InstanceStatus, ReminderAction, ReminderKind};
+use taskrx_core::domain::{InstanceStatus, PlanStepAction, ReminderAction, ReminderKind};
 use taskrx_core::tasks::{plus_days_at_same_time, tomorrow_at_same_time};
 use taskrx_desktop_service::screens::timing::{
     GapUnit, IntervalUnit, PhaseDraft, TimingForm, TimingKind, read_clock, read_date, toggle_day,
 };
 use taskrx_desktop_service::writes::Answer;
 
-use crate::state::{RemindersFilter, Screen, UiState};
+use crate::state::{PlanOffsetMode, RemindersFilter, Screen, UiState};
 use crate::words;
 
 #[derive(Debug, Deserialize)]
@@ -203,6 +203,33 @@ pub enum EditFieldWire {
     Instructions,
 }
 
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TimezonePolicyModeWire {
+    FollowLocalClock,
+    FixedZone,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanDraftFieldWire {
+    Name,
+    AnchorDate,
+    AnchorTime,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanStepFieldWire {
+    ReminderId,
+    OffsetMode,
+    OffsetDays,
+    Time,
+    OffsetMinutes,
+    Action,
+    Label,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RemindersFilterWire {
@@ -296,6 +323,8 @@ pub enum Action {
     },
     BatchAnswer {
         scheduled_time_ms: i64,
+        #[serde(default)]
+        batch_group: Option<String>,
         action: BatchAnswerAction,
     },
     TakeAsNeeded {
@@ -369,6 +398,11 @@ pub enum Action {
         field: TimingFieldWire,
         value: String,
     },
+    SetAddTimezonePolicy {
+        mode: TimezonePolicyModeWire,
+        #[serde(default)]
+        zone_id: Option<String>,
+    },
     SaveAdd,
     ToggleEditReminder {
         reminder_id: String,
@@ -387,7 +421,83 @@ pub enum Action {
         field: TimingFieldWire,
         value: String,
     },
+    SetEditTimezonePolicy {
+        mode: TimezonePolicyModeWire,
+        #[serde(default)]
+        zone_id: Option<String>,
+    },
     SaveEditReminder,
+    ToggleSpacingRulesPanel {
+        #[serde(default)]
+        open: Option<bool>,
+    },
+    SetSpacingRuleDraft {
+        #[serde(default)]
+        reminder_a_id: Option<String>,
+        #[serde(default)]
+        reminder_b_id: Option<String>,
+        #[serde(default)]
+        min_gap_minutes: Option<String>,
+        #[serde(default)]
+        label: Option<String>,
+        #[serde(default)]
+        active: Option<bool>,
+    },
+    EditSpacingRule {
+        rule_id: String,
+    },
+    CancelEditSpacingRule,
+    SaveSpacingRule,
+    ToggleSpacingRuleActive {
+        rule_id: String,
+    },
+    DeleteSpacingRule {
+        rule_id: String,
+    },
+    TogglePlansPanel {
+        #[serde(default)]
+        open: Option<bool>,
+    },
+    SetPlanDraftField {
+        field: PlanDraftFieldWire,
+        value: String,
+    },
+    AddPlanStep,
+    RemovePlanStep {
+        index: usize,
+    },
+    SetPlanStepField {
+        index: usize,
+        field: PlanStepFieldWire,
+        value: String,
+    },
+    EditPlan {
+        plan_id: String,
+    },
+    CancelEditPlan,
+    SavePlan,
+    ShiftPlanAnchor {
+        plan_id: String,
+        #[serde(default)]
+        anchor_date: Option<String>,
+        #[serde(default)]
+        anchor_time: Option<String>,
+        #[serde(default)]
+        anchor_at_ms: Option<i64>,
+    },
+    DeletePlan {
+        plan_id: String,
+    },
+    ApprovePlanProposal {
+        plan_id: String,
+        #[serde(default)]
+        step_id: Option<String>,
+    },
+    DismissPlanProposal {
+        plan_id: String,
+        #[serde(default)]
+        step_id: Option<String>,
+    },
     AddPhase {
         #[serde(default)]
         target: Option<ScheduleTargetWire>,
@@ -575,9 +685,10 @@ pub fn dispatch(s: &mut UiState, action: Action) {
         }
         Action::BatchAnswer {
             scheduled_time_ms,
+            batch_group,
             action,
         } => {
-            s.answer_batch_slot(scheduled_time_ms, action.into());
+            s.answer_batch_slot(scheduled_time_ms, batch_group, action.into());
         }
         Action::TakeAsNeeded { reminder_id } => {
             let Some(name) = s
@@ -708,6 +819,9 @@ pub fn dispatch(s: &mut UiState, action: Action) {
         Action::SetAddScheduleField { field, value } => {
             apply_timing_field(&mut s.adding.schedule, field, value);
         }
+        Action::SetAddTimezonePolicy { mode, zone_id } => {
+            s.set_add_timezone_policy(matches!(mode, TimezonePolicyModeWire::FixedZone), zone_id);
+        }
         Action::SaveAdd => {
             s.save_new();
         }
@@ -738,8 +852,124 @@ pub fn dispatch(s: &mut UiState, action: Action) {
                 apply_timing_field(&mut edit.schedule, field, value);
             }
         }
+        Action::SetEditTimezonePolicy { mode, zone_id } => {
+            s.set_edit_timezone_policy(matches!(mode, TimezonePolicyModeWire::FixedZone), zone_id);
+        }
         Action::SaveEditReminder => {
             s.save_edit_reminder();
+        }
+        Action::ToggleSpacingRulesPanel { open } => {
+            s.toggle_spacing_rules_panel(open);
+        }
+        Action::SetSpacingRuleDraft {
+            reminder_a_id,
+            reminder_b_id,
+            min_gap_minutes,
+            label,
+            active,
+        } => {
+            s.spacing_rule_draft.error = None;
+            if let Some(a) = reminder_a_id {
+                s.spacing_rule_draft.reminder_a_id = a;
+            }
+            if let Some(b) = reminder_b_id {
+                s.spacing_rule_draft.reminder_b_id = b;
+            }
+            if let Some(gap) = min_gap_minutes {
+                s.spacing_rule_draft.min_gap_minutes = gap;
+            }
+            if let Some(lbl) = label {
+                s.spacing_rule_draft.label = lbl;
+            }
+            if let Some(act) = active {
+                s.spacing_rule_draft.active = act;
+            }
+        }
+        Action::EditSpacingRule { rule_id } => {
+            s.edit_spacing_rule(&rule_id);
+        }
+        Action::CancelEditSpacingRule => {
+            s.reset_spacing_rule_draft();
+        }
+        Action::SaveSpacingRule => {
+            s.save_spacing_rule();
+        }
+        Action::ToggleSpacingRuleActive { rule_id } => {
+            s.toggle_spacing_rule_active(&rule_id);
+        }
+        Action::DeleteSpacingRule { rule_id } => {
+            s.delete_spacing_rule(&rule_id);
+        }
+        Action::TogglePlansPanel { open } => {
+            s.toggle_plans_panel(open);
+        }
+        Action::SetPlanDraftField { field, value } => {
+            s.plan_draft.error = None;
+            match field {
+                PlanDraftFieldWire::Name => s.plan_draft.name = value,
+                PlanDraftFieldWire::AnchorDate => s.plan_draft.anchor_date = value,
+                PlanDraftFieldWire::AnchorTime => s.plan_draft.anchor_time = value,
+            }
+        }
+        Action::AddPlanStep => {
+            s.add_plan_step();
+        }
+        Action::RemovePlanStep { index } => {
+            s.remove_plan_step(index);
+        }
+        Action::SetPlanStepField {
+            index,
+            field,
+            value,
+        } => {
+            s.plan_draft.error = None;
+            if let Some(step) = s.plan_draft.steps.get_mut(index) {
+                match field {
+                    PlanStepFieldWire::ReminderId => step.reminder_id = value,
+                    PlanStepFieldWire::OffsetMode => {
+                        step.offset_mode = match value.as_str() {
+                            "minutes_from_anchor" => PlanOffsetMode::MinutesFromAnchor,
+                            _ => PlanOffsetMode::CivilDayTime,
+                        };
+                    }
+                    PlanStepFieldWire::OffsetDays => step.offset_days = value,
+                    PlanStepFieldWire::Time => step.time = value,
+                    PlanStepFieldWire::OffsetMinutes => step.offset_minutes = value,
+                    PlanStepFieldWire::Action => {
+                        step.action = match value.as_str() {
+                            "override_occurrence" => PlanStepAction::OverrideOccurrence,
+                            _ => PlanStepAction::UpdateSchedule,
+                        };
+                    }
+                    PlanStepFieldWire::Label => step.label = value,
+                }
+            }
+        }
+        Action::EditPlan { plan_id } => {
+            s.edit_plan(&plan_id);
+        }
+        Action::CancelEditPlan => {
+            s.reset_plan_draft();
+        }
+        Action::SavePlan => {
+            s.save_plan();
+        }
+        Action::ShiftPlanAnchor {
+            plan_id,
+            anchor_date,
+            anchor_time,
+            anchor_at_ms,
+        } => {
+            s.shift_plan_anchor(&plan_id, anchor_date, anchor_time, anchor_at_ms);
+        }
+        Action::DeletePlan { plan_id } => {
+            s.delete_plan(&plan_id);
+        }
+        Action::ApprovePlanProposal { plan_id, step_id } => {
+            s.approve_plan_proposal(&plan_id, step_id.as_deref());
+        }
+        Action::DismissPlanProposal { plan_id, step_id } => {
+            s.dismiss_plan_proposal(&plan_id, step_id.as_deref());
         }
         Action::AddPhase { target } => {
             if let Some(form) = target_form_mut(s, target) {

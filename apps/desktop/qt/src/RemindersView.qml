@@ -5,6 +5,8 @@ import QtQuick.Layouts
 ColumnLayout {
     id: root
     property var reminders: ({})
+    property var spacingRules: ({})
+    property var plans: ({})
     property bool multiProfile: false
     property bool connected: false
 
@@ -53,6 +55,26 @@ ColumnLayout {
         }
 
         Item { Layout.fillWidth: true }
+
+        StyledButton {
+            objectName: "spacingRulesButton"
+            compact: true
+            primary: !!(root.spacingRules && root.spacingRules.open)
+            text: (root.spacingRules && (root.spacingRules.active_count || 0) > 0)
+                  ? ("Spacing rules " + root.spacingRules.active_count)
+                  : "Spacing rules"
+            onClicked: bridge.dispatch({ type: "toggle_spacing_rules_panel", open: true })
+        }
+
+        StyledButton {
+            objectName: "plansButton"
+            compact: true
+            primary: !!(root.plans && root.plans.open)
+            text: (root.plans && (root.plans.pending_proposals_count || 0) > 0)
+                  ? ("Plans " + root.plans.pending_proposals_count)
+                  : "Plans"
+            onClicked: bridge.dispatch({ type: "toggle_plans_panel", open: true })
+        }
 
         StyledButton {
             objectName: "supplyCheckToggleButton"
@@ -280,6 +302,16 @@ ColumnLayout {
                             color: theme.textSecondary
                             elide: Text.ElideRight
                         }
+
+                        Label {
+                            objectName: "reminderTimezoneChip"
+                            visible: !!(reminderItem.timezone_label && reminderItem.timezone_label.length > 0)
+                            Layout.fillWidth: true
+                            text: reminderItem.timezone_label ? ("Fixed TZ: " + reminderItem.timezone_label) : ""
+                            font.pixelSize: 11
+                            color: theme.accent
+                            elide: Text.ElideRight
+                        }
                     }
 
                     Label {
@@ -347,6 +379,8 @@ ColumnLayout {
                         editDosageField.text = e.dosage || ""
                     if (editInstructionsField.text !== (e.instructions || ""))
                         editInstructionsField.text = e.instructions || ""
+                    if (editTzZoneField.text !== (e.timezone_zone_id || ""))
+                        editTzZoneField.text = e.timezone_zone_id || ""
                 }
 
                 Component.onCompleted: if (visible) syncAll()
@@ -443,6 +477,65 @@ ColumnLayout {
                     dayAction: "toggle_edit_schedule_day"
                     fieldAction: "set_edit_schedule_field"
                     targetScope: "edit"
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+
+                    Label {
+                        text: "Timezone"
+                        font.pixelSize: 12
+                        color: theme.textSecondary
+                    }
+
+                    RowLayout {
+                        spacing: 8
+
+                        StyledButton {
+                            objectName: reminderEditor.visible ? "editTzLocalButton" : ""
+                            compact: true
+                            primary: (reminderEditor.edit.timezone_policy || "follow_local_clock") === "follow_local_clock"
+                            text: "Follow local clock"
+                            onClicked: bridge.dispatch({
+                                type: "set_edit_timezone_policy",
+                                mode: "follow_local_clock"
+                            })
+                        }
+
+                        StyledButton {
+                            objectName: reminderEditor.visible ? "editTzFixedButton" : ""
+                            compact: true
+                            primary: reminderEditor.edit.timezone_policy === "fixed_zone"
+                            text: "Fixed timezone"
+                            onClicked: bridge.dispatch({
+                                type: "set_edit_timezone_policy",
+                                mode: "fixed_zone"
+                            })
+                        }
+                    }
+
+                    StyledTextField {
+                        id: editTzZoneField
+                        objectName: reminderEditor.visible ? "editTzZoneInput" : ""
+                        visible: reminderEditor.edit.timezone_policy === "fixed_zone"
+                        Layout.fillWidth: true
+                        hint: "e.g. America/New_York, Europe/London, UTC"
+                        onTextEdited: bridge.dispatch({
+                            type: "set_edit_timezone_policy",
+                            mode: "fixed_zone",
+                            zone_id: text
+                        })
+                    }
+
+                    Label {
+                        visible: reminderEditor.edit.timezone_policy === "fixed_zone" && !reminderEditor.edit.timezone_valid
+                        Layout.fillWidth: true
+                        text: "Enter a valid IANA timezone, like America/New_York."
+                        font.pixelSize: 12
+                        color: theme.warning
+                        wrapMode: Text.Wrap
+                    }
                 }
 
                 RowLayout {

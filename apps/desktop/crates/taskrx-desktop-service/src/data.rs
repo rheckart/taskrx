@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 
 use jiff::tz::TimeZone;
 use taskrx_core::domain::{
-    DEFAULT_PROFILE_NAME, Notice, NoticeResolution, Profile, Reminder, ReminderInstance,
-    default_profile_id, normalize_profile_id,
+    DEFAULT_PROFILE_NAME, Notice, NoticeResolution, Plan, Profile, Reminder, ReminderInstance,
+    SpacingRule, default_profile_id, normalize_profile_id,
 };
 use taskrx_core::events::{EventStore, LegacySnapshot, MasterKey};
 pub use taskrx_core::refill::{SupplyNeed, project_supply_needed};
@@ -20,11 +20,15 @@ pub struct Data {
     /// Projected Instances; `reminder_id` is the parent's local id.
     pub instances: Vec<ReminderInstance>,
     pub notices: Vec<Notice>,
+    /// User-declared spacing rules (active and inactive) for `user_id` (ADR 0024).
+    pub spacing_rules: Vec<SpacingRule>,
+    /// User-authored anchored Plans (active and inactive) for `user_id` (ADR 0024).
+    pub plans: Vec<Plan>,
     reminder_rxcuis: HashMap<String, String>,
 }
 
 impl Data {
-    /// Projects all Profiles, Reminders, Instances, Notices, and RxCUIs for `user_id` from `EventStore`.
+    /// Projects all Profiles, Reminders, Instances, Notices, Spacing Rules, Plans, and RxCUIs for `user_id` from `EventStore`.
     pub fn from_store(store: &EventStore, user_id: &str) -> Result<Data, String> {
         let profiles = store
             .list_profiles(user_id, true)
@@ -38,6 +42,12 @@ impl Data {
         let notices = store
             .list_notices(user_id, None)
             .map_err(|e| format!("notices: {e}"))?;
+        let spacing_rules = store
+            .list_spacing_rules(user_id, None, true)
+            .map_err(|e| format!("spacing_rules: {e}"))?;
+        let plans = store
+            .list_plans(user_id, None, true)
+            .map_err(|e| format!("plans: {e}"))?;
 
         let mut reminder_rxcuis = HashMap::new();
         for reminder in &reminders {
@@ -54,6 +64,8 @@ impl Data {
             reminders,
             instances,
             notices,
+            spacing_rules,
+            plans,
             reminder_rxcuis,
         })
     }
@@ -137,6 +149,45 @@ impl Data {
         self.notices.iter().find(|n| n.id == local_id)
     }
 
+    pub fn spacing_rule(&self, id: &str) -> Option<&SpacingRule> {
+        self.spacing_rules.iter().find(|r| r.id == id)
+    }
+
+    pub fn spacing_rules_for_profile(&self, profile_id: &str) -> Vec<&SpacingRule> {
+        let target = normalize_profile_id(Some(profile_id));
+        self.spacing_rules
+            .iter()
+            .filter(|r| normalize_profile_id(Some(&r.profile_id)) == target)
+            .collect()
+    }
+
+    pub fn active_spacing_rules_for_profile(&self, profile_id: &str) -> Vec<SpacingRule> {
+        self.spacing_rules_for_profile(profile_id)
+            .into_iter()
+            .filter(|r| r.active)
+            .cloned()
+            .collect()
+    }
+
+    pub fn plan(&self, id: &str) -> Option<&Plan> {
+        self.plans.iter().find(|p| p.id == id)
+    }
+
+    pub fn plans_for_profile(&self, profile_id: &str) -> Vec<&Plan> {
+        let target = normalize_profile_id(Some(profile_id));
+        self.plans
+            .iter()
+            .filter(|p| normalize_profile_id(Some(&p.profile_id)) == target)
+            .collect()
+    }
+
+    pub fn active_plans_for_profile(&self, profile_id: &str) -> Vec<&Plan> {
+        self.plans_for_profile(profile_id)
+            .into_iter()
+            .filter(|p| p.active)
+            .collect()
+    }
+
     /// Notices still waiting for a decision.
     pub fn open_notices(&self) -> usize {
         self.notices
@@ -170,7 +221,10 @@ impl Data {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use taskrx_core::domain::{Priority, ReminderKind, ScheduleTimes};
+    use taskrx_core::domain::{
+        PlanStep, PlanStepAction, PlanStepOffset, Priority, ReminderKind, ScheduleTimes,
+        TimezonePolicy,
+    };
     use taskrx_core::events::{LegacyReminder, LegacySnapshot};
 
     fn at(local: &str) -> i64 {
@@ -199,6 +253,7 @@ mod tests {
             dosage: Some("10mg".into()),
             instructions: None,
             schedule,
+            timezone_policy: TimezonePolicy::default(),
             priority: Priority::Normal,
             tags: Vec::new(),
             pills_remaining,
@@ -443,5 +498,148 @@ mod tests {
         assert_eq!(mom_needs[0].reminder_id, "m_mom");
         assert_eq!(mom_needs[0].units_needed, 8.0);
         assert_eq!(mom_needs[0].shortfall_units, Some(6.0));
+    }
+
+    #[test]
+    fn spacing_rules_and_plans_load_and_isolate_per_profile() {
+        let store = EventStore::open_in_memory(MasterKey::generate(), "dev_test").unwrap();
+        let now = at("2026-11-18T08:00");
+        store
+            .upsert_profile(
+                &Profile {
+                    id: "mom".into(),
+                    user_id: "u1".into(),
+                    name: "Mom".into(),
+                    active: true,
+                    created_at: now,
+                    updated_at: now,
+                },
+                now,
+            )
+            .unwrap();
+        let mut mom_med_a = med(
+            "m_mom_a",
+            "Thyroid",
+            ScheduleTimes::Daily {
+                times: vec!["07:00".into()],
+            },
+            None,
+            None,
+            true,
+        );
+        mom_med_a.profile_id = "mom".into();
+        let mut mom_med_b = med(
+            "m_mom_b",
+            "Calcium",
+            ScheduleTimes::Daily {
+                times: vec!["07:00".into()],
+            },
+            None,
+            None,
+            true,
+        );
+        mom_med_b.profile_id = "mom".into();
+        store
+            .import_legacy_snapshot(
+                &LegacySnapshot {
+                    reminders: vec![
+                        med(
+                            "m_self_a",
+                            "Iron",
+                            ScheduleTimes::Daily {
+                                times: vec!["08:00".into()],
+                            },
+                            None,
+                            None,
+                            true,
+                        ),
+                        med(
+                            "m_self_b",
+                            "Antacid",
+                            ScheduleTimes::Daily {
+                                times: vec!["08:00".into()],
+                            },
+                            None,
+                            None,
+                            true,
+                        ),
+                        mom_med_a,
+                        mom_med_b,
+                    ],
+                    ..LegacySnapshot::default()
+                },
+                now,
+            )
+            .unwrap();
+
+        store
+            .upsert_spacing_rule(
+                &SpacingRule {
+                    id: "sr_self".into(),
+                    user_id: "u1".into(),
+                    profile_id: "self".into(),
+                    reminder_a_id: "m_self_a".into(),
+                    reminder_b_id: "m_self_b".into(),
+                    min_gap_minutes: 120,
+                    label: Some("2 hours apart".into()),
+                    active: true,
+                    created_at: now,
+                    updated_at: now,
+                },
+                now + 1,
+            )
+            .unwrap();
+        store
+            .upsert_spacing_rule(
+                &SpacingRule {
+                    id: "sr_mom_inactive".into(),
+                    user_id: "u1".into(),
+                    profile_id: "mom".into(),
+                    reminder_a_id: "m_mom_a".into(),
+                    reminder_b_id: "m_mom_b".into(),
+                    min_gap_minutes: 240,
+                    label: None,
+                    active: false,
+                    created_at: now,
+                    updated_at: now,
+                },
+                now + 2,
+            )
+            .unwrap();
+        store
+            .upsert_plan(
+                &Plan {
+                    id: "pl_mom".into(),
+                    user_id: "u1".into(),
+                    profile_id: "mom".into(),
+                    name: "Clinic prep".into(),
+                    anchor_at: at("2026-11-25T09:00"),
+                    anchor_date: Some("2026-11-25".into()),
+                    steps: vec![PlanStep {
+                        id: "s1".into(),
+                        reminder_id: "m_mom_a".into(),
+                        offset: PlanStepOffset::CivilDayTime {
+                            offset_days: -1,
+                            time: "08:00".into(),
+                        },
+                        action: PlanStepAction::UpdateSchedule,
+                        label: None,
+                    }],
+                    active: true,
+                    created_at: now,
+                    updated_at: now,
+                },
+                now + 3,
+            )
+            .unwrap();
+
+        let data = Data::from_store(&store, "u1").unwrap();
+        assert_eq!(data.spacing_rules_for_profile("self").len(), 1);
+        assert_eq!(data.active_spacing_rules_for_profile("self").len(), 1);
+        assert_eq!(data.spacing_rules_for_profile("mom").len(), 1);
+        assert!(data.active_spacing_rules_for_profile("mom").is_empty());
+        assert!(data.plans_for_profile("self").is_empty());
+        assert_eq!(data.plans_for_profile("mom").len(), 1);
+        assert_eq!(data.active_plans_for_profile("mom")[0].name, "Clinic prep");
     }
 }

@@ -68,7 +68,9 @@ pub fn backlog(data: &Data, profile_id: &str) -> Vec<BacklogEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use taskrx_core::domain::{Priority, ReminderKind, ScheduleTimes, default_profile_id};
+    use taskrx_core::domain::{
+        Priority, ReminderKind, ScheduleTimes, TimezonePolicy, default_profile_id,
+    };
     use taskrx_core::events::{LegacyInstance, LegacyReminder, LegacySnapshot};
 
     fn reminder(
@@ -87,6 +89,7 @@ mod tests {
             dosage: None,
             instructions: None,
             schedule,
+            timezone_policy: TimezonePolicy::default(),
             priority: Priority::Normal,
             tags: Vec::new(),
             pills_remaining: None,

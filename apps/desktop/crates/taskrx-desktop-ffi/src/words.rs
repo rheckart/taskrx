@@ -2,8 +2,12 @@
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use taskrx_core::domain::{InstanceStatus, MoveRefusal, ScheduleTimes, parse_civil_date};
+use taskrx_core::domain::{
+    InstanceStatus, MoveRefusal, PlanStepOffset, ScheduleTimes, parse_civil_date,
+};
 use taskrx_core::notices::{ProposalRefusal, ReadDate, UnreadReason};
+use taskrx_core::plan::{PlanProposal, PlanProposalRefusal, PlanProposedChange};
+use taskrx_core::spacing::SpacingStatus;
 use taskrx_desktop_service::screens::proposals::NoticeView;
 
 pub fn units(v: f64) -> String {
@@ -238,6 +242,106 @@ pub fn refusal_words(r: ProposalRefusal) -> &'static str {
         ProposalRefusal::Move(MoveRefusal::NotATask | MoveRefusal::NotAfter) => {
             "it can't be moved there"
         }
+    }
+}
+
+/// Formats a user-declared spacing gap in hours/minutes (pure timing arithmetic).
+pub fn gap_minutes(minutes: i32) -> String {
+    if minutes % 60 == 0 {
+        let h = minutes / 60;
+        if h == 1 {
+            "1 hour".to_string()
+        } else {
+            format!("{h} hours")
+        }
+    } else if minutes > 60 {
+        format!("{}h {}m", minutes / 60, minutes % 60)
+    } else {
+        format!("{minutes} min")
+    }
+}
+
+/// Strictly non-clinical arithmetic readout for an active user-declared spacing wait (ADR 0024).
+pub fn spacing_wait_line(
+    status: &SpacingStatus,
+    partner_name: &str,
+    zone: &TimeZone,
+) -> Option<String> {
+    let wait = status.active_waits.first()?;
+    let ready_at = status.ready_at?;
+    let partner = if partner_name.trim().is_empty() {
+        "paired reminder"
+    } else {
+        partner_name.trim()
+    };
+    Some(format!(
+        "Spacing rule: wait until {} ({} after {})",
+        clock(ready_at, zone),
+        gap_minutes(wait.min_gap_minutes),
+        partner
+    ))
+}
+
+pub fn plan_step_offset_text(offset: &PlanStepOffset) -> String {
+    match offset {
+        PlanStepOffset::CivilDayTime { offset_days, time } => match *offset_days {
+            0 => format!("Anchor day at {}", wall_time(time)),
+            d if d < 0 => format!("T0 {d}d at {}", wall_time(time)),
+            d => format!("T0 +{d}d at {}", wall_time(time)),
+        },
+        PlanStepOffset::MinutesFromAnchor { offset_minutes } => match *offset_minutes {
+            0 => "At T0".to_string(),
+            m => {
+                let sign = if m < 0 { "-" } else { "+" };
+                let abs = m.unsigned_abs();
+                if abs.is_multiple_of(60) {
+                    format!("T0 {sign}{}h", abs / 60)
+                } else {
+                    format!("T0 {sign}{abs} min")
+                }
+            }
+        },
+    }
+}
+
+pub fn plan_refusal_words(r: PlanProposalRefusal) -> &'static str {
+    match r {
+        PlanProposalRefusal::ReminderNotFound => "reminder not found",
+        PlanProposalRefusal::ReminderStopped => "reminder is stopped",
+        PlanProposalRefusal::ProfileMismatch => "reminder belongs to another profile",
+        PlanProposalRefusal::InvalidOffset => "offset could not be resolved",
+        PlanProposalRefusal::UnsupportedSchedule => "schedule type cannot be shifted by a plan",
+        PlanProposalRefusal::NoChange => "already matches this plan",
+        PlanProposalRefusal::InThePast => "proposed time has passed",
+        PlanProposalRefusal::NoOccurrence => "no occurrence found to move",
+        PlanProposalRefusal::Move { reason } => refusal_words(ProposalRefusal::Move(reason)),
+    }
+}
+
+pub fn plan_proposal_line(proposal: &PlanProposal, zone: &TimeZone) -> String {
+    let name = proposal
+        .reminder_name
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&proposal.reminder_id);
+    match (&proposal.change, proposal.refusal) {
+        (Some(PlanProposedChange::UpdateSchedule { schedule }), None) => {
+            format!("{name}: set schedule to {}", self::schedule(schedule, zone))
+        }
+        (
+            Some(PlanProposedChange::AddOverride {
+                occurrence_override,
+            }),
+            None,
+        ) => format!(
+            "{name}: move {}, {} to {}, {}",
+            day(occurrence_override.from, zone),
+            clock(occurrence_override.from, zone),
+            day(occurrence_override.to, zone),
+            clock(occurrence_override.to, zone)
+        ),
+        (_, Some(refusal)) => format!("{name}: {}", plan_refusal_words(refusal)),
+        (None, None) => format!("{name}: no change"),
     }
 }
 
