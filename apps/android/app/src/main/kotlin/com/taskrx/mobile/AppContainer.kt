@@ -8,6 +8,7 @@ import com.taskrx.core.domain.scheduleToEventJson
 import com.taskrx.core.events.EventStore
 import com.taskrx.core.events.RecoveryKeys
 import com.taskrx.mobile.adherence.AdherenceReader
+import com.taskrx.mobile.appointments.DoctorContactsStore
 import com.taskrx.mobile.auth.AuthGateway
 import com.taskrx.mobile.auth.LocalOnlyAuth
 import com.taskrx.mobile.auth.RelayAuthGateway
@@ -28,6 +29,7 @@ import com.taskrx.mobile.data.SpacingRulesRepository
 import com.taskrx.mobile.data.SystemClock
 import com.taskrx.mobile.data.WatchSourcesRepository
 import com.taskrx.mobile.dose.DoseRecorder
+import com.taskrx.mobile.images.PillImageRepository
 import com.taskrx.mobile.notices.NoticeIntake
 import com.taskrx.mobile.notifications.NoticePings
 import com.taskrx.mobile.notifications.NotificationsModule
@@ -71,6 +73,7 @@ class AppContainer(
     val clock: Clock = SystemClock,
     newId: IdGenerator = RandomUuid,
     drugSearch: DrugSearchService? = null,
+    pillImages: PillImageRepository? = null,
     val auth: AuthGateway = LocalOnlyAuth,
     remote: Remote? = null,
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
@@ -128,6 +131,7 @@ class AppContainer(
     val noticePings = NoticePings(context, reminders, instances, clock)
     val settings = AppSettings(context)
     val seenApps = SeenApps(context)
+    val doctorContacts = DoctorContactsStore(context)
 
     /** Currently selected profile id in UI (`"self"` by default). */
     val activeProfileId: StateFlow<String> get() = settings.activeProfileId
@@ -192,6 +196,15 @@ class AppContainer(
                 )
             }
             ?: OfflineDrugSearch
+
+    val pillImages: PillImageRepository =
+        pillImages
+            ?: PillImageRepository(
+                context = context,
+                relay = remote?.relay,
+                tokenProvider = remote?.tokenProvider ?: { null },
+                online = { remote != null && session.signedInUserId != null && remote.connectivity.isConnected() },
+            )
 
     /** Live sync coordinator. Null in a local-only build. */
     val sync: RelaySyncCoordinator? =

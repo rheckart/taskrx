@@ -346,6 +346,7 @@ class AppShellTest {
         val destinations =
             listOf(
                 "Reminders" to "+ Find a medication",
+                "Appointments" to "+ Add appointment",
                 "Backlog" to "Nothing in your backlog",
                 "How it's going" to "LAST 7 DAYS",
                 "Supplies" to "Supply not tracked",

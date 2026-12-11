@@ -23,6 +23,7 @@ class RelayHttpClientTest {
 
     private val seenRequests = mutableListOf<Triple<String, String, String?>>()
     private val handlers = LinkedHashMap<String, (method: String, query: String?, authHeader: String?, body: String) -> Pair<Int, String>>()
+    private var binaryImageHandler: ((query: String?, authHeader: String?) -> Triple<Int, String, ByteArray>)? = null
 
     @BeforeTest
     fun setUp() {
@@ -53,6 +54,16 @@ class RelayHttpClientTest {
                 ex.responseHeaders.add("Content-Type", "text/event-stream")
                 ex.sendResponseHeaders(200, payload.size.toLong())
                 ex.responseBody.use { it.write(payload) }
+                return@createContext
+            }
+
+            if (path == "/v1/rxnorm/image") {
+                val (code, contentType, bytes) =
+                    binaryImageHandler?.invoke(query, auth)
+                        ?: Triple(404, "application/json", """{"error":"No official label image found for rxcui"}""".toByteArray(Charsets.UTF_8))
+                ex.responseHeaders.add("Content-Type", contentType)
+                ex.sendResponseHeaders(code, bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
                 return@createContext
             }
 
@@ -177,5 +188,37 @@ class RelayHttpClientTest {
                 }
             assertEquals(401, ex.statusCode)
             assertEquals("Code expired", ex.message)
+        }
+
+    @Test
+    fun `getRxnormImage fetches authenticated image bytes, handles 404 and bad MIME, and rejects invalid rxcui`() =
+        runBlocking {
+            val pngBytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+            binaryImageHandler = { query, auth ->
+                assertEquals("Bearer tok-img", auth)
+                when (query) {
+                    "rxcui=6809" -> Triple(200, "image/png; charset=binary", pngBytes)
+                    "rxcui=9999" -> Triple(404, "application/json", """{"error":"No official label image found for rxcui"}""".toByteArray())
+                    "rxcui=7777" -> Triple(200, "text/html", "<html>not an image</html>".toByteArray())
+                    else -> Triple(502, "application/json", """{"error":"Upstream unavailable"}""".toByteArray())
+                }
+            }
+
+            val ok = client.getRxnormImage("tok-img", "6809")
+            assertEquals(PillImagePayload(pngBytes, "image/png"), ok)
+
+            assertNull(client.getRxnormImage("tok-img", "9999"))
+            assertNull(client.getRxnormImage("tok-img", "7777"))
+
+            val countBeforeInvalid = seenRequests.size
+            assertNull(client.getRxnormImage("tok-img", "../etc/passwd"))
+            assertNull(client.getRxnormImage("tok-img", ""))
+            assertEquals(countBeforeInvalid, seenRequests.size, "invalid rxcui must not hit the network")
+
+            val err =
+                assertFailsWith<RelayHttpException> {
+                    client.getRxnormImage("tok-img", "5020")
+                }
+            assertEquals(502, err.statusCode)
         }
 }

@@ -30,6 +30,7 @@ import com.taskrx.core.domain.Profile
 import com.taskrx.core.domain.SourceKind
 import com.taskrx.core.domain.WatchedSource
 import com.taskrx.core.snooze.SNOOZE_CHOICES_MINUTES
+import com.taskrx.mobile.settings.ThemeMode
 import com.taskrx.mobile.ui.TaskRxColors
 import com.taskrx.mobile.ui.components.ChoiceRow
 import com.taskrx.mobile.ui.components.ErrorText
@@ -46,6 +47,8 @@ fun SettingsContent(
     snoozeMinutes: Int,
     onSnoozeMinutes: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    onThemeMode: (ThemeMode) -> Unit = {},
     watchedSources: List<WatchedSource> = emptyList(),
     watchedLoading: Boolean = false,
     watchedError: String? = null,
@@ -112,6 +115,15 @@ fun SettingsContent(
                 }
             }
         }
+
+        FieldLabel("Theme", Modifier.padding(top = 32.dp))
+        HintText("Choose how TaskRx looks on this device.")
+        ChoiceRow(
+            listOf(ThemeMode.SYSTEM to "System", ThemeMode.LIGHT to "Light", ThemeMode.DARK to "Dark"),
+            themeMode,
+            onThemeMode,
+            Modifier.padding(top = 4.dp),
+        )
 
         FieldLabel("Profiles", Modifier.padding(top = 32.dp))
         HintText("Keep medications and tasks separate for people you care for.")

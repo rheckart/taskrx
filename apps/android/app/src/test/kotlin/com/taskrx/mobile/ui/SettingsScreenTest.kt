@@ -8,6 +8,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.taskrx.core.domain.DEFAULT_PROFILE_ID
 import com.taskrx.core.domain.Profile
+import com.taskrx.mobile.settings.ThemeMode
 import com.taskrx.mobile.ui.settings.SettingsContent
 import com.taskrx.mobile.ui.settings.snoozeLabel
 import kotlin.test.Test
@@ -140,5 +141,48 @@ class SettingsScreenTest {
         assertEquals(momProfile, archivedTarget)
         assertEquals(selfProfile, renamedTarget)
         assertEquals(1, startedAdd)
+    }
+
+    @Test
+    fun `Theme section offers System, Light, and Dark and applies palette override`() {
+        val picked = mutableListOf<ThemeMode>()
+        compose.setContent {
+            TaskRxTheme(ThemeMode.DARK) {
+                SettingsContent(
+                    15,
+                    onSnoozeMinutes = {},
+                    themeMode = ThemeMode.DARK,
+                    onThemeMode = { picked += it },
+                )
+            }
+        }
+
+        compose.onNodeWithText("Theme").performScrollTo().assertExists()
+        compose.onNodeWithText("Dark").performScrollTo().assertIsSelected()
+        compose.onNodeWithText("Light").performScrollTo().performClick()
+        compose.onNodeWithText("System").performScrollTo().performClick()
+
+        assertEquals(listOf(ThemeMode.LIGHT, ThemeMode.SYSTEM), picked)
+        assertEquals(false, resolveDarkTheme(ThemeMode.LIGHT, systemInDarkTheme = true))
+        assertEquals(true, resolveDarkTheme(ThemeMode.DARK, systemInDarkTheme = false))
+        assertEquals(true, resolveDarkTheme(ThemeMode.SYSTEM, systemInDarkTheme = true))
+        assertEquals(false, resolveDarkTheme(ThemeMode.SYSTEM, systemInDarkTheme = false))
+    }
+
+    @Test
+    fun `TaskRxTheme resolves LightPalette and DarkPalette according to ThemeMode`() {
+        var darkPaletteObserved: TaskRxPalette? = null
+        var lightPaletteObserved: TaskRxPalette? = null
+        compose.setContent {
+            TaskRxTheme(ThemeMode.DARK) {
+                darkPaletteObserved = LocalTaskRxPalette.current
+            }
+            TaskRxTheme(ThemeMode.LIGHT) {
+                lightPaletteObserved = LocalTaskRxPalette.current
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(DarkPalette, darkPaletteObserved)
+        assertEquals(LightPalette, lightPaletteObserved)
     }
 }

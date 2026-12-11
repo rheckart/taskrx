@@ -17,6 +17,7 @@ import com.taskrx.core.schedule.isValidTimezone
 import com.taskrx.mobile.AppContainer
 import com.taskrx.mobile.data.Change
 import com.taskrx.mobile.data.UpdateReminderPatch
+import com.taskrx.mobile.images.LabelImage
 import com.taskrx.mobile.ui.components.ToastKind
 import com.taskrx.mobile.ui.components.ToastRequest
 import java.time.ZoneId
@@ -47,6 +48,8 @@ sealed interface EditState {
         val profileName: String? = null,
         val useFixedTimezone: Boolean = false,
         val fixedZoneId: String = ZoneId.systemDefault().id,
+        /** Official manufacturer label image when `rxcui` is present and cached/fetched. */
+        val labelImage: LabelImage? = null,
     ) : EditState {
         val timezonePolicy: TimezonePolicy
             get() = if (useFixedTimezone) TimezonePolicy.FixedZone(fixedZoneId.trim()) else TimezonePolicy.FollowLocalClock
@@ -99,6 +102,17 @@ class EditReminderViewModel(private val app: AppContainer) : ViewModel() {
                         fixedZoneId = (policy as? TimezonePolicy.FixedZone)?.zoneId ?: ZoneId.systemDefault().id,
                     )
                 }
+            if (reminder != null && reminder.active && reminder.userId == app.session.userId && reminder.kind == ReminderKind.Medication) {
+                val rxcui = runCatching { app.reminders.getRxcui(reminder.id) }.getOrNull()
+                if (!rxcui.isNullOrBlank()) {
+                    val bytes = runCatching { app.pillImages.getImageBytes(rxcui) }.getOrNull()
+                    if (bytes != null) {
+                        edit { current ->
+                            if (current.reminder.id == reminder.id) current.copy(labelImage = LabelImage(bytes)) else current
+                        }
+                    }
+                }
+            }
         }
 
     private fun edit(change: (EditState.Editing) -> EditState.Editing) =

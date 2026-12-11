@@ -1,7 +1,12 @@
 package com.taskrx.mobile.ui.add
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -14,8 +19,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -57,11 +66,34 @@ fun AddContent(
     vm: AddViewModel,
     modifier: Modifier = Modifier,
     now: () -> Long = System::currentTimeMillis,
+    voiceAvailable: Boolean? = null,
+    onLaunchVoice: (() -> Unit)? = null,
 ) {
+    val context = LocalContext.current
+    val speechAvailable = voiceAvailable ?: remember(context) { VoiceIntake.isAvailable(context) }
+    val speechLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode == Activity.RESULT_OK) {
+                vm.applyVoiceTranscript(VoiceIntake.extractTranscript(result.resultCode, result.data))
+            }
+        }
+    val launchVoice: () -> Unit =
+        onLaunchVoice
+            ?: {
+                if (!speechAvailable) {
+                    vm.onVoiceUnavailable()
+                } else {
+                    try {
+                        speechLauncher.launch(VoiceIntake.buildRecognizerIntent())
+                    } catch (_: ActivityNotFoundException) {
+                        vm.onVoiceUnavailable()
+                    }
+                }
+            }
     val draft = state.draft
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         if (draft == null) {
-            PhraseStep(state, vm)
+            PhraseStep(state, vm, speechAvailable, launchVoice)
         } else {
             DraftStep(state, draft, vm, now)
         }
@@ -69,8 +101,25 @@ fun AddContent(
 }
 
 @Composable
-private fun PhraseStep(state: AddState, vm: AddViewModel) {
-    FieldLabel("What do you need to remember?", Modifier.padding(top = 0.dp))
+private fun PhraseStep(
+    state: AddState,
+    vm: AddViewModel,
+    speechAvailable: Boolean,
+    onLaunchVoice: () -> Unit,
+) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        FieldLabel("What do you need to remember?", Modifier.weight(1f).padding(top = 0.dp))
+        TextButton(
+            onClick = onLaunchVoice,
+            enabled = speechAvailable,
+            modifier =
+                Modifier
+                    .testTag("voice_input_button")
+                    .semantics { contentDescription = "Voice input" },
+        ) {
+            Text("Speak")
+        }
+    }
     OutlinedTextField(
         value = state.phrase,
         onValueChange = vm::setPhrase,
@@ -78,7 +127,14 @@ private fun PhraseStep(state: AddState, vm: AddViewModel) {
         placeholder = { Text("e.g. atorvastatin 20mg every morning with food") },
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
     )
-    HintText("Say it however you like — a medication or something to do. You’ll see what was understood before anything is saved.")
+    state.voiceMessage?.let { ErrorText(it) }
+    HintText(
+        if (speechAvailable) {
+            "Say it however you like — a medication or something to do. You’ll see what was understood before anything is saved."
+        } else {
+            "Voice input isn’t available on this device. Type a medication or task above to review it before saving."
+        },
+    )
 
     Column(Modifier.padding(top = 16.dp)) {
         for (example in EXAMPLE_PHRASES) {
@@ -98,7 +154,7 @@ private fun DraftStep(state: AddState, draft: ReminderDraft, vm: AddViewModel, n
     val copy = copyFor(draft.kind)
 
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(TaskRxColors.PanelBlue).padding(12.dp)) {
-        Text("YOU TYPED", color = TaskRxColors.Secondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Text(if (state.fromVoice) "YOU SAID" else "YOU TYPED", color = TaskRxColors.Secondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         Text(state.phrase.trim(), Modifier.padding(top = 4.dp, bottom = 8.dp), style = MaterialTheme.typography.bodyLarge)
         TextButton(onClick = vm::editPhrase) { Text("Edit phrase") }
     }

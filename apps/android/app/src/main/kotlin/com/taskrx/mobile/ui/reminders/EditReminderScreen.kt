@@ -32,6 +32,7 @@ import com.taskrx.mobile.ui.components.ChoiceRow
 import com.taskrx.mobile.ui.components.ErrorText
 import com.taskrx.mobile.ui.components.FieldLabel
 import com.taskrx.mobile.ui.components.HintText
+import com.taskrx.mobile.ui.components.PillLabelImage
 import com.taskrx.mobile.ui.components.PrimaryButton
 import com.taskrx.mobile.ui.forms.ReminderFields
 
@@ -57,6 +58,13 @@ fun EditReminderContent(
                         profileName,
                         Modifier.padding(top = 4.dp, bottom = 12.dp),
                         style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
+                if (state.reminder.kind == ReminderKind.Medication) {
+                    PillLabelImage(
+                        labelImage = state.labelImage,
+                        medicationName = state.reminder.name,
+                        modifier = Modifier.padding(bottom = 12.dp),
                     )
                 }
                 ReminderFields(

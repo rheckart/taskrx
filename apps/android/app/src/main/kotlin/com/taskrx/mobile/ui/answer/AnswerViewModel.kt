@@ -17,6 +17,7 @@ import com.taskrx.mobile.format.formatTime
 import com.taskrx.mobile.format.undoToast
 import com.taskrx.mobile.undo.UndoResult
 import com.taskrx.mobile.format.wordsFor
+import com.taskrx.mobile.images.LabelImage
 import com.taskrx.mobile.ui.components.ToastKind
 import com.taskrx.mobile.ui.components.ToastRequest
 import java.time.ZoneId
@@ -47,6 +48,8 @@ sealed interface AnswerState {
         val error: String? = null,
         /** Scheduled step dose (or `pillsPerDose` fallback) for medication answers. */
         val defaultDoseUnits: Double? = null,
+        /** Official manufacturer label image when `rxcui` is present and cached/fetched. */
+        val labelImage: LabelImage? = null,
     ) : AnswerState
 }
 
@@ -98,6 +101,22 @@ class AnswerViewModel(
                 } catch (e: Exception) {
                     AnswerState.Failed(e.message ?: "Failed to load reminder")
                 }
+            val loaded = mutable.value as? AnswerState.Loaded ?: return@launch
+            if (loaded.reminder.kind == ReminderKind.Medication) {
+                val rxcui = runCatching { app.reminders.getRxcui(loaded.reminder.id) }.getOrNull()
+                if (!rxcui.isNullOrBlank()) {
+                    val bytes = runCatching { app.pillImages.getImageBytes(rxcui) }.getOrNull()
+                    if (bytes != null) {
+                        mutable.update { current ->
+                            if (current is AnswerState.Loaded && current.reminder.id == loaded.reminder.id) {
+                                current.copy(labelImage = LabelImage(bytes))
+                            } else {
+                                current
+                            }
+                        }
+                    }
+                }
+            }
         }
 
     private suspend fun open(reminderId: String, scheduledTime: Long): AnswerState {

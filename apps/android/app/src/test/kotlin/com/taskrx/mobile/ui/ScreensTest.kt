@@ -310,7 +310,7 @@ class ScreensTest {
         today(state(row("A")), calls)
 
         compose.onNodeWithContentDescription("More").performClick()
-        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Settings").performScrollTo().performClick()
 
         assertEquals(listOf("settings"), calls.log)
     }

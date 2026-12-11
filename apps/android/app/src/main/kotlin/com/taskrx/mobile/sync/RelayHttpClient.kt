@@ -2,7 +2,9 @@ package com.taskrx.mobile.sync
 
 import com.taskrx.mobile.ui.search.DrugMatch
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
@@ -55,6 +57,19 @@ data class PullEventsResponse(
     val pageMaxSeq: Long? = null,
 )
 
+class PillImagePayload(
+    val bytes: ByteArray,
+    val contentType: String,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is PillImagePayload) return false
+        return contentType == other.contentType && bytes.contentEquals(other.bytes)
+    }
+
+    override fun hashCode(): Int = 31 * bytes.contentHashCode() + contentType.hashCode()
+}
+
 /**
  * Network transport seam for TaskRx Relay HTTP & SSE calls so tests can swap in a deterministic
  * fake alongside real `HttpURLConnection` loopback server tests.
@@ -75,6 +90,8 @@ interface RelayTransport {
     suspend fun searchRxnorm(token: String, query: String): List<DrugMatch>
 
     suspend fun getRxnormByRxcui(token: String, rxcui: String): DrugMatch?
+
+    suspend fun getRxnormImage(token: String, rxcui: String): PillImagePayload? = null
 
     suspend fun streamDeltas(
         token: String,
@@ -185,6 +202,40 @@ class RelayHttpClient(
         val obj = JSON.parseToJsonElement(raw).jsonObject
         val resultObj = obj["result"] as? JsonObject ?: return null
         return parseDrugMatch(resultObj)
+    }
+
+    override suspend fun getRxnormImage(token: String, rxcui: String): PillImagePayload? {
+        if (!isValidRxcui(rxcui)) return null
+        return withContext(Dispatchers.IO) {
+            val conn =
+                openConnection(
+                    method = "GET",
+                    path = "/v1/rxnorm/image?rxcui=$rxcui",
+                    token = token,
+                    timeoutMillis = defaultReadTimeoutMillis,
+                )
+            conn.setRequestProperty("Accept", "image/jpeg, image/png, image/webp")
+            try {
+                val status = conn.responseCode
+                if (status == 404) return@withContext null
+                if (status !in 200..299) {
+                    val errBody = readStream(conn.errorStream ?: conn.inputStream)
+                    throw RelayHttpException(status, extractErrorMessage(status, errBody))
+                }
+                val contentType =
+                    conn.contentType
+                        ?.substringBefore(';')
+                        ?.trim()
+                        ?.lowercase()
+                        ?: return@withContext null
+                if (contentType !in ALLOWED_IMAGE_MIME_TYPES) return@withContext null
+                val bytes = readBoundedBytes(conn.inputStream, MAX_IMAGE_BYTES) ?: return@withContext null
+                if (bytes.isEmpty()) return@withContext null
+                PillImagePayload(bytes = bytes, contentType = contentType)
+            } finally {
+                conn.disconnect()
+            }
+        }
     }
 
     override suspend fun streamDeltas(
@@ -299,6 +350,23 @@ class RelayHttpClient(
     private fun readStream(stream: java.io.InputStream?): String =
         stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
 
+    private fun readBoundedBytes(stream: InputStream?, maxBytes: Int): ByteArray? {
+        stream ?: return null
+        return stream.use { input ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val read = input.read(buf)
+                if (read < 0) break
+                total += read
+                if (total > maxBytes) return@use null
+                out.write(buf, 0, read)
+            }
+            out.toByteArray()
+        }
+    }
+
     private fun parseDrugMatch(obj: JsonObject?): DrugMatch? {
         obj ?: return null
         val rxcui = obj["rxcui"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
@@ -329,5 +397,10 @@ class RelayHttpClient(
 
     companion object {
         private val JSON = Json { ignoreUnknownKeys = true }
+        internal const val MAX_IMAGE_BYTES = 5 * 1024 * 1024
+        private val ALLOWED_IMAGE_MIME_TYPES = setOf("image/jpeg", "image/png", "image/webp")
+
+        fun isValidRxcui(rxcui: String): Boolean =
+            rxcui.length in 1..20 && rxcui.all { it in '0'..'9' }
     }
 }

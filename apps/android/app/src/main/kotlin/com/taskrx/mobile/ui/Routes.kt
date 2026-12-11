@@ -28,6 +28,7 @@ object Routes {
     const val NOTICES = "notices"
     const val SPACING_RULES = "spacing"
     const val PLANS = "plans"
+    const val APPOINTMENTS = "appointments"
     const val SHARE = "share"
 
     const val ARG_NAME = "name"
@@ -100,6 +101,7 @@ object Routes {
             NOTICES -> "Notices"
             SPACING_RULES -> "Spacing rules"
             PLANS -> "Anchored plans"
+            APPOINTMENTS -> "Appointments & Doctors"
             SHARE, SHARE_PATTERN -> "Shared text"
             EDIT_PATTERN -> "Edit reminder"
             ANSWER_PATTERN -> "Answer a reminder"

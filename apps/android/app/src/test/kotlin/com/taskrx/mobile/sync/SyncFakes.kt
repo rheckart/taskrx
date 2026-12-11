@@ -21,6 +21,7 @@ class FakeRelayTransport : RelayTransport {
     var pullLimitOverride: Int? = null
     var mailboxConfig: Pair<String, List<String>>? = null
     var rxnormResults: List<DrugMatch> = emptyList()
+    val rxnormImages = mutableMapOf<String, PillImagePayload>()
     var failStartAuth: Exception? = null
     var failVerifyAuth: Exception? = null
     var failRevokeAuth: Exception? = null
@@ -28,6 +29,7 @@ class FakeRelayTransport : RelayTransport {
     var failPull: Exception? = null
     var failMailbox: Exception? = null
     var failSearch: Exception? = null
+    var failImage: Exception? = null
     var failStream: Exception? = null
     val sseDeltas = Channel<Pair<String, Long?>>(Channel.UNLIMITED)
     var closeSseOnEmpty: Boolean = false
@@ -112,6 +114,12 @@ class FakeRelayTransport : RelayTransport {
         calls += "getRxnormByRxcui:$rxcui"
         failSearch?.let { throw it }
         return rxnormResults.firstOrNull { it.rxcui == rxcui }
+    }
+
+    override suspend fun getRxnormImage(token: String, rxcui: String): PillImagePayload? {
+        calls += "getRxnormImage:$rxcui"
+        failImage?.let { throw it }
+        return rxnormImages[rxcui]
     }
 
     override suspend fun streamDeltas(

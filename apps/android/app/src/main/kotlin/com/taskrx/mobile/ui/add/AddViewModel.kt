@@ -91,6 +91,10 @@ data class AddState(
     val draft: ReminderDraft? = null,
     /** Whether [draft] is what the parser read, or the blank one it fell back to. */
     val understood: Boolean = false,
+    /** Whether the current phrase came from voice input rather than typing. */
+    val fromVoice: Boolean = false,
+    /** Shown on the phrase step when voice input is unavailable or returned no speech. */
+    val voiceMessage: String? = null,
     /**
      * Whether to offer the supply boxes for a medication the phrase said nothing about.
      * A count the parser missed is as misread as one it got wrong, so there has to be a
@@ -159,9 +163,41 @@ class AddViewModel(
 
     fun setProfileId(profileId: String) = mutable.update { it.copy(profileId = normalizeProfileId(profileId)) }
 
-    fun setPhrase(phrase: String) = mutable.update { it.copy(phrase = phrase) }
+    fun setPhrase(phrase: String) =
+        mutable.update { it.copy(phrase = phrase, fromVoice = false, voiceMessage = null) }
 
     fun usePhrase(example: String) = setPhrase(example)
+
+    /**
+     * Feeds a speech recognizer transcript straight into `:core`'s parser so the person sees
+     * the parsed preview and confirms before anything is saved.
+     */
+    fun applyVoiceTranscript(transcript: String?) {
+        val trimmed = transcript?.trim().orEmpty()
+        if (trimmed.isEmpty()) {
+            mutable.update { it.copy(voiceMessage = "No speech was detected. Try again or type your reminder below.") }
+            return
+        }
+        val reading = readPhrase(trimmed, ReadPhraseOptions(now = app.clock()))
+        mutable.update {
+            it.copy(
+                phrase = trimmed,
+                draft = reading.draft,
+                understood = reading.understood,
+                fromVoice = true,
+                voiceMessage = null,
+                supplyOpen = namesSupply(reading.draft),
+                error = null,
+            )
+        }
+    }
+
+    /** Shown when the device has no speech recognizer activity installed. */
+    fun onVoiceUnavailable() {
+        mutable.update {
+            it.copy(voiceMessage = "Voice input isn\u2019t available on this device. Type your reminder below.")
+        }
+    }
 
     /**
      * The clock is read per press, and that is right rather than one captured with the
@@ -170,7 +206,13 @@ class AddViewModel(
     fun read() {
         val reading = readPhrase(mutable.value.phrase, ReadPhraseOptions(now = app.clock()))
         mutable.update {
-            it.copy(draft = reading.draft, understood = reading.understood, supplyOpen = namesSupply(reading.draft), error = null)
+            it.copy(
+                draft = reading.draft,
+                understood = reading.understood,
+                voiceMessage = null,
+                supplyOpen = namesSupply(reading.draft),
+                error = null,
+            )
         }
     }
 

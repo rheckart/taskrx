@@ -7,6 +7,18 @@ import com.taskrx.core.snooze.snoozeMinutesOrDefault
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
+/** Three-way device-local appearance override. Never synced. */
+enum class ThemeMode(val wire: String) {
+    SYSTEM("system"),
+    LIGHT("light"),
+    DARK("dark"),
+    ;
+
+    companion object {
+        fun fromWire(value: String?): ThemeMode = entries.firstOrNull { it.wire == value } ?: SYSTEM
+    }
+}
+
 /**
  * What the person has chosen in Settings, kept on this phone only.
  *
@@ -29,6 +41,12 @@ class AppSettings(context: Context) {
     /** Currently selected profile in the Android UI; device-local, never synced. */
     val activeProfileId: StateFlow<String> = activeProfile
 
+    private val theme =
+        MutableStateFlow(ThemeMode.fromWire(prefs.getString(THEME_MODE_KEY, null)))
+
+    /** Appearance override for this device (`SYSTEM`, `LIGHT`, or `DARK`). */
+    val themeMode: StateFlow<ThemeMode> = theme
+
     fun setSnoozeMinutes(minutes: Int) {
         require(minutes in SNOOZE_CHOICES_MINUTES) { "$minutes is not an offered snooze length" }
         // commit(), not apply(): the next process start reads this file, and a snooze pressed
@@ -43,8 +61,14 @@ class AppSettings(context: Context) {
         activeProfile.value = normalized
     }
 
+    fun setThemeMode(mode: ThemeMode) {
+        prefs.edit().putString(THEME_MODE_KEY, mode.wire).commit()
+        theme.value = mode
+    }
+
     private companion object {
         const val SNOOZE_KEY = "snooze_minutes"
         const val ACTIVE_PROFILE_KEY = "active_profile_id"
+        const val THEME_MODE_KEY = "theme_mode"
     }
 }

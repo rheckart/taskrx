@@ -4,9 +4,14 @@ import android.content.Intent
 import android.Manifest
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.initializer
@@ -16,6 +21,7 @@ import com.taskrx.mobile.notifications.PromptHost
 import com.taskrx.mobile.ui.TaskRxApp
 import com.taskrx.mobile.ui.notices.ShareIntake
 import com.taskrx.mobile.ui.notices.ShareIntakeHolder
+import com.taskrx.mobile.ui.resolveDarkTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import android.util.Log
@@ -46,7 +52,21 @@ class MainActivity : ComponentActivity() {
         // A share is only read on a fresh start: a recreated activity is handed the original
         // intent again, and offering it twice would open the intake screen a second time.
         if (savedInstanceState == null) shareIntake.offer(intent)
-        setContent { TaskRxApp(container, shareIntake = shareIntake) }
+        setContent {
+            val themeMode by container.settings.themeMode.collectAsState()
+            val dark = resolveDarkTheme(themeMode, isSystemInDarkTheme())
+            DisposableEffect(dark) {
+                val style =
+                    if (dark) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                    }
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+                onDispose {}
+            }
+            TaskRxApp(container, shareIntake = shareIntake)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -48,6 +48,7 @@ import com.taskrx.core.domain.Profile
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.notices.readSharedMoment
 import com.taskrx.mobile.AppContainer
+import com.taskrx.mobile.settings.ThemeMode
 import com.taskrx.mobile.auth.AuthGateway
 import com.taskrx.mobile.auth.AuthStatus
 import com.taskrx.mobile.ui.auth.AuthActions
@@ -58,6 +59,11 @@ import com.taskrx.mobile.ui.components.SyncStatusBadge
 import kotlinx.coroutines.launch
 import com.taskrx.mobile.ui.adherence.AdherenceContent
 import com.taskrx.mobile.ui.adherence.AdherenceViewModel
+import com.taskrx.mobile.ui.appointments.AppointmentsActions
+import com.taskrx.mobile.ui.appointments.AppointmentsContent
+import com.taskrx.mobile.ui.appointments.AppointmentsViewModel
+import com.taskrx.mobile.ui.components.ToastKind
+import com.taskrx.mobile.ui.components.ToastRequest
 import com.taskrx.mobile.ui.backlog.BacklogActions
 import com.taskrx.mobile.ui.backlog.BacklogContent
 import com.taskrx.mobile.ui.backlog.BacklogViewModel
@@ -125,11 +131,13 @@ fun TaskRxApp(
     shareIntake: ShareIntake = remember { ShareIntake() },
 ) {
     val status by container.auth.status.collectAsState()
+    val themeMode by container.settings.themeMode.collectAsState()
     // A build with no RELAY_URL has no sign-in and runs local-only.
     when {
-        !container.auth.configured || status is AuthStatus.SignedIn -> AppShell(container, status is AuthStatus.SignedIn, shareIntake, modifier)
-        status == AuthStatus.Loading -> TaskRxTheme { Centered { CircularProgressIndicator() } }
-        else -> TaskRxTheme { AuthScreen(container.auth, modifier) }
+        !container.auth.configured || status is AuthStatus.SignedIn ->
+            AppShell(container, status is AuthStatus.SignedIn, themeMode, shareIntake, modifier)
+        status == AuthStatus.Loading -> TaskRxTheme(themeMode) { Centered { CircularProgressIndicator() } }
+        else -> TaskRxTheme(themeMode) { AuthScreen(container.auth, modifier) }
     }
 }
 
@@ -157,6 +165,7 @@ private fun AuthScreen(auth: AuthGateway, modifier: Modifier) {
 private fun AppShell(
     container: AppContainer,
     signedIn: Boolean,
+    themeMode: ThemeMode,
     shareIntake: ShareIntake,
     modifier: Modifier = Modifier,
 ) {
@@ -219,7 +228,7 @@ private fun AppShell(
         activeProfiles = runCatching { container.activeProfiles() }.getOrDefault(emptyList())
     }
 
-    TaskRxTheme {
+    TaskRxTheme(themeMode) {
         Scaffold(
             modifier = modifier,
             topBar = {
@@ -350,6 +359,7 @@ private fun AppNavHost(
                         onNotices = { host.navigate(Routes.NOTICES) },
                         onSpacingRules = { host.navigate(Routes.SPACING_RULES) },
                         onPlans = { host.navigate(Routes.PLANS) },
+                        onAppointments = { host.navigate(Routes.APPOINTMENTS) },
                         onSettings = { host.navigate(Routes.SETTINGS) },
                     ),
                 banner = {
@@ -392,12 +402,15 @@ private fun AppNavHost(
             val vm = screenViewModel { SettingsViewModel(container) }
             val state by vm.state.collectAsState()
             val snoozeMinutes by container.settings.snoozeMinutes.collectAsState()
+            val themeMode by container.settings.themeMode.collectAsState()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
             RefreshOnSync(syncVersion) { vm.refresh() }
             RefreshOnProfile(activeProfileId) { vm.refresh() }
             SettingsContent(
                 snoozeMinutes = snoozeMinutes,
                 onSnoozeMinutes = container.settings::setSnoozeMinutes,
+                themeMode = themeMode,
+                onThemeMode = container.settings::setThemeMode,
                 watchedSources = state.sources,
                 watchedLoading = state.loading,
                 watchedError = state.error,
@@ -728,6 +741,44 @@ private fun AppNavHost(
                 onToggleProposal = vm::toggleProposalSelection,
                 onApproveProposals = vm::approveSelectedProposals,
                 onDeletePlan = vm::deletePlan,
+                now = container.clock::invoke,
+            )
+        }
+
+        composable(Routes.APPOINTMENTS) {
+            val vm = screenViewModel { AppointmentsViewModel(container) }
+            val state by vm.state.collectAsState()
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+            RefreshOnSync(syncVersion) { vm.refresh() }
+            RefreshOnProfile(activeProfileId) { vm.refresh() }
+            AppointmentsContent(
+                state = state,
+                actions =
+                    AppointmentsActions(
+                        onRefresh = { vm.refresh(pulled = true) },
+                        onStartAddAppointment = vm::startAddAppointment,
+                        onCancelAddAppointment = vm::cancelAddAppointment,
+                        onAppointmentTitle = vm::setAppointmentTitle,
+                        onAppointmentAt = vm::setAppointmentAt,
+                        onAppointmentDoctorName = vm::setAppointmentDoctorName,
+                        onAppointmentClinic = vm::setAppointmentClinic,
+                        onAppointmentPhone = vm::setAppointmentPhone,
+                        onAppointmentAddress = vm::setAppointmentAddress,
+                        onAppointmentNotes = vm::setAppointmentNotes,
+                        onPickDoctorForAppointment = vm::pickDoctorForAppointment,
+                        onSaveAppointment = vm::saveAppointment,
+                        onEditReminder = { host.navigate(Routes.edit(it)) },
+                        onStartAddDoctor = vm::startAddDoctor,
+                        onStartEditDoctor = vm::startEditDoctor,
+                        onCancelDoctorForm = vm::cancelDoctorForm,
+                        onDoctorName = vm::setDoctorName,
+                        onDoctorClinic = vm::setDoctorClinic,
+                        onDoctorPhone = vm::setDoctorPhone,
+                        onDoctorAddress = vm::setDoctorAddress,
+                        onSaveDoctor = vm::saveDoctor,
+                        onDeleteDoctor = vm::deleteDoctor,
+                        onOpenIntentError = { msg -> container.toaster.show(ToastRequest(msg, ToastKind.Error)) },
+                    ),
                 now = container.clock::invoke,
             )
         }

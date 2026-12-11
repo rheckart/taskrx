@@ -10,6 +10,13 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <!-- Package visibility (API 30+) so VoiceIntake.isAvailable can resolve speech recognition. -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+    </queries>
     <!--
         Deliberately NOT declared: USE_EXACT_ALARM. Google Play restricts it to apps whose
         core function is an alarm clock or calendar; medication reminders are not a verifiably

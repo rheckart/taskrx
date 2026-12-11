@@ -55,6 +55,7 @@ import com.taskrx.mobile.format.urgencyLabel
 import com.taskrx.mobile.format.wordsFor
 import com.taskrx.mobile.ui.TaskRxColors
 import com.taskrx.mobile.ui.components.ErrorText
+import com.taskrx.mobile.ui.components.PillLabelImage
 import com.taskrx.mobile.ui.components.PrimaryButton
 
 /**
@@ -191,6 +192,14 @@ private fun Loaded(
                 color = if (isOverdue(state.scheduledTime, now)) TaskRxColors.Error else TaskRxColors.Accent,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 16.sp,
+            )
+        }
+
+        if (reminder.kind == ReminderKind.Medication) {
+            PillLabelImage(
+                labelImage = state.labelImage,
+                medicationName = reminder.name,
+                modifier = Modifier.padding(top = 12.dp),
             )
         }
 

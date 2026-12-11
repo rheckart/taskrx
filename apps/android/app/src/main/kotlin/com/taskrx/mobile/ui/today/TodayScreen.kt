@@ -117,6 +117,7 @@ data class TodayActions(
     val onNotices: () -> Unit = {},
     val onSpacingRules: () -> Unit = {},
     val onPlans: () -> Unit = {},
+    val onAppointments: () -> Unit = {},
     /** Answer a task from its Overdue row: Done or Skip, without the answer screen. */
     val onAnswerTask: (TimelineRow, BatchAction) -> Unit = { _, _ -> },
     /** Record a dose of an as-needed medication as taken now. */
@@ -919,6 +920,7 @@ private fun MoreMenu(actions: TodayActions, noticeCount: Int) {
                     "Reminders" to actions.onReminders,
                     "Spacing rules" to actions.onSpacingRules,
                     "Plans" to actions.onPlans,
+                    "Appointments" to actions.onAppointments,
                     "Backlog" to actions.onBacklog,
                     "Catch up" to actions.onCatchUp,
                     "How it's going" to actions.onAdherence,

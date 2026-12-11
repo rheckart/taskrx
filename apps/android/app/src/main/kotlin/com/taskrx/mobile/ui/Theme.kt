@@ -10,6 +10,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import com.taskrx.mobile.settings.ThemeMode
 
 /**
  * One set of colours for light and one for dark. Screens read them through [TaskRxColors],
@@ -180,9 +181,19 @@ object TaskRxColors {
     val SnoozedStatus: Color @Composable @ReadOnlyComposable get() = LocalTaskRxPalette.current.snoozedStatus
 }
 
+fun resolveDarkTheme(themeMode: ThemeMode, systemInDarkTheme: Boolean): Boolean =
+    when (themeMode) {
+        ThemeMode.SYSTEM -> systemInDarkTheme
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+
 @Composable
-fun TaskRxTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
+fun TaskRxTheme(
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    content: @Composable () -> Unit,
+) {
+    val dark = resolveDarkTheme(themeMode, isSystemInDarkTheme())
     // Plain greys for the surfaces: Material's own dark surface has a purple cast that
     // fights the blue accent.
     val scheme =

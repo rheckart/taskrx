@@ -59,4 +59,23 @@ class AppSettingsTest {
         settings.setActiveProfileId("  ")
         assertEquals("self", settings.activeProfileId.value)
     }
+
+    @Test
+    fun `themeMode defaults to SYSTEM, persists across restarts, and falls back on unknown value`() {
+        assertEquals(ThemeMode.SYSTEM, AppSettings(context).themeMode.value)
+
+        val settings = AppSettings(context)
+        settings.setThemeMode(ThemeMode.DARK)
+        assertEquals(ThemeMode.DARK, settings.themeMode.value)
+        assertEquals(ThemeMode.DARK, AppSettings(context).themeMode.value)
+
+        settings.setThemeMode(ThemeMode.LIGHT)
+        assertEquals(ThemeMode.LIGHT, AppSettings(context).themeMode.value)
+
+        context.getSharedPreferences("taskrx.settings", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putString("theme_mode", "sepia")
+            .commit()
+        assertEquals(ThemeMode.SYSTEM, AppSettings(context).themeMode.value)
+    }
 }
