@@ -55,10 +55,10 @@ Shared pure domain rules and the E2EE HLC event store live in `packages/core` (`
 1. **Local encrypted SQLite WAL (`EventStore`) is the source of truth on device.** Both Android (`events.db`) and Desktop (`events-<user>.db`) append local `DomainEvent`s encrypted into `WireEvent` rows before any network call.
 2. **The Relay (`taskrx-relay`) stores only opaque encrypted envelopes.** The client holds the 256-bit Master Recovery Key (`TRXK-...`), derives the `e2ee_v1` ChaCha20-Poly1305 subkey and `mailbox_x25519_secret` via HKDF-SHA256, and never sends plaintext domain data or decryption keys to the server.
 3. **The notification scheduler reads from local `EventStore`, never from the network.** This is why reminders fire offline.
-4. **Schedule computation is pure and deterministic.** Given a reminder config and the current time, `:core` returns the next N occurrences. No storage calls inside it.
+4. **Schedule computation is pure and deterministic.** Given a single reminder config, the current time, and a device timezone, `packages/core` resolves `effective_zone(reminder, device_tz)` (`FollowLocalClock` or `FixedZone { zone_id }`, falling back safely to `device_tz` on unrecognized zone IDs — ADR 0024) and returns the next N occurrences (`Daily`, `Weekly`, `Monthly`, `Interval`, `Cycle`, `Phased`, `Once`, `AsNeeded`, or `None`). No storage calls or sibling-reminder lookups ever happen inside `next_occurrences`.
 5. **Notification horizon is global, not per-reminder, and there is one per Tier.** `selectMedicationHorizon` picks the 64 soonest occurrences across ALL active *medication* reminders; when both A@21:00 and B@10min-from-now exist, B always wins over A regardless of what A already had scheduled. `selectTaskHorizon` does the same for tasks on a separate budget of 32. The two read disjoint sets of Reminders, so neither can shorten the other (ADR 0003), and they are armed through different OS subsystems, so neither can exhaust the other's capacity (ADR 0007). A full task budget costs a dose nothing.
 6. **Causal ordering and conflict convergence are deterministic.** Events are totally ordered by `(Hlc { wall_ms, counter, device_id }, event_id)` in `packages/core/src/events/`. Reminder mutations project via per-field LWW patches (`ReminderEventPatch`), `OccurrenceReopened` causally supersedes earlier answer events (ADR 0008), and `core/sync/Conflict.kt` + `Policy.kt` (`MAX_ATTEMPTS = 5`, backoff `1s..30s`) remain tested under `:core`.
-7. **Medication supply is a deterministic PN-counter.** `SupplySet` sets an anchor `pills_remaining`, and every active (non-superseded) `Completed` medication `OccurrenceAnswered` deducts `pills_per_dose` (default `1.0`). Reopening an occurrence (`OccurrenceReopened`) restores the count cleanly, and replaying events across devices never double-deducts.
+7. **Medication supply is a deterministic PN-counter with walk-based refill projection (ADR 0021).** `SupplySet` sets an anchor `pills_remaining`, and every active (non-superseded) `Completed` medication `OccurrenceAnswered` deducts its frozen `units_consumed` (captured from the occurrence's `dose_units`, an explicit custom override, or `pills_per_dose`, defaulting to `1.0`). Reopening an occurrence (`OccurrenceReopened`) restores the exact `units_consumed`, and replaying events across devices never double-deducts. Refill projection (`project_refill`) and trip/packing projection (`project_supply_needed`) walk future occurrences and sum per-occurrence `dose_units` rather than dividing by an average daily rate.
 8. **An unanswered Occurrence becomes Missed by a sweep, not by a query.** Instances are minted lazily, so a moment nobody answers has no row at all. The sweep planner in `:core` (`core/sweep/Planner.kt`) decides which moments have run out of time; `MissedSweepRunner` in `:app` persists the verdicts via `EventStore`, serialized so two foregrounds cannot mint one moment twice. The Grace Period (2h) and lookback (7 days) are ADR 0005.
 9. **A Reminder with no Schedule never reaches the timeline.** `none` produces no Occurrences, so the Backlog screen is rendered from `reminders` projection rows; completing one mints its Instance at the moment of the act, with `scheduledTime = completedAt` (ADR 0002).
 
@@ -71,7 +71,7 @@ ADR 0011 is the catalog, with diagrams.
 | Lifecycle | States | Module |
 |---|---|---|
 | Reminder Instance | pending, snoozed, missed, completed, skipped | `core/domain/InstanceLifecycle.kt` |
-| Reminder | active, paused(window), stopped | `core/domain/ReminderLifecycle.kt` |
+| Reminder | active, paused(window), course_completed (finite Phased), stopped | `core/domain/ReminderLifecycle.kt` |
 | Sync queue entry | waiting, dead-lettered | `core/sync/QueueLifecycle.kt` |
 | Notification arming | desired, armed exact/degraded, fired | `core/notifications/Reschedule.kt` |
 | Permission gate | undetermined, authorized, partial, denied | `core/notifications/PermissionState.kt` |
@@ -79,6 +79,7 @@ ADR 0011 is the catalog, with diagrams.
 | As-needed dose | none yet, waiting (gap/limit), ready, window passed | `core/asneeded/AsNeeded.kt` |
 | Refill warning | unprojectable, outlook; raised, standing, retired | `core/refill/Projection.kt`, `Reconcile.kt` |
 | Missed sweep | no row, pending, snoozed-expired → missed | `core/sweep/Planner.kt` |
+| Spacing rule wait | clear, waiting (within user-declared `min_gap_minutes`) | `core/spacing/Spacing.kt` |
 
 `InstanceLifecycle` and `ReminderLifecycle` answer two questions apart: the actions a person
 is offered for a state, and the rewrites the store accepts. `ANSWERABLE_STATUSES` and
@@ -92,10 +93,13 @@ Both clients store events in SQLite WAL (`packages/core/src/events/store.rs`):
 - `events` (`event_id` PK, `hlc_wall_ms`, `hlc_counter`, `device_id`, `server_seq`, `kind`, `nonce`, `ciphertext`, `pushed`)
 - `meta` (`key` PK, `value`) storing `last_server_seq`, `hlc_last_wall_ms`, `hlc_last_counter`, `mailbox_pubkey`, and Android migration markers (`migrated_room_v4`, `legacy_room_user_ids`).
 
-Projected state (`ProjectionState` in `packages/core/src/events/projection.rs`) reconstructs:
+Projected state (`ProjectionState` in `packages/core/src/events/projection.rs`) reconstructs (while preserving unrecognized future event types via two-step `open_envelope` -> `DomainEvent::Unknown`, ADR 0021):
 
-- **Reminders** (`id`, `user_id`, `kind`, `name`, `dosage`, `instructions`, `schedule`, `priority`, `tags`, `pills_remaining`, `pills_per_dose`, `refill_reminder_days`, `caregiver_ids`, `active`, `pauses`, `overrides`, `notice_rules`, `created_at`, `updated_at`, plus optional `rxcui`).
-- **Reminder Instances** (`id` deterministic UUIDv5 via `instance_id_for`, `reminder_id`, `user_id`, `reminder_kind`, `scheduled_time`, `status`, `completed_at`, `snoozed_until`, `snooze_count`, `notes`, `created_at`, `updated_at`). `completed` is what a medication-only model would call "taken", and `completed_at` is the ingestion timestamp on a medication (ADR 0001).
+- **Profiles** (`id`, `user_id`, `name`, `active`, `created_at`, `updated_at`; ADR 0023). Every account implicitly has the default `"self"` profile when no explicit profile row exists.
+- **Reminders** (`id`, `user_id`, `profile_id`, `kind`, `name`, `dosage`, `instructions`, `schedule`, `timezone_policy`, `priority`, `tags`, `pills_remaining`, `pills_per_dose`, `refill_reminder_days`, `caregiver_ids`, `active`, `pauses`, `overrides`, `notice_rules`, `created_at`, `updated_at`, plus optional `rxcui`).
+- **Reminder Instances** (`id` deterministic UUIDv5 via `instance_id_for`, `reminder_id`, `user_id`, `reminder_kind`, `scheduled_time`, `status`, `completed_at`, `snoozed_until`, `snooze_count`, `units_consumed`, `notes`, `created_at`, `updated_at`). `completed` is what a medication-only model would call "taken", and `completed_at` is the ingestion timestamp on a medication (ADR 0001). An Instance inherits its `profile_id` from its Reminder.
+- **Spacing Rules** (`id`, `user_id`, `profile_id`, `reminder_a_id`, `reminder_b_id`, `min_gap_minutes`, `label`, `active`, `created_at`, `updated_at`; ADR 0024).
+- **Anchored Plans** (`id`, `user_id`, `profile_id`, `name`, `anchor_at`, `steps`, `active`, `created_at`, `updated_at`; ADR 0024).
 - **Notices** (`id`, `user_id`, `source_kind`, `source_value`, `title`, `sentence`, `received_at`, `external_id`, `resolution`, `resolved_at`, `created_at`, `updated_at`).
 - **Watched Sources** (`id`, `user_id`, `kind`, `value`, `label`, `created_at`, `updated_at`).
 
@@ -202,12 +206,12 @@ Today has two tabs, one per Kind, and they answer different questions.
 
 ### Answering doses together
 
-Doses due at the same moment can be answered in one tap, from the Today screen or from the shade. `batchSlots` in `:core` (`core/batch/Batch.kt`) is the one rule: answerable medication rows that share a `scheduledTime`, two or more. Tasks never join; a task is not a dose.
+Doses due at the same moment for the same Profile can be answered in one tap, from the Today screen or from the shade. `batch_slots_with_spacing` in `packages/core` (`core/batch/Batch.kt`) is the single rule: answerable medication rows that share `(profile_id, scheduled_time)`, two or more, **partitioned deterministically by `batch_group`** whenever an active `SpacingRule` connects two reminders (ADR 0023, 0024). Tasks never join, profiles never blend, and spaced medications are never merged into the same batch.
 
-- **Today:** a slot bar above the first row of each such moment, with Take all, Snooze all and Skip all.
-- **Shade:** each dose still posts its own notification. When a post leaves two or more doses for one moment in the shade, `NotificationPoster` adds a `batch-<scheduledTime>` notification with the same three buttons. It is rebuilt from the notifications showing (their extras carry the reminder id and moment), not from the database, so alarms that fire in the same second converge on the full list. It never alerts.
-- **One dose:** each medication notification carries Take, Snooze and Skip of its own, through the same receiver and `BatchAnswers` (a batch of one). Answering one rebuilds the batch notification from the doses left, or removes it when fewer than two remain. A task notification has no buttons.
-- **Buttons:** each is a `PendingIntent` with its own data URI (`taskrx://batch/<time>/<action>`, or `taskrx://dose/<id>/<time>/<action>` for one dose), because a PendingIntent's identity ignores extras. `BatchActionReceiver` runs `BatchAnswers` with the app closed.
+- **Today:** a slot bar above the first row of each `(profile_id, scheduled_time, batch_group)` batch, with Take all, Snooze all and Skip all.
+- **Shade:** each dose still posts its own notification carrying `profileId` and `batchGroup`. When a post leaves two or more doses sharing `(profileId, scheduledTime, batchGroup)` in the shade, `NotificationPoster` adds a `batchNotificationIdForGroup` notification with the same three buttons, rebuilt from the notifications showing so alarms firing in the same second converge without ever re-merging split groups or blending profiles. It never alerts.
+- **One dose:** each medication notification carries Take, Snooze and Skip of its own, through the same receiver and `BatchAnswers` (a batch of one). Answering one rebuilds only its `(profileId, scheduledTime, batchGroup)` batch notification from the doses left, or removes it when fewer than two remain. A task notification has no buttons.
+- **Buttons:** each is a `PendingIntent` with its own data URI carrying profile and optional batch group (`taskrx://batch/<profile>/<time>[/<group>]/<action>`, or `taskrx://dose/<id>/<time>/<action>` for one dose), because a PendingIntent's identity ignores extras. `BatchActionReceiver` runs `BatchAnswers` with the app closed, scoping `EXTRA_WHOLE_MOMENT` strictly to `(profileId, scheduledTime, batchGroup)`. Adding, editing, or deleting a `SpacingRule` changes `SnoozeStore`'s `spacingSignature` and forces `Tier.Medication` alarms and live snoozes to re-arm with updated `batchGroup` metadata.
 - **`BatchAnswers`** differs from the answer screen on purpose: a dose that already has an answer is left alone (the answer screen opens such a moment on its recorded answer, with Undo); one clock reading serves the batch so every snooze comes back together as a batch; the reschedule runs once at the end.
 
 ### The two channels
@@ -286,3 +290,13 @@ A medication can be paused (ADR 0009) from the Reminders screen: from now or a l
 ### Recording a dose nobody scheduled
 
 "+ Dose" on Today opens a list of every medication (stopped ones last). Picking one records a Completed Reminder Instance at a time today, defaulting to now; a time that has not happened yet is refused. The timeline already shows an Instance the Schedule did not predict. There is no "unscheduled" flag, so such a dose counts as Completed toward Adherence like any other.
+
+### Complex regimens, multi-profile, spacing rules, timezones, and anchored plans (ADRs 0021–0024)
+
+- **Variable doses & supply projection (ADR 0021):** `TimeDose` allows different unit counts per scheduled time; `Completed` instances freeze `units_consumed` so later schedule edits never rewrite past supply math; `project_supply_needed` calculates exact trip/packing needs over any date range.
+- **Cycle & Phased regimens (ADR 0022):** `ScheduleTimes::Cycle` models repeating active/rest-day schedules anchored to a civil date (e.g., 21 on / 7 off). `ScheduleTimes::Phased` models finite multi-stage schedules (tapers, loading doses); once the final stage ends, derived status becomes `CourseCompleted` rather than emitting `Missed` verdicts.
+- **Multi-profile commitments (ADR 0023):** Every Reminder carries an immutable `profile_id` (defaulting silently to `"self"` for single-person accounts). Adherence, refill reconciliation, batch slots, shade notifications, spacing rules, and plans are strictly profile-scoped and never blend across profiles.
+- **Spacing Rules, `TimezonePolicy`, and Anchored Plans (ADR 0024):**
+  - `SpacingRule` splits shared batches automatically across Today and the Android notification shade and exposes non-clinical arithmetic wait state (`spacing_status`) without drug-interaction adjudication.
+  - `TimezonePolicy` lets calendar schedules follow the device clock (`FollowLocalClock`) or stay pinned to a fixed IANA zone (`FixedZone { zone_id }`) across travel, falling back safely to the device zone on unknown IDs.
+  - Anchored `Plan` coordinates multi-reminder routines around a named anchor `T0` by emitting human-approved `PlanProposal`s (`plan_proposals` -> `apply_plan_proposals`), keeping `next_occurrences` single-reminder pure and preserving ADR 0014's ban on external notices moving medications.

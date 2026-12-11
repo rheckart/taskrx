@@ -8,6 +8,40 @@ for commit discipline (POC tags use `0.x.x`).
 
 ## [Unreleased]
 
+## [0.20.0] — 2026-12-11
+
+### Phase 4 — Spacing Rules, `TimezonePolicy`, and Anchored Plans (ADR 0024)
+
+- **Profile-scoped `SpacingRule` & split batching:** Users can declare minimum time gaps between two Reminders in the same Profile without clinical adjudication or drug-interaction claims. `batch_slots_with_spacing` deterministically partitions shared `(profile_id, scheduled_time)` medication batches by `batch_group`, and `spacing_status` reports arithmetic wait windows on Today across both Android and Desktop.
+- **Android notification shade & alarm safety:** `NotificationSpec`, `SpecCodec`, `NotificationPoster`, and `BatchActionReceiver` (`EXTRA_WHOLE_MOMENT`) key shade grouping, `PendingIntent` URIs, `Take all`, and `dismiss` strictly on `(profileId, scheduledTime, batchGroup)` so Android never silently re-merges split batches. `NotificationScheduler` tracks `spacingSignature` to re-arm Medication alarms and refresh live snoozes whenever spacing rules change.
+- **`TimezonePolicy` (`FollowLocalClock` | `FixedZone`):** Calendar schedules can stay pinned to a fixed IANA timezone across travel (preserving that zone's DST rules, with safe fallback to the device timezone on unrecognized zone IDs). Editable and displayed across Android and Desktop.
+- **Anchored `Plan` & human-approved Proposals:** Named, profile-scoped Plans anchor coordinated reminder steps to a moment `T0` and emit explicit confirm-before-apply `PlanProposal`s (`plan_proposals` -> atomic `apply_plan_proposals`), keeping `next_occurrences` single-reminder pure and preserving ADR 0014's ban on external notices moving medications.
+- **Relay E2EE sync & UniFFI:** Regenerated Android UniFFI Kotlin bindings and `arm64-v8a` / `armeabi-v7a` / `x86_64` `.so` libraries, and added multi-device E2EE relay sync tests covering `FixedZone`, `SpacingRule`, and `Plan` events.
+
+## [0.19.0] — 2026-12-08
+
+### Phase 3 — Multi-Profile Commitments (ADR 0023)
+
+- Added profile-scoped commitments (`profile_id` defaulting silently to `"self"` for single-person accounts) across `packages/core`, `apps/desktop`, `apps/relay`, and `apps/android`.
+- Scoped Adherence, refill reconciliation, `batch_slots`, and Android notification shade `PendingIntent` URIs per Profile so commitments never blend across people.
+- Added Profile management and switching across Desktop (`ProfilesDialog.qml`) and Android (`Settings` & navigation chrome).
+
+## [0.18.0] — 2026-12-07
+
+### Phases 1 & 2 — Variable Doses, Walk Refill, Supply Check, and Cycle/Phased Regimens (ADRs 0021, 0022)
+
+- Added per-time `dose_units`, frozen `units_consumed` on completed medication instances, walk-based refill projection, trip/packing `project_supply_needed`, custom dose override UI, and `DomainEvent::Unknown` forward-compatibility in `EventStore`.
+- Added `ScheduleTimes::Cycle` (repeating active/rest days) and `ScheduleTimes::Phased` (finite multi-stage regimens ending in `CourseCompleted`) with full Android and Desktop editors.
+
+## [0.15.0] – [0.17.0] — 2026-12-03 – 2026-12-06
+
+### Unified Rust Core, Qt6 Desktop Companion, and Self-Hosted E2EE Relay (ADRs 0019, 0020)
+
+- Consolidated shared domain logic and E2EE HLC SQLite `EventStore` into `packages/core` (`taskrx_core` + UniFFI 0.29 Kotlin facade on Android).
+- Replaced Convex and Clerk with the self-hosted Rust + SQLite WAL E2EE relay (`apps/relay`, `infra/relay`) featuring passwordless email sign-in, ChaCha20-Poly1305 sync envelopes, X25519 sealed JMAP notices, SSE live deltas, and S4 VPS backup tooling.
+- Replaced the legacy desktop UI with the native C++20 / Qt6 Quick Companion (`apps/desktop/qt/` + `taskrx-desktop-ffi` + Omarchy theme integration + `PKGBUILD`).
+- Added additive refill collection on Android Supplies, Reminders schedule filter chips, shared Desktop `ScheduleEditor`, and inline Reminder editing.
+
 ### 2026-11-10 — Monthly is a Schedule
 
 A reminder that comes due on a date of the month — rent on the 1st, a boiler check on the

@@ -169,7 +169,8 @@ _Avoid_: Queue, Schedule window, Lookahead
 **Companion**:
 A device that shows and answers Reminders but never delivers them: it arms no
 Horizon, posts no notification and writes no sweep verdict. The desktop app is
-one. It holds the person's data in memory only and needs a connection.
+one. It keeps an offline-first encrypted local store and syncs with the relay
+in the background.
 _Avoid_: Viewer, Second device, Client (the phone is a client too)
 
 **Tier**:

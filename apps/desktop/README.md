@@ -2,6 +2,8 @@
 
 The desktop shows and answers; the phone delivers (ADR 0016). A single unified Rust domain core (`packages/core`, ADR 0019) powers both the Android app and the desktop Companion, presented through a native C++20 / Qt6 Quick (Material) window (`apps/desktop/qt/`).
 
+Core Primitive features supported in the desktop UI include variable per-time doses, custom dose overrides, trip supply checks (`Supply check`), `Cycle` and `Phased` schedules, multi-profile switching and management (`ProfilesDialog.qml`), per-reminder `TimezonePolicy` (`Follow local clock` / `Fixed timezone`), profile-scoped `SpacingRule` management (`SpacingRulesDialog.qml`) with split batch controls and non-clinical spacing wait indicators, and Anchored `Plan` management (`PlansDialog.qml`) with human-approved Plan Proposals separate from external notices (ADRs 0021–0024).
+
 ## Architecture
 
 - `crates/taskrx-desktop-service`: Passwordless Relay email-code sign-in (`POST /v1/auth/start` + `POST /v1/auth/verify`), session token & `TRXK-...` Master Recovery Key persistence in the Secret Service keyring (`gnome-keyring` on Omarchy), offline-first encrypted local SQLite WAL `EventStore` in `$XDG_DATA_HOME/taskrx`, background HTTP + SSE sync over the E2EE Relay, screen projections, and domain event builders.
@@ -49,11 +51,11 @@ The 14 scenes (`day`, `all`, `tasks`, `catch-up`, `backlog`, `backlog-again`, `b
 
 ## Keyboard Shortcuts
 
-| Shortcut | Action |
-| --- | --- |
-| `1` – `6` | Switch screen (`Today`, `Catch up`, `Backlog`, `Notices`, `Reminders`, `Add`) |
-| `Ctrl+R` | Refresh Omarchy theme |
-| `?` / `F1` | Show or hide shortcuts overlay |
-| `Escape` | Close overlay or inline editor |
-| `Ctrl+W` | Close window |
-| `Ctrl+Q` | Quit |
+| Shortcut   | Action                                                                        |
+| ---------- | ----------------------------------------------------------------------------- |
+| `1` – `6`  | Switch screen (`Today`, `Catch up`, `Backlog`, `Notices`, `Reminders`, `Add`) |
+| `Ctrl+R`   | Refresh Omarchy theme                                                         |
+| `?` / `F1` | Show or hide shortcuts overlay                                                |
+| `Escape`   | Close overlay or inline editor                                                |
+| `Ctrl+W`   | Close window                                                                  |
+| `Ctrl+Q`   | Quit                                                                          |
