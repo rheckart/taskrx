@@ -2,7 +2,7 @@
 
 The desktop shows and answers; the phone delivers (ADR 0016). A single unified Rust domain core (`packages/core`, ADR 0019) powers both the Android app and the desktop Companion, presented through a native C++20 / Qt6 Quick (Material) window (`apps/desktop/qt/`).
 
-Core Primitive features supported in the desktop UI include variable per-time doses, custom dose overrides, trip supply checks (`Supply check`), `Cycle` and `Phased` schedules, multi-profile switching and management (`ProfilesDialog.qml`), per-reminder `TimezonePolicy` (`Follow local clock` / `Fixed timezone`), profile-scoped `SpacingRule` management (`SpacingRulesDialog.qml`) with split batch controls and non-clinical spacing wait indicators, and Anchored `Plan` management (`PlansDialog.qml`) with human-approved Plan Proposals separate from external notices (ADRs 0021–0024).
+Core Primitive features supported in the desktop UI include variable per-time doses, custom dose overrides, trip supply checks (`Supply check`), `Cycle` and `Phased` schedules, multi-profile switching and management (`ProfilesDialog.qml`), per-reminder `TimezonePolicy` (`Follow local clock` / `Fixed timezone`), profile-scoped `SpacingRule` management (`SpacingRulesDialog.qml`) with split batch controls and non-clinical spacing wait indicators, Anchored `Plan` management (`PlansDialog.qml`) with human-approved Plan Proposals separate from external notices (ADRs 0021–0024), E2EE synced reusable templates (`Save as template` / `From template` via `TemplateUpserted` / `TemplateDeleted` in `AddView.qml` and `RemindersView.qml`), and Appointments (`Task` reminders tagged `"appointment"` per ADR 0001, with an Appointments filter in `RemindersView.qml` and an Appointment preset in `AddView.qml`).
 
 ## Architecture
 

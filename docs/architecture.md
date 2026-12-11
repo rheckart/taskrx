@@ -26,17 +26,18 @@ TaskRx has two native clients sharing one Rust domain core and E2EE HLC SQLite e
 │  │  - events (HLC, ChaCha20-Poly1305,   │ │  │        │  - POST/GET /v1/events           │
 │  │    X25519 sealed notices, CRDT)      │ │  │        │  - GET  /v1/stream (SSE deltas)  │
 │  │  - schedule + horizons (64/32)       │ │  │        │  - PUT  /v1/mailbox/config       │
-│  │  - timeline, sweep, adherence,       │ │  │        │  - GET  /v1/rxnorm/{search,...}  │
-│  │    refill, parser, notices, sync     │ │  │        └───────────┬──────────────────────┘
+│  │  - timeline, sweep, adherence,       │ │  │        │  - GET  /v1/rxnorm/{search,      │
+│  │    refill, parser, notices, sync,    │ │  │        │      rxcui,ndc,image}            │
+│  │    nag, barcode/NDC, templates       │ │  │        └───────────┬──────────────────────┘
 │  └────────────────────────────────────────┘  │                    │
 │           │                                  │                    │
 │           ├──▶ AlarmManager / WorkManager    │                    │ 5-min JMAP poller
 │           │    (setAlarmClock / OneTimeWork) │                    │ (seals with X25519
 │           │                                  │                    │  mailbox_pubkey)
 │  ┌────────┴───────────────────────────────┐  │  HTTPS + SSE       │
-│  │ RelaySyncCoordinator + FireTimeCheck   │◀─┼────────────────────┼───▶ Fastmail JMAP
-│  │  - POST/GET /v1/events, /v1/stream     │  │  Bearer token      │     & NIH RxNorm
-│  └────────────────────────────────────────┘  │                    ▲
+│  │ RelaySyncCoordinator + FireTimeCheck   │◀─┼────────────────────┼───▶ Fastmail JMAP,
+│  │  - POST/GET /v1/events, /v1/stream     │  │  Bearer token      │     NIH RxNorm &
+│  └────────────────────────────────────────┘  │                    ▲     NLM DailyMed
 └──────────────────────────────────────────────┘                    │
                                                                     │ HTTPS + SSE
 ┌──────────────────────────────────────────────┐                    │
@@ -96,7 +97,8 @@ Both clients store events in SQLite WAL (`packages/core/src/events/store.rs`):
 Projected state (`ProjectionState` in `packages/core/src/events/projection.rs`) reconstructs (while preserving unrecognized future event types via two-step `open_envelope` -> `DomainEvent::Unknown`, ADR 0021):
 
 - **Profiles** (`id`, `user_id`, `name`, `active`, `created_at`, `updated_at`; ADR 0023). Every account implicitly has the default `"self"` profile when no explicit profile row exists.
-- **Reminders** (`id`, `user_id`, `profile_id`, `kind`, `name`, `dosage`, `instructions`, `schedule`, `timezone_policy`, `priority`, `tags`, `pills_remaining`, `pills_per_dose`, `refill_reminder_days`, `caregiver_ids`, `active`, `pauses`, `overrides`, `notice_rules`, `created_at`, `updated_at`, plus optional `rxcui`).
+- **Reminders** (`id`, `user_id`, `profile_id`, `kind`, `name`, `dosage`, `instructions`, `schedule`, `timezone_policy`, `priority`, `tags`, `pills_remaining`, `pills_per_dose`, `refill_reminder_days`, `caregiver_ids`, `active`, `pauses`, `overrides`, `notice_rules`, `created_at`, `updated_at`, plus optional `rxcui`). Appointments follow ADR 0001 strictly (no third `Kind`): they are `Task` reminders tagged `"appointment"` with readable doctor/clinic/phone/location lines in `instructions`.
+- **Templates** (`id`, `user_id`, `name`, `kind`, `dosage`, `instructions`, `schedule`, `timezone_policy`, `tags`, `pills_per_dose`, `refill_reminder_days`, `rxcui`, `created_at`, `updated_at`) projected from E2EE `TemplateUpserted` / `TemplateDeleted` events; templates carry no scheduling semantics of their own.
 - **Reminder Instances** (`id` deterministic UUIDv5 via `instance_id_for`, `reminder_id`, `user_id`, `reminder_kind`, `scheduled_time`, `status`, `completed_at`, `snoozed_until`, `snooze_count`, `units_consumed`, `notes`, `created_at`, `updated_at`). `completed` is what a medication-only model would call "taken", and `completed_at` is the ingestion timestamp on a medication (ADR 0001). An Instance inherits its `profile_id` from its Reminder.
 - **Spacing Rules** (`id`, `user_id`, `profile_id`, `reminder_a_id`, `reminder_b_id`, `min_gap_minutes`, `label`, `active`, `created_at`, `updated_at`; ADR 0024).
 - **Anchored Plans** (`id`, `user_id`, `profile_id`, `name`, `anchor_at`, `steps`, `active`, `created_at`, `updated_at`; ADR 0024).
@@ -189,12 +191,13 @@ move, and an answered, opened or past-grace occurrence never moves.
 4. **Diff, don't rebuild — in one pass over both Tiers:** read the currently armed ids from both Tiers, compare against the union of the two desired sets:
    - Cancel only the notifications that are in neither desired set.
    - Create only the notifications that are missing, each with its own Tier's trigger.
-   - Deterministic IDs `${reminderId}-${scheduledTime}` for a dose and `task-${reminderId}-${scheduledTime}` for a task make the diff safe. The namespaces must stay disjoint: the diff sees both Tiers' armed ids, so a pass that knew about only one Tier would cancel the other's as stale.
+   - Deterministic IDs `${reminderId}-${scheduledTime}` for a dose, `nag-${reminderId}-${scheduledTime}-${index}` for a repeat-until-answered medication nag, and `task-${reminderId}-${scheduledTime}` for a task make the diff safe. The namespaces must stay disjoint: the diff sees both Tiers' armed ids, so a pass that knew about only one Tier would cancel the other's as stale.
    - Idempotent: two consecutive reschedules with unchanged data cancel and create nothing.
-5. A dose is armed with `AlarmManager.setAlarmClock` (`AlarmClockGateway`); see the decision below. A task is armed as a WorkManager `OneTimeWorkRequest` (`WorkRequestGateway`); see ADR 0007. `RearmReceiver` re-arms both Tiers after boot.
-6. When a dose's alarm fires, `AlarmReceiver` first checks whether that moment was already answered on another device (`FireTimeCheck` calling `GET /v1/events?after=<lastSeq>&limit=200` over `RelayTransport` with the Bearer token, ingesting any new events into `EventStore`, and checking `isMomentAnswered`), and stays quiet only on that positive answer (ADR 0016). `FireGate` bounds the wait at four seconds and fails open: signed out, no network, a refused or slow server, a store or library that will not load, all post the dose. The bound and the read are per moment, not per dose: Android delivers a process's alarms one at a time, each held until the last receiver finishes, so the doses of one instant share one read of it and one four-second clock, counted from the first alarm (`FireGate.process`; a later dose gets at least `LATE_FLOOR_MS`). The read is kept for 30 seconds, so a snoozed dose firing again for the same instant reads afresh. Before the check starts, the receiver arms a `DoseBackup`: the same spec on the same alarm primitive, 15 seconds out, cancelled once the dose has posted or the server has answered. If the process dies during the check, the backup fires and posts without asking. A "take another dose" prompt posts without asking and arms no backup. Every outcome is logged under `alarm`.
-7. When a notification fires and the user taps it, `TapHandler` opens the answer screen with the reminder id and `scheduledTime` (`core/notifications/Tap.kt`). It is Kind-neutral: a task tap lands on the same answer screen, which already speaks both Kinds.
-8. Answering writes an `OccurrenceAnswered` event to `EventStore` and triggers sync. Its id is derived from the Occurrence (`core/domain/InstanceId.kt`, ADR 0018), and CRDT projection converges identically across devices.
+5. **Repeat-until-answered Nag (`nag_plan` in `packages/core/src/notifications/nag.rs`):** Medication-tier only and controlled by a device-local Settings toggle (`AppSettings.nagEnabled`, default on). Unanswered medication occurrences arm follow-up alarms at `+5`, `+15`, and `+30` minutes strictly inside the 2-hour Grace Period (`GRACE_PERIOD_MS`) without shrinking the 64-dose Medication Horizon or mutating occurrence status (`pending` stays `pending`). When a nag fires, `NotificationPoster` replaces the base dose notification in place (using the base dose's notification tag) so batch counts remain accurate and answering or dismissing clears the card automatically.
+6. A dose is armed with `AlarmManager.setAlarmClock` (`AlarmClockGateway`); see the decision below. A task is armed as a WorkManager `OneTimeWorkRequest` (`WorkRequestGateway`); see ADR 0007. `RearmReceiver` re-arms both Tiers after boot.
+7. When a dose's alarm fires, `AlarmReceiver` first checks whether that moment was already answered on another device (`FireTimeCheck` calling `GET /v1/events?after=<lastSeq>&limit=200` over `RelayTransport` with the Bearer token, ingesting any new events into `EventStore`, and checking `isMomentAnswered`), and stays quiet only on that positive answer (ADR 0016). `FireGate` bounds the wait at four seconds and fails open: signed out, no network, a refused or slow server, a store or library that will not load, all post the dose. The bound and the read are per moment, not per dose: Android delivers a process's alarms one at a time, each held until the last receiver finishes, so the doses of one instant share one read of it and one four-second clock, counted from the first alarm (`FireGate.process`; a later dose gets at least `LATE_FLOOR_MS`). The read is kept for 30 seconds, so a snoozed dose firing again for the same instant reads afresh. Before the check starts, the receiver arms a `DoseBackup`: the same spec on the same alarm primitive, 15 seconds out, cancelled once the dose has posted or the server has answered. If the process dies during the check, the backup fires and posts without asking. A "take another dose" prompt posts without asking and arms no backup. Every outcome is logged under `alarm`.
+8. When a notification fires and the user taps it, `TapHandler` opens the answer screen with the reminder id and `scheduledTime` (`core/notifications/Tap.kt`). It is Kind-neutral: a task tap lands on the same answer screen, which already speaks both Kinds.
+9. Answering writes an `OccurrenceAnswered` event to `EventStore` and triggers sync. Its id is derived from the Occurrence (`core/domain/InstanceId.kt`, ADR 0018), and CRDT projection converges identically across devices.
 
 ### The Today screen
 
@@ -234,6 +237,8 @@ Permissions declared in `apps/android/app/src/main/AndroidManifest.xml`:
 - `SCHEDULE_EXACT_ALARM` (user-granted special app access, following the documented Android 14+ lifecycle: declare, check `canScheduleExactAlarms()`, send the user to `ACTION_REQUEST_SCHEDULE_EXACT_ALARM`, recheck, reschedule, degrade if denied).
 - `RECEIVE_BOOT_COMPLETED` (the boot receiver re-arms both Tiers).
 - `WAKE_LOCK`, `INTERNET`, `ACCESS_NETWORK_STATE`.
+- `CAMERA` (`android.hardware.camera`, `required="false"`) for optional NDC barcode scanning; manual NDC entry works without a camera.
+- `<queries>` intent declaration for `android.speech.action.RECOGNIZE_SPEECH` so Voice Intake can check for platform speech-recognition availability on API 30+.
 - **Notification access** (`BIND_NOTIFICATION_LISTENER_SERVICE`, granted through
   `ACTION_NOTIFICATION_LISTENER_SETTINGS`) for the notification-listener road. It is a
   user-granted special access with no runtime check API; `PermissionPlatform.notificationListenerAllowed()`
@@ -300,3 +305,11 @@ A medication can be paused (ADR 0009) from the Reminders screen: from now or a l
   - `SpacingRule` splits shared batches automatically across Today and the Android notification shade and exposes non-clinical arithmetic wait state (`spacing_status`) without drug-interaction adjudication.
   - `TimezonePolicy` lets calendar schedules follow the device clock (`FollowLocalClock`) or stay pinned to a fixed IANA zone (`FixedZone { zone_id }`) across travel, falling back safely to the device zone on unknown IDs.
   - Anchored `Plan` coordinates multi-reminder routines around a named anchor `T0` by emitting human-approved `PlanProposal`s (`plan_proposals` -> `apply_plan_proposals`), keeping `next_occurrences` single-reminder pure and preserving ADR 0014's ban on external notices moving medications.
+
+### Intake, Lookup, Templates, Appointments & Ergonomics
+
+- **NDC Barcode Scan:** `parse_ndc_barcode` in `packages/core/src/barcode/` normalizes 10/11-digit NDCs, UPC-A, EAN-13, GTIN-14, and GS1 DataMatrix/GS1-128 payloads without silently guessing ambiguous 10-digit layouts. Android combines CameraX + ML Kit barcode scanning with the Relay's authenticated `GET /v1/rxnorm/ndc` candidate picker and a manual NDC fallback.
+- **Manufacturer Label / Pill Images:** The Relay proxies official NLM DailyMed label images by numeric `rxcui` (`GET /v1/rxnorm/image`, same-origin redirect guard, 5 MiB cap). Android caches fetched bytes locally on disk (`cacheDir/pill_images/<rxcui>`) for the Edit Reminder and Answer screens and degrades silently when offline or unavailable.
+- **E2EE Synced Templates:** `TemplateUpserted` and `TemplateDeleted` events replicate reusable Medication and Task presets across Android and Desktop Companion (`Save as template` / `From template`) without introducing separate scheduling semantics.
+- **Appointments & Local Contacts:** Following ADR 0001, an appointment is a `Task` reminder tagged `"appointment"`. Android provides an Appointments screen backed by a device-local `DoctorContactsStore` (never synced) with one-tap `tel:` and `geo:` intents; Desktop Companion provides an Appointments filter and add preset.
+- **Voice Intake, Theme Override & Android i18n:** Android supports speech-to-text intake (`ACTION_RECOGNIZE_SPEECH` feeding `:core`'s `ReminderParser`, always reviewed before saving), a device-local 3-way theme override (`System / Light / Dark`), and externalized UI string resources (`res/values/strings.xml` + `strings_screens.xml`; the natural-language parser lexicon remains English).
