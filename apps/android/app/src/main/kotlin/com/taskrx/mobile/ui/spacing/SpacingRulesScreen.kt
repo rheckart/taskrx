@@ -21,10 +21,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.taskrx.core.domain.SpacingRule
+import com.taskrx.mobile.R
 import com.taskrx.mobile.format.describeMinutes
 import com.taskrx.mobile.ui.TaskRxColors
 import com.taskrx.mobile.ui.components.ChoiceRow
@@ -35,7 +37,13 @@ import com.taskrx.mobile.ui.components.HintText
 import com.taskrx.mobile.ui.components.ListScaffold
 import com.taskrx.mobile.ui.components.PrimaryButton
 
-private val QUICK_GAPS = listOf(30 to "30 min", 60 to "1 hour", 120 to "2 hours", 240 to "4 hours")
+private val QUICK_GAPS =
+    listOf(
+        30 to R.string.spacing_gap_30_min,
+        60 to R.string.spacing_gap_1_hour,
+        120 to R.string.spacing_gap_2_hours,
+        240 to R.string.spacing_gap_4_hours,
+    )
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -56,19 +64,19 @@ fun SpacingRulesContent(
     if (state.adding) {
         Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
             Text(
-                if (state.editingRuleId == null) "New spacing rule" else "Edit spacing rule",
+                stringResource(if (state.editingRuleId == null) R.string.spacing_form_title_new else R.string.spacing_form_title_edit),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
-            HintText("Your own minimum gap between two reminders in this profile. Shared batches split automatically.")
+            HintText(stringResource(R.string.spacing_form_hint))
 
             if (state.reminders.size < 2) {
-                HintText("Add at least two active reminders in this profile first.", Modifier.padding(top = 12.dp))
-                TextButton(onClick = onCancelForm, modifier = Modifier.padding(top = 8.dp)) { Text("Back") }
+                HintText(stringResource(R.string.spacing_form_need_two_hint), Modifier.padding(top = 12.dp))
+                TextButton(onClick = onCancelForm, modifier = Modifier.padding(top = 8.dp)) { Text(stringResource(R.string.spacing_action_back)) }
                 return
             }
 
-            FieldLabel("First reminder")
+            FieldLabel(stringResource(R.string.spacing_field_first_reminder))
             val aSelected = state.reminderAId ?: state.reminders.first().id
             ChoiceRow(
                 options = state.reminders.map { it.id to it.name },
@@ -76,7 +84,7 @@ fun SpacingRulesContent(
                 onChange = onReminderA,
             )
 
-            FieldLabel("Second reminder")
+            FieldLabel(stringResource(R.string.spacing_field_second_reminder))
             val bOptions = state.reminders.filter { it.id != aSelected }
             val bSelected = state.reminderBId?.takeIf { b -> bOptions.any { it.id == b } } ?: bOptions.first().id
             ChoiceRow(
@@ -85,16 +93,16 @@ fun SpacingRulesContent(
                 onChange = onReminderB,
             )
 
-            FieldLabel("Minimum gap (minutes)")
+            FieldLabel(stringResource(R.string.spacing_field_min_gap))
             FlowRow(
                 Modifier.fillMaxWidth().padding(top = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                for ((minutes, label) in QUICK_GAPS) {
+                for ((minutes, labelRes) in QUICK_GAPS) {
                     FilterChip(
                         selected = state.parsedGapMinutes == minutes,
                         onClick = { onMinGapMinutesText(minutes.toString()) },
-                        label = { Text(label) },
+                        label = { Text(stringResource(labelRes)) },
                     )
                 }
             }
@@ -103,29 +111,29 @@ fun SpacingRulesContent(
                 onValueChange = onMinGapMinutesText,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("spacing_gap_input"),
                 singleLine = true,
-                placeholder = { Text("e.g. 240") },
+                placeholder = { Text(stringResource(R.string.spacing_field_min_gap_placeholder)) },
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Number),
             )
 
-            FieldLabel("Note (optional)")
+            FieldLabel(stringResource(R.string.spacing_field_note))
             OutlinedTextField(
                 value = state.label,
                 onValueChange = onLabel,
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp).testTag("spacing_label_input"),
                 singleLine = true,
-                placeholder = { Text("e.g. Take separately") },
+                placeholder = { Text(stringResource(R.string.spacing_field_note_placeholder)) },
             )
 
             state.error?.let { ErrorText(it, Modifier.padding(top = 12.dp)) }
 
             PrimaryButton(
-                label = if (state.editingRuleId == null) "Save spacing rule" else "Save changes",
+                label = stringResource(if (state.editingRuleId == null) R.string.spacing_action_save_new else R.string.spacing_action_save_edit),
                 onClick = onSave,
                 modifier = Modifier.padding(top = 20.dp),
                 enabled = state.canSave,
                 busy = state.saving,
             )
-            TextButton(onClick = onCancelForm, modifier = Modifier.padding(top = 8.dp)) { Text("Cancel") }
+            TextButton(onClick = onCancelForm, modifier = Modifier.padding(top = 8.dp)) { Text(stringResource(R.string.spacing_action_cancel)) }
         }
         return
     }
@@ -136,29 +144,25 @@ fun SpacingRulesContent(
         refreshing = state.refreshing,
         onRefresh = onRefresh,
         skeletonRows = 4,
-        loadingDescription = "Loading spacing rules",
+        loadingDescription = stringResource(R.string.spacing_loading),
         modifier = modifier,
     ) {
         item(key = "header") {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                HintText("Your own timing gaps between two reminders in this profile. TaskRx splits shared batches automatically and shows remaining wait time.")
+                HintText(stringResource(R.string.spacing_header_hint))
                 TextButton(
                     onClick = onStartAdd,
                     enabled = state.reminders.size >= 2,
                     modifier = Modifier.padding(top = 4.dp).testTag("add_spacing_rule_button"),
-                ) { Text("+ Add spacing rule") }
+                ) { Text(stringResource(R.string.spacing_action_add)) }
             }
             HorizontalDivider(color = TaskRxColors.Divider)
         }
         if (state.rules.isEmpty()) {
             item {
                 EmptyState(
-                    "No spacing rules",
-                    if (state.reminders.size < 2) {
-                        "Add at least two active reminders in this profile to declare a spacing rule."
-                    } else {
-                        "Add a spacing rule to keep two reminders out of the same Take-all batch."
-                    },
+                    stringResource(R.string.spacing_empty_title),
+                    stringResource(if (state.reminders.size < 2) R.string.spacing_empty_need_two else R.string.spacing_empty_ready),
                     Modifier.fillParentMaxSize(),
                 )
             }
@@ -185,9 +189,9 @@ private fun SpacingRuleRow(
     val nameA = namesById[rule.reminderAId] ?: rule.reminderAId
     val nameB = namesById[rule.reminderBId] ?: rule.reminderBId
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Text("$nameA ↔ $nameB", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+        Text(stringResource(R.string.spacing_pair_title, nameA, nameB), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
         Text(
-            "At least ${describeMinutes(rule.minGapMinutes)} apart",
+            stringResource(R.string.spacing_min_gap_apart, describeMinutes(rule.minGapMinutes)),
             Modifier.padding(top = 2.dp),
             color = TaskRxColors.BodyText,
             style = MaterialTheme.typography.bodyMedium,
@@ -200,8 +204,8 @@ private fun SpacingRuleRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = onEdit) { Text("Edit") }
-            TextButton(onClick = onDelete) { Text("Remove", color = TaskRxColors.Error) }
+            TextButton(onClick = onEdit) { Text(stringResource(R.string.spacing_action_edit)) }
+            TextButton(onClick = onDelete) { Text(stringResource(R.string.spacing_action_remove), color = TaskRxColors.Error) }
         }
     }
     HorizontalDivider(color = TaskRxColors.Divider)

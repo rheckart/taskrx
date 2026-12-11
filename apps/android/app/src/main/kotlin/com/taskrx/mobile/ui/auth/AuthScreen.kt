@@ -16,10 +16,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.taskrx.mobile.R
 import com.taskrx.mobile.ui.TaskRxColors
 import com.taskrx.mobile.ui.components.PrimaryButton
 
@@ -35,9 +37,13 @@ fun AuthContent(state: AuthState, actions: AuthActions, modifier: Modifier = Mod
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
     ) {
-        Text(if (signIn) "Sign in to TaskRx" else "Create your account", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Text(
-            if (signIn) "Enter your email to receive a passcode." else "Enter your email to receive a verification code.",
+            stringResource(if (signIn) R.string.auth_title_sign_in else R.string.auth_title_sign_up),
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+        )
+        Text(
+            stringResource(if (signIn) R.string.auth_subtitle_sign_in else R.string.auth_subtitle_sign_up),
             color = TaskRxColors.Secondary,
             textAlign = TextAlign.Center,
         )
@@ -48,23 +54,24 @@ fun AuthContent(state: AuthState, actions: AuthActions, modifier: Modifier = Mod
             modifier = Modifier.fillMaxWidth(),
             enabled = !state.busy && !state.codeSent,
             singleLine = true,
-            label = { Text("Email address") },
-            placeholder = { Text("you@example.com") },
+            label = { Text(stringResource(R.string.auth_field_email)) },
+            placeholder = { Text(stringResource(R.string.auth_field_email_placeholder)) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
         )
 
-        state.error?.let { Text(it, color = TaskRxColors.Error, textAlign = TextAlign.Center) }
+        val errorMessage = state.errorRes?.let { stringResource(it) } ?: state.error
+        errorMessage?.let { Text(it, color = TaskRxColors.Error, textAlign = TextAlign.Center) }
 
         if (state.codeSent) {
-            Text("Enter the 6-digit code sent to your email.", color = TaskRxColors.Secondary, textAlign = TextAlign.Center)
+            Text(stringResource(R.string.auth_code_prompt), color = TaskRxColors.Secondary, textAlign = TextAlign.Center)
             OutlinedTextField(
                 value = state.code,
                 onValueChange = { actions.onCode(it.take(CODE_LENGTH)) },
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !state.busy,
                 singleLine = true,
-                label = { Text(if (signIn) "Passcode" else "Verification code") },
-                placeholder = { Text("000000") },
+                label = { Text(stringResource(if (signIn) R.string.auth_field_passcode else R.string.auth_field_verification_code)) },
+                placeholder = { Text(stringResource(R.string.auth_field_code_placeholder)) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
             )
             OutlinedTextField(
@@ -73,18 +80,22 @@ fun AuthContent(state: AuthState, actions: AuthActions, modifier: Modifier = Mod
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !state.busy,
                 singleLine = true,
-                label = { Text("Recovery key (optional)") },
-                placeholder = { Text("TRXK-...") },
-                supportingText = { Text("Paste your recovery key if linking an existing encrypted account.") },
+                label = { Text(stringResource(R.string.auth_field_recovery_key)) },
+                placeholder = { Text(stringResource(R.string.auth_field_recovery_key_placeholder)) },
+                supportingText = { Text(stringResource(R.string.auth_field_recovery_key_hint)) },
             )
-            PrimaryButton("Verify", actions.onVerify, busy = state.busy)
-            TextButton(onClick = actions.onChangeEmail, enabled = !state.busy) { Text("Use a different email") }
+            PrimaryButton(stringResource(R.string.auth_action_verify), actions.onVerify, busy = state.busy)
+            TextButton(onClick = actions.onChangeEmail, enabled = !state.busy) { Text(stringResource(R.string.auth_action_change_email)) }
         } else {
-            PrimaryButton(if (signIn) "Send passcode" else "Send code", actions.onSend, busy = state.busy)
+            PrimaryButton(
+                stringResource(if (signIn) R.string.auth_action_send_passcode else R.string.auth_action_send_code),
+                actions.onSend,
+                busy = state.busy,
+            )
         }
 
         TextButton(onClick = { actions.onMode(if (signIn) AuthMode.SignUp else AuthMode.SignIn) }, enabled = !state.busy) {
-            Text(if (signIn) "Don't have an account? Sign up" else "Already have an account? Sign in")
+            Text(stringResource(if (signIn) R.string.auth_switch_to_sign_up else R.string.auth_switch_to_sign_in))
         }
     }
 }

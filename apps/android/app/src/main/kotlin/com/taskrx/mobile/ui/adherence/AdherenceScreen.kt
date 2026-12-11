@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
@@ -30,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import com.taskrx.core.adherence.ADHERENCE_PERIOD_DAYS
 import com.taskrx.core.adherence.AdherenceStats
 import com.taskrx.core.adherence.DayAdherence
+import com.taskrx.mobile.R
 import com.taskrx.mobile.format.barWeights
 import com.taskrx.mobile.format.dayDescription
 import com.taskrx.mobile.format.formatDayKey
@@ -59,7 +61,7 @@ fun AdherenceContent(state: AdherenceUiState, onRefresh: () -> Unit, modifier: M
         refreshing = state.refreshing,
         onRefresh = onRefresh,
         skeletonRows = 6,
-        loadingDescription = "Loading how it is going",
+        loadingDescription = stringResource(R.string.adherence_loading),
         modifier = modifier,
     ) {
         if (stats == null || stats.total == 0) {
@@ -67,8 +69,8 @@ fun AdherenceContent(state: AdherenceUiState, onRefresh: () -> Unit, modifier: M
                 // Said plainly rather than shown as "0%", which is the shape of a week in
                 // which every dose was missed. A person opening this on day one has not failed.
                 EmptyState(
-                    "Nothing to report yet",
-                    "Once medications are due, the proportion you took over the last $ADHERENCE_PERIOD_DAYS days appears here.",
+                    stringResource(R.string.adherence_empty_title),
+                    stringResource(R.string.adherence_empty_body, ADHERENCE_PERIOD_DAYS),
                     Modifier.fillParentMaxSize(),
                 )
             }
@@ -85,7 +87,7 @@ fun AdherenceContent(state: AdherenceUiState, onRefresh: () -> Unit, modifier: M
                     )
                 }
             }
-            item(key = "header") { SectionHeader("Day by day", Modifier.padding(top = 12.dp)) }
+            item(key = "header") { SectionHeader(stringResource(R.string.adherence_section_day_by_day), Modifier.padding(top = 12.dp)) }
             items(stats.daily, key = { it.date }) { DayRow(it) }
         }
     }
@@ -115,16 +117,17 @@ private fun StatsRow(stats: AdherenceStats) {
     HorizontalDivider(color = TaskRxColors.Divider)
     Row(Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
         // "Taken", not "Completed": ADR 0001 keeps the medication word in the UI.
-        Stat("Taken", stats.completed, TaskRxColors.Completed, Modifier.weight(1f))
-        Stat("Missed", stats.missed, TaskRxColors.Error, Modifier.weight(1f))
-        Stat("Skipped", stats.skipped, TaskRxColors.Skipped, Modifier.weight(1f))
-        Stat("Snoozed", stats.snoozed, TaskRxColors.Snoozed, Modifier.weight(1f))
+        Stat(stringResource(R.string.adherence_stat_taken), stats.completed, TaskRxColors.Completed, Modifier.weight(1f))
+        Stat(stringResource(R.string.adherence_stat_missed), stats.missed, TaskRxColors.Error, Modifier.weight(1f))
+        Stat(stringResource(R.string.adherence_stat_skipped), stats.skipped, TaskRxColors.Skipped, Modifier.weight(1f))
+        Stat(stringResource(R.string.adherence_stat_snoozed), stats.snoozed, TaskRxColors.Snoozed, Modifier.weight(1f))
     }
 }
 
 @Composable
 private fun Stat(label: String, value: Int, color: Color, modifier: Modifier) {
-    Column(modifier.semantics(mergeDescendants = true) { contentDescription = "$label: $value" }, horizontalAlignment = Alignment.CenterHorizontally) {
+    val statDescription = stringResource(R.string.adherence_stat_cd, label, value)
+    Column(modifier.semantics(mergeDescendants = true) { contentDescription = statDescription }, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(value.toString(), color = color, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Text(label, Modifier.padding(top = 2.dp), color = TaskRxColors.Secondary, style = MaterialTheme.typography.bodySmall)
     }
@@ -154,10 +157,10 @@ private fun DayRow(day: DayAdherence) {
         )
         Track(day, empty, Modifier.weight(1f).padding(horizontal = 12.dp))
         if (empty) {
-            Text("None recorded", Modifier.width(100.dp), color = TaskRxColors.Muted, fontStyle = FontStyle.Italic, textAlign = TextAlign.End)
+            Text(stringResource(R.string.adherence_none_recorded), Modifier.width(100.dp), color = TaskRxColors.Muted, fontStyle = FontStyle.Italic, textAlign = TextAlign.End)
         } else {
             Text(formatPercent(day.percent), Modifier.width(48.dp), fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End)
-            Text("${day.completed}/${day.total}", Modifier.width(44.dp), color = TaskRxColors.Secondary, textAlign = TextAlign.End)
+            Text(stringResource(R.string.adherence_day_fraction, day.completed, day.total), Modifier.width(44.dp), color = TaskRxColors.Secondary, textAlign = TextAlign.End)
         }
     }
     HorizontalDivider(color = TaskRxColors.Divider)

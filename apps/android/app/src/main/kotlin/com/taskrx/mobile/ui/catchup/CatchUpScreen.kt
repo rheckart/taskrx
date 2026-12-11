@@ -16,6 +16,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -23,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import com.taskrx.core.batch.BatchAction
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.timeline.TimelineRow
+import com.taskrx.mobile.R
 import com.taskrx.mobile.format.formatDay
 import com.taskrx.mobile.format.formatTime
 import com.taskrx.mobile.format.kindLabel
@@ -53,7 +55,7 @@ fun CatchUpContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(undo.message, color = TaskRxColors.Secondary)
-                TextButton(onClick = onUndo) { Text("Undo") }
+                TextButton(onClick = onUndo) { Text(stringResource(R.string.catchup_action_undo)) }
             }
             HorizontalDivider(color = TaskRxColors.Divider)
         }
@@ -63,17 +65,27 @@ fun CatchUpContent(
             refreshing = state.refreshing,
             onRefresh = onRefresh,
             skeletonRows = 6,
-            loadingDescription = "Loading reminders past their time",
+            loadingDescription = stringResource(R.string.catchup_loading),
             modifier = Modifier.weight(1f),
         ) {
             if (state.days.isEmpty()) {
-                item { EmptyState("All caught up", "Nothing from the last 7 days needs an answer.", Modifier.fillParentMaxSize()) }
+                item {
+                    EmptyState(
+                        stringResource(R.string.catchup_empty_title),
+                        stringResource(R.string.catchup_empty_body),
+                        Modifier.fillParentMaxSize(),
+                    )
+                }
             } else {
                 item(key = "all") {
                     Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                        Text("${state.total} to answer", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Text(
-                            "An answer uses the time each one was due.",
+                            stringResource(R.string.catchup_total_to_answer, state.total),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            stringResource(R.string.catchup_due_time_hint),
                             Modifier.padding(top = 4.dp),
                             color = TaskRxColors.Secondary,
                         )
@@ -102,7 +114,7 @@ fun CatchUpContent(
 @Composable
 private fun PartBar(kind: ReminderKind, rows: List<TimelineRow>, dayName: String, onAnswer: (List<TimelineRow>, BatchAction) -> Unit) {
     val medication = kind == ReminderKind.Medication
-    val label = if (medication) "Medications" else "Tasks"
+    val label = stringResource(if (medication) R.string.catchup_part_medications else R.string.catchup_part_tasks)
     Row(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -110,16 +122,18 @@ private fun PartBar(kind: ReminderKind, rows: List<TimelineRow>, dayName: String
     ) {
         Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = if (medication) TaskRxColors.Medication else TaskRxColors.Task)
         if (rows.size >= 2) {
-            val take = if (medication) "Take all" else "Done all"
+            val take = stringResource(if (medication) R.string.catchup_action_take_all else R.string.catchup_action_done_all)
+            val takeAllCd = stringResource(R.string.catchup_cd_take_all, take, rows.size, label.lowercase(), dayName)
+            val skipAllCd = stringResource(R.string.catchup_cd_skip_all, rows.size, label.lowercase(), dayName)
             Row {
                 TextButton(
                     onClick = { onAnswer(rows, BatchAction.Take) },
-                    modifier = Modifier.semantics { contentDescription = "$take ${rows.size} ${label.lowercase()} on $dayName" },
+                    modifier = Modifier.semantics { contentDescription = takeAllCd },
                 ) { Text(take) }
                 TextButton(
                     onClick = { onAnswer(rows, BatchAction.Skip) },
-                    modifier = Modifier.semantics { contentDescription = "Skip all ${rows.size} ${label.lowercase()} on $dayName" },
-                ) { Text("Skip all") }
+                    modifier = Modifier.semantics { contentDescription = skipAllCd },
+                ) { Text(stringResource(R.string.catchup_action_skip_all)) }
             }
         }
     }
@@ -128,7 +142,9 @@ private fun PartBar(kind: ReminderKind, rows: List<TimelineRow>, dayName: String
 @Composable
 private fun MissedRow(row: TimelineRow, dayName: String, onTake: () -> Unit, onSkip: () -> Unit) {
     val time = formatTime(row.scheduledTime)
-    val take = if (row.kind == ReminderKind.Medication) "Take" else "Done"
+    val take = stringResource(if (row.kind == ReminderKind.Medication) R.string.catchup_action_take else R.string.catchup_action_done)
+    val takeCd = stringResource(R.string.catchup_cd_take_row, take, row.name, dayName, time)
+    val skipCd = stringResource(R.string.catchup_cd_skip_row, row.name, dayName, time)
     Column {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
             Row {
@@ -140,8 +156,8 @@ private fun MissedRow(row: TimelineRow, dayName: String, onTake: () -> Unit, onS
             }
             // The day is in the description because the same name at the same time recurs on every day.
             Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onTake, modifier = Modifier.semantics { contentDescription = "$take ${row.name}, $dayName at $time" }) { Text(take) }
-                OutlinedButton(onClick = onSkip, modifier = Modifier.semantics { contentDescription = "Skip ${row.name}, $dayName at $time" }) { Text("Skip") }
+                Button(onClick = onTake, modifier = Modifier.semantics { contentDescription = takeCd }) { Text(take) }
+                OutlinedButton(onClick = onSkip, modifier = Modifier.semantics { contentDescription = skipCd }) { Text(stringResource(R.string.catchup_action_skip)) }
             }
         }
         HorizontalDivider(color = TaskRxColors.Divider)

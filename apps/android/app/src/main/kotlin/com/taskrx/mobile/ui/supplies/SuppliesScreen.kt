@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -39,6 +40,7 @@ import com.taskrx.core.refill.RefillProjection
 import com.taskrx.core.refill.SupplyNeed
 import com.taskrx.core.refill.projectRefill
 import com.taskrx.core.refill.supplyAfterRefill
+import com.taskrx.mobile.R
 import com.taskrx.mobile.format.RefillUrgency
 import com.taskrx.mobile.format.formatSupplyCount
 import com.taskrx.mobile.format.refillDetail
@@ -90,7 +92,7 @@ fun SuppliesContent(state: SuppliesState, actions: SuppliesActions, now: () -> L
         refreshing = state.refreshing,
         onRefresh = actions.onRefresh,
         skeletonRows = 5,
-        loadingDescription = "Loading your supplies",
+        loadingDescription = stringResource(R.string.supplies_loading),
         modifier = modifier,
     ) {
         if (state.raised.isNotEmpty() || state.retired.isNotEmpty()) {
@@ -101,8 +103,8 @@ fun SuppliesContent(state: SuppliesState, actions: SuppliesActions, now: () -> L
                 // Said here rather than left to be inferred: a person looking for a task
                 // they added would otherwise read this screen as broken.
                 EmptyState(
-                    "No medications yet",
-                    "Supplies are a medication thing — a task has nothing to run out of.",
+                    stringResource(R.string.supplies_empty_title),
+                    stringResource(R.string.supplies_empty_body),
                     Modifier.fillParentMaxSize(),
                 )
             }
@@ -149,14 +151,14 @@ private fun SortChips(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("Sort by", color = TaskRxColors.Secondary, style = MaterialTheme.typography.labelLarge)
+        Text(stringResource(R.string.supplies_sort_by), color = TaskRxColors.Secondary, style = MaterialTheme.typography.labelLarge)
         for (sort in SupplySort.entries) {
-            FilterChip(selected = sort == selected, onClick = { onSort(sort) }, label = { Text(sort.label) })
+            FilterChip(selected = sort == selected, onClick = { onSort(sort) }, label = { Text(stringResource(sort.labelRes)) })
         }
         FilterChip(
             selected = packingOpen,
             onClick = onTogglePacking,
-            label = { Text("Pack for trip") },
+            label = { Text(stringResource(R.string.supplies_pack_for_trip)) },
         )
     }
     HorizontalDivider(color = TaskRxColors.Divider, modifier = Modifier.padding(top = 4.dp))
@@ -169,8 +171,8 @@ private fun SupplyPackingPanel(
     onPackingDays: (String) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().background(TaskRxColors.PanelBlue).padding(16.dp)) {
-        Text("Plan supply", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        HintText("See how much you need for the next few days or a trip.")
+        Text(stringResource(R.string.supplies_packing_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        HintText(stringResource(R.string.supplies_packing_hint))
         FlowRow(
             Modifier.fillMaxWidth().padding(top = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -180,14 +182,14 @@ private fun SupplyPackingPanel(
                 FilterChip(
                     selected = state.packingDays == preset,
                     onClick = { onPackingDays(preset.toString()) },
-                    label = { Text("$preset days") },
+                    label = { Text(stringResource(R.string.supplies_packing_preset_days, preset)) },
                 )
             }
         }
         OutlinedTextField(
             value = state.packingDaysText,
             onValueChange = onPackingDays,
-            label = { Text("Custom days") },
+            label = { Text(stringResource(R.string.supplies_packing_custom_days)) },
             singleLine = true,
             isError = state.packingDays == null,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -195,9 +197,14 @@ private fun SupplyPackingPanel(
         )
         val days = state.packingDays
         if (days == null) {
-            ErrorText("Enter between 1 and 3650 days.")
+            ErrorText(stringResource(R.string.supplies_packing_invalid_days))
         } else if (state.packingNeeds.isEmpty()) {
-            HintText("No scheduled medications due in the next $days ${if (days == 1) "day" else "days"}.")
+            HintText(
+                stringResource(
+                    if (days == 1) R.string.supplies_packing_empty_one else R.string.supplies_packing_empty_other,
+                    days,
+                ),
+            )
         } else {
             Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 for (need in state.packingNeeds) {
@@ -211,8 +218,8 @@ private fun SupplyPackingPanel(
 
 @Composable
 private fun SupplyNeedRow(need: SupplyNeed) {
-    val unitsWord = if (need.unitsNeeded == 1.0) "unit" else "units"
-    val occWord = if (need.occurrenceCount == 1L) "occurrence" else "occurrences"
+    val unitsWord = stringResource(if (need.unitsNeeded == 1.0) R.string.supplies_unit_one else R.string.supplies_unit_other)
+    val occWord = stringResource(if (need.occurrenceCount == 1L) R.string.supplies_occurrence_one else R.string.supplies_occurrence_other)
     val title = listOfNotNull(need.name, need.dosage).joinToString(" · ")
     val remaining = need.pillsRemaining
     val shortfall = need.shortfallUnits
@@ -220,15 +227,20 @@ private fun SupplyNeedRow(need: SupplyNeed) {
     val statusColor: Color
     when {
         remaining == null || shortfall == null -> {
-            statusText = "Supply not tracked"
+            statusText = stringResource(R.string.supplies_need_not_tracked)
             statusColor = TaskRxColors.Muted
         }
         shortfall == 0.0 -> {
-            statusText = "On hand: ${formatSupplyCount(remaining.coerceAtLeast(0.0))} · Enough on hand"
+            statusText = stringResource(R.string.supplies_need_enough, formatSupplyCount(remaining.coerceAtLeast(0.0)))
             statusColor = TaskRxColors.Completed
         }
         else -> {
-            statusText = "On hand: ${formatSupplyCount(remaining.coerceAtLeast(0.0))} · Short by ${formatSupplyCount(shortfall)}"
+            statusText =
+                stringResource(
+                    R.string.supplies_need_short,
+                    formatSupplyCount(remaining.coerceAtLeast(0.0)),
+                    formatSupplyCount(shortfall),
+                )
             statusColor = TaskRxColors.Error
         }
     }
@@ -242,7 +254,13 @@ private fun SupplyNeedRow(need: SupplyNeed) {
     ) {
         Text(title, fontWeight = FontWeight.SemiBold)
         Text(
-            "${need.occurrenceCount} $occWord · ${formatSupplyCount(need.unitsNeeded)} $unitsWord needed",
+            stringResource(
+                R.string.supplies_need_summary,
+                need.occurrenceCount,
+                occWord,
+                formatSupplyCount(need.unitsNeeded),
+                unitsWord,
+            ),
             Modifier.padding(top = 2.dp),
             style = MaterialTheme.typography.bodySmall,
             color = TaskRxColors.BodyText,
@@ -263,15 +281,15 @@ private fun BacklogChanges(raised: List<String>, retired: List<String>, onOpenBa
     Column(Modifier.fillMaxWidth().background(TaskRxColors.NextTint).padding(16.dp)) {
         when (raised.size) {
             0 -> Unit
-            1 -> Text("Added \"${raised[0]}\" to your backlog.", fontWeight = FontWeight.SemiBold)
-            else -> Text("Added ${raised.size} reminders to your backlog.", fontWeight = FontWeight.SemiBold)
+            1 -> Text(stringResource(R.string.supplies_backlog_added_one, raised[0]), fontWeight = FontWeight.SemiBold)
+            else -> Text(stringResource(R.string.supplies_backlog_added_other, raised.size), fontWeight = FontWeight.SemiBold)
         }
         when (retired.size) {
             0 -> Unit
-            1 -> Text("Cleared \"${retired[0]}\" — you have enough now.", fontWeight = FontWeight.SemiBold)
-            else -> Text("Cleared ${retired.size} reminders you no longer need.", fontWeight = FontWeight.SemiBold)
+            1 -> Text(stringResource(R.string.supplies_backlog_cleared_one, retired[0]), fontWeight = FontWeight.SemiBold)
+            else -> Text(stringResource(R.string.supplies_backlog_cleared_other, retired.size), fontWeight = FontWeight.SemiBold)
         }
-        TextButton(onClick = onOpenBacklog) { Text("Open the backlog") }
+        TextButton(onClick = onOpenBacklog) { Text(stringResource(R.string.supplies_open_backlog)) }
     }
     HorizontalDivider(color = TaskRxColors.Divider)
 }
@@ -289,10 +307,12 @@ private fun MedicationRow(
     val medication = row.medication
     val headline = refillHeadline(medication, row.projection)
     val detail = refillDetail(medication, row.projection)
+    val rowCd = stringResource(R.string.supplies_row_cd, medication.name, headline, detail)
+    val editCd = stringResource(R.string.supplies_cd_edit, medication.name)
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
         // One sentence for a screen reader: name, headline and working, not three fragments.
-        Column(Modifier.semantics(mergeDescendants = true) { contentDescription = "${medication.name}: $headline, $detail" }) {
+        Column(Modifier.semantics(mergeDescendants = true) { contentDescription = rowCd }) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(medication.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
                 RefillBadge(refillUrgency(row.projection))
@@ -311,19 +331,23 @@ private fun MedicationRow(
             SupplyEditorPanel(row, editMode, actions, now)
         } else {
             FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = onRecordDoseClick) { Text("Record a dose") }
+                TextButton(onClick = onRecordDoseClick) { Text(stringResource(R.string.supplies_action_record_dose)) }
                 val doseSize = medication.pillsPerDose
                 val hasDoseSize = doseSize != null && doseSize > 0.0
                 if (hasDoseSize) {
                     // Named for the act rather than the fields: someone opens this because they have just come back from the pharmacy.
-                    TextButton(onClick = { actions.onEdit(medication.id, SupplyEditMode.Refill) }) { Text("I collected a refill") }
+                    TextButton(onClick = { actions.onEdit(medication.id, SupplyEditMode.Refill) }) {
+                        Text(stringResource(R.string.supplies_action_collect_refill))
+                    }
                 } else {
-                    TextButton(onClick = { actions.onEdit(medication.id, SupplyEditMode.Details) }) { Text("Set up supply") }
+                    TextButton(onClick = { actions.onEdit(medication.id, SupplyEditMode.Details) }) {
+                        Text(stringResource(R.string.supplies_action_setup_supply))
+                    }
                 }
                 TextButton(
                     onClick = { actions.onEditMedication(medication) },
-                    modifier = Modifier.semantics { contentDescription = "Edit ${medication.name}" },
-                ) { Text("Edit") }
+                    modifier = Modifier.semantics { contentDescription = editCd },
+                ) { Text(stringResource(R.string.supplies_action_edit)) }
             }
         }
     }
@@ -336,7 +360,7 @@ private fun RefillBadge(urgency: RefillUrgency) {
     if (urgency == RefillUrgency.None) return
     val out = urgency == RefillUrgency.Out
     Text(
-        if (out) "Out of stock" else "Reorder now",
+        stringResource(if (out) R.string.supplies_badge_out_of_stock else R.string.supplies_badge_reorder_now),
         Modifier
             .clip(RoundedCornerShape(10.dp))
             .background(if (out) TaskRxColors.ErrorTint else TaskRxColors.WarnTint)
@@ -356,7 +380,7 @@ private fun SupplyEditorPanel(
 ) {
     Column(Modifier.padding(top = 8.dp)) {
         ChoiceRow(
-            SupplyEditMode.entries.map { it to it.label },
+            SupplyEditMode.entries.map { it to stringResource(it.labelRes) },
             editMode,
             actions.onEditMode,
         )
@@ -384,20 +408,20 @@ private fun RefillEditor(
     Column(Modifier.padding(top = 12.dp)) {
         Text(
             if (currentSupply != null) {
-                "Currently on hand: ${formatSupplyCount(currentSupply.coerceAtLeast(0.0))}"
+                stringResource(R.string.supplies_refill_currently_on_hand, formatSupplyCount(currentSupply.coerceAtLeast(0.0)))
             } else {
-                "No current supply recorded"
+                stringResource(R.string.supplies_refill_no_current_supply)
             },
             style = MaterialTheme.typography.bodySmall,
             color = TaskRxColors.Secondary,
         )
-        FieldLabel("Amount received", Modifier.padding(top = 8.dp))
+        FieldLabel(stringResource(R.string.supplies_refill_amount_received), Modifier.padding(top = 8.dp))
         OutlinedTextField(
             value = amountText,
             onValueChange = { amountText = it },
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             singleLine = true,
-            placeholder = { Text("e.g. 30") },
+            placeholder = { Text(stringResource(R.string.supplies_refill_amount_placeholder)) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { if (parsed != null && newTotal != null) actions.onCollectRefill(medication.id, parsed) }),
         )
@@ -409,14 +433,14 @@ private fun RefillEditor(
                 FilterChip(
                     selected = parsed == preset.toDouble(),
                     onClick = { amountText = preset.toString() },
-                    label = { Text("+$preset") },
+                    label = { Text(stringResource(R.string.supplies_refill_preset_plus, preset)) },
                 )
             }
         }
         if (amountText.isBlank()) {
-            HintText("Type how many you received — it will be added to what you have.")
+            HintText(stringResource(R.string.supplies_refill_amount_hint))
         } else if (parsed == null || newTotal == null) {
-            ErrorText("Enter an amount greater than 0.")
+            ErrorText(stringResource(R.string.supplies_refill_amount_error))
         } else {
             val previewMedication = medication.copy(pillsRemaining = newTotal)
             val previewProjection = remember(previewMedication, at) { projectRefill(previewMedication, at, ZoneId.systemDefault()) }
@@ -431,17 +455,26 @@ private fun RefillEditor(
             ) {
                 Text(
                     if (currentSupply != null) {
-                        "${formatSupplyCount(currentSupply.coerceAtLeast(0.0))} + ${formatSupplyCount(parsed)} = ${formatSupplyCount(newTotal)} remaining"
+                        stringResource(
+                            R.string.supplies_refill_preview_sum,
+                            formatSupplyCount(currentSupply.coerceAtLeast(0.0)),
+                            formatSupplyCount(parsed),
+                            formatSupplyCount(newTotal),
+                        )
                     } else {
-                        "New total: ${formatSupplyCount(newTotal)} remaining"
+                        stringResource(R.string.supplies_refill_preview_total, formatSupplyCount(newTotal))
                     },
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
                     if (previewProjection is RefillProjection.RefillOutlook) {
-                        "${refillHeadline(previewMedication, previewProjection)} — ${refillDetail(previewMedication, previewProjection)}"
+                        stringResource(
+                            R.string.supplies_refill_preview_outlook,
+                            refillHeadline(previewMedication, previewProjection),
+                            refillDetail(previewMedication, previewProjection),
+                        )
                     } else {
-                        "Set pills per dose under Supply details to see how long it lasts."
+                        stringResource(R.string.supplies_refill_preview_no_dose)
                     },
                     Modifier.padding(top = 2.dp),
                     style = MaterialTheme.typography.bodySmall,
@@ -450,11 +483,11 @@ private fun RefillEditor(
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
-            TextButton(onClick = actions.onCancelEdit) { Text("Cancel") }
+            TextButton(onClick = actions.onCancelEdit) { Text(stringResource(R.string.supplies_action_cancel)) }
             TextButton(
                 onClick = { parsed?.let { actions.onCollectRefill(medication.id, it) } },
                 enabled = newTotal != null,
-            ) { Text("Add refill", fontWeight = FontWeight.Bold) }
+            ) { Text(stringResource(R.string.supplies_action_add_refill), fontWeight = FontWeight.Bold) }
         }
     }
 }
@@ -466,20 +499,22 @@ private fun SupplyDetailsEditor(row: RefillRow, actions: SuppliesActions) {
         mutableStateOf(SupplyDraft(medication.pillsRemaining, medication.pillsPerDose, medication.refillReminderDays))
     }
     Column(Modifier.padding(top = 8.dp)) {
-        NumberField("Pills remaining", medication.pillsRemaining, { draft = draft.copy(pillsRemaining = it) })
-        NumberField("Pills per dose", medication.pillsPerDose, { draft = draft.copy(pillsPerDose = it) })
+        NumberField(stringResource(R.string.supplies_field_pills_remaining), medication.pillsRemaining, { draft = draft.copy(pillsRemaining = it) })
+        NumberField(stringResource(R.string.supplies_field_pills_per_dose), medication.pillsPerDose, { draft = draft.copy(pillsPerDose = it) })
         NumberField(
-            "Remind me to reorder this many days ahead",
+            stringResource(R.string.supplies_field_refill_reminder_days),
             medication.refillReminderDays,
             // A whole number of days: the box reads a decimal, the column holds an integer.
             { draft = draft.copy(refillReminderDays = it?.toInt()?.coerceAtLeast(0)) },
         )
         // The default said out loud: a warning window has to be some number for a reminder
         // to ever be raised, so a blank one is silently seven days.
-        HintText("Blank means $DEFAULT_REFILL_REMINDER_DAYS days.")
+        HintText(stringResource(R.string.supplies_field_refill_reminder_hint, DEFAULT_REFILL_REMINDER_DAYS))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            TextButton(onClick = actions.onCancelEdit) { Text("Cancel") }
-            TextButton(onClick = { actions.onSave(medication.id, draft) }) { Text("Save", fontWeight = FontWeight.Bold) }
+            TextButton(onClick = actions.onCancelEdit) { Text(stringResource(R.string.supplies_action_cancel)) }
+            TextButton(onClick = { actions.onSave(medication.id, draft) }) {
+                Text(stringResource(R.string.supplies_action_save), fontWeight = FontWeight.Bold)
+            }
         }
     }
 }

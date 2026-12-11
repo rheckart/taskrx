@@ -1,7 +1,9 @@
 package com.taskrx.mobile.ui.auth
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.taskrx.mobile.R
 import com.taskrx.mobile.auth.AuthGateway
 import com.taskrx.mobile.auth.AuthResult
 import kotlinx.coroutines.CancellationException
@@ -22,6 +24,7 @@ data class AuthState(
     val codeSent: Boolean = false,
     val busy: Boolean = false,
     val error: String? = null,
+    @StringRes val errorRes: Int? = null,
 )
 
 /**
@@ -42,12 +45,12 @@ class AuthViewModel(private val gateway: AuthGateway) : ViewModel() {
     fun switchMode(mode: AuthMode) = _state.update { AuthState(mode = mode, email = it.email) }
 
     /** Back to the email step, to correct the address or have the code sent again. */
-    fun changeEmail() = _state.update { it.copy(codeSent = false, code = "", recoveryKey = "", error = null) }
+    fun changeEmail() = _state.update { it.copy(codeSent = false, code = "", recoveryKey = "", error = null, errorRes = null) }
 
     fun sendCode() {
         val current = _state.value
         val email = current.email.trim()
-        if (email.isEmpty()) return fail("Please enter your email address.")
+        if (email.isEmpty()) return fail("Please enter your email address.", R.string.auth_error_email_required)
         run {
             when (current.mode) {
                 AuthMode.SignIn -> gateway.startSignIn(email)
@@ -60,7 +63,11 @@ class AuthViewModel(private val gateway: AuthGateway) : ViewModel() {
         val current = _state.value
         val code = current.code.trim()
         if (code.isEmpty()) {
-            return fail(if (current.mode == AuthMode.SignIn) "Please enter the passcode." else "Please enter the verification code.")
+            return if (current.mode == AuthMode.SignIn) {
+                fail("Please enter the passcode.", R.string.auth_error_passcode_required)
+            } else {
+                fail("Please enter the verification code.", R.string.auth_error_verification_code_required)
+            }
         }
         val key = current.recoveryKey.trim().takeIf { it.isNotEmpty() }
         run {
@@ -73,25 +80,33 @@ class AuthViewModel(private val gateway: AuthGateway) : ViewModel() {
         }
     }
 
-    private fun fail(message: String) = _state.update { it.copy(error = message) }
+    private fun fail(message: String, @StringRes resId: Int? = null) =
+        _state.update { it.copy(error = message, errorRes = resId) }
 
     /** Runs one gateway step; whether it was the code request or the verification decides what success means. */
     private fun run(step: suspend () -> AuthResult) {
         val sending = !_state.value.codeSent
-        _state.update { it.copy(busy = true, error = null) }
+        _state.update { it.copy(busy = true, error = null, errorRes = null) }
         viewModelScope.launch {
+            var fallbackRes: Int? = null
             val result =
                 try {
                     step()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    AuthResult.Failed(e.message ?: "Something went wrong. Please try again.")
+                    val msg = e.message
+                    if (msg == null) {
+                        fallbackRes = R.string.auth_error_generic
+                        AuthResult.Failed("Something went wrong. Please try again.")
+                    } else {
+                        AuthResult.Failed(msg)
+                    }
                 }
             _state.update {
                 when (result) {
-                    AuthResult.Ok -> it.copy(busy = false, codeSent = if (sending) true else it.codeSent)
-                    is AuthResult.Failed -> it.copy(busy = false, error = result.message)
+                    AuthResult.Ok -> it.copy(busy = false, codeSent = if (sending) true else it.codeSent, error = null, errorRes = null)
+                    is AuthResult.Failed -> it.copy(busy = false, error = result.message, errorRes = fallbackRes)
                 }
             }
         }

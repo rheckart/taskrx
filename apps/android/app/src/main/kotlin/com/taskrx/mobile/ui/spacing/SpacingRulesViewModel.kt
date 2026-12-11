@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.SpacingRule
 import com.taskrx.mobile.AppContainer
+import com.taskrx.mobile.R
 import com.taskrx.mobile.ui.components.ToastKind
 import com.taskrx.mobile.ui.components.ToastRequest
 import kotlinx.coroutines.CancellationException
@@ -77,7 +78,13 @@ class SpacingRulesViewModel(private val app: AppContainer) : ViewModel() {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            mutable.update { it.copy(loading = false, refreshing = false, error = e.message ?: "Failed to load spacing rules") }
+            mutable.update {
+                it.copy(
+                    loading = false,
+                    refreshing = false,
+                    error = e.message ?: app.appContext.getString(R.string.spacing_error_load_failed),
+                )
+            }
         }
     }
 
@@ -146,13 +153,20 @@ class SpacingRulesViewModel(private val app: AppContainer) : ViewModel() {
                     id = current.editingRuleId,
                 )
                 app.notifications.rescheduleAfterWrite(userId)
-                app.toaster.show(ToastRequest(if (current.editingRuleId == null) "Spacing rule added" else "Spacing rule updated", ToastKind.Success))
+                app.toaster.show(
+                    ToastRequest(
+                        app.appContext.getString(
+                            if (current.editingRuleId == null) R.string.spacing_toast_added else R.string.spacing_toast_updated,
+                        ),
+                        ToastKind.Success,
+                    ),
+                )
                 mutable.update { it.copy(saving = false, adding = false, editingRuleId = null) }
                 load()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                mutable.update { it.copy(saving = false, error = e.message ?: "Couldn't save spacing rule") }
+                mutable.update { it.copy(saving = false, error = e.message ?: app.appContext.getString(R.string.spacing_error_save_failed)) }
             }
         }
 
@@ -162,12 +176,12 @@ class SpacingRulesViewModel(private val app: AppContainer) : ViewModel() {
                 val userId = app.session.userId
                 app.spacingRules.delete(ruleId)
                 app.notifications.rescheduleAfterWrite(userId)
-                app.toaster.show(ToastRequest("Spacing rule removed", ToastKind.Success))
+                app.toaster.show(ToastRequest(app.appContext.getString(R.string.spacing_toast_removed), ToastKind.Success))
                 load()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                app.toaster.show(ToastRequest("Couldn't remove spacing rule", ToastKind.Error))
+                app.toaster.show(ToastRequest(app.appContext.getString(R.string.spacing_toast_remove_failed), ToastKind.Error))
             }
         }
 }

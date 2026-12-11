@@ -1,6 +1,7 @@
 package com.taskrx.mobile.ui.supplies
 
 import android.util.Log
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.taskrx.core.domain.Reminder
@@ -10,6 +11,7 @@ import com.taskrx.core.refill.projectSupplyNeeded
 import com.taskrx.core.refill.supplyAfterRefill
 import com.taskrx.core.time.atClockTimeOnDayOf
 import com.taskrx.mobile.AppContainer
+import com.taskrx.mobile.R
 import com.taskrx.mobile.data.Change
 import com.taskrx.mobile.data.UpdateReminderPatch
 import com.taskrx.mobile.dose.RecordResult
@@ -29,16 +31,16 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /** What the list is ordered by. Each puts the medication to look at first on top; "not recorded" is always last. */
-enum class SupplySort(val label: String) {
-    Name("Name"),
-    PillsLeft("Pills left"),
-    DaysLeft("Days left"),
+enum class SupplySort(val label: String, @StringRes val labelRes: Int) {
+    Name("Name", R.string.supplies_sort_name),
+    PillsLeft("Pills left", R.string.supplies_sort_pills_left),
+    DaysLeft("Days left", R.string.supplies_sort_days_left),
 }
 
 /** Whether the inline panel on a medication row is adding a refill or editing raw supply settings. */
-enum class SupplyEditMode(val label: String) {
-    Refill("Refill"),
-    Details("Supply details"),
+enum class SupplyEditMode(val label: String, @StringRes val labelRes: Int) {
+    Refill("Refill", R.string.supplies_edit_mode_refill),
+    Details("Supply details", R.string.supplies_edit_mode_details),
 }
 
 data class SuppliesState(
@@ -128,7 +130,7 @@ class SuppliesViewModel(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            mutable.update { it.copy(error = e.message ?: "Unknown error") }
+            mutable.update { it.copy(error = e.message ?: app.appContext.getString(R.string.supplies_error_unknown)) }
         } finally {
             mutable.update { it.copy(loading = false, refreshing = false) }
         }
@@ -177,30 +179,39 @@ class SuppliesViewModel(
     fun collectRefill(medicationId: String, added: Double): Job =
         viewModelScope.launch {
             if (!added.isFinite() || added <= 0.0) {
-                toast(ToastRequest("Enter an amount greater than 0", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.supplies_toast_amount_positive), ToastKind.Error))
                 return@launch
             }
             mutable.update { it.copy(editingId = null) }
             try {
                 val medication = app.reminders.get(medicationId)
                 if (medication == null) {
-                    toast(ToastRequest("Couldn't find that medication", ToastKind.Error))
+                    toast(ToastRequest(app.appContext.getString(R.string.supplies_toast_medication_not_found), ToastKind.Error))
                     return@launch
                 }
                 val next = supplyAfterRefill(medication.kind, medication.pillsRemaining, added)
                 if (next == null) {
-                    toast(ToastRequest("Couldn't add that refill", ToastKind.Error))
+                    toast(ToastRequest(app.appContext.getString(R.string.supplies_toast_refill_add_failed), ToastKind.Error))
                     return@launch
                 }
                 app.reminders.update(
                     medicationId,
                     UpdateReminderPatch(pillsRemaining = Change.To(next)),
                 )
-                toast(ToastRequest("Added ${formatSupplyCount(added)} — ${formatSupplyCount(next)} remaining", ToastKind.Success))
+                toast(
+                    ToastRequest(
+                        app.appContext.getString(
+                            R.string.supplies_toast_refill_added,
+                            formatSupplyCount(added),
+                            formatSupplyCount(next),
+                        ),
+                        ToastKind.Success,
+                    ),
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                toast(ToastRequest(e.message ?: "Couldn't save the refill", ToastKind.Error))
+                toast(ToastRequest(e.message ?: app.appContext.getString(R.string.supplies_toast_refill_save_failed), ToastKind.Error))
                 return@launch
             }
             loads.withLock { load() }
@@ -231,7 +242,7 @@ class SuppliesViewModel(
                 throw e
             } catch (e: Exception) {
                 // A toast and not the error screen: the projection on screen is still the truth about what is stored.
-                app.toaster.show(ToastRequest(e.message ?: "Couldn't save the supply", ToastKind.Error))
+                app.toaster.show(ToastRequest(e.message ?: app.appContext.getString(R.string.supplies_toast_supply_save_failed), ToastKind.Error))
                 return@launch
             }
             loads.withLock { load() }
@@ -247,23 +258,24 @@ class SuppliesViewModel(
             val now = app.clock()
             val at = atClockTimeOnDayOf(now, hour, minute, zone())
             if (at > now) {
-                toast(ToastRequest("That time hasn't happened yet", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.supplies_toast_time_in_future), ToastKind.Error))
                 return@launch
             }
             if (unitsConsumed != null && (!unitsConsumed.isFinite() || unitsConsumed <= 0.0)) {
-                toast(ToastRequest("Enter a dose greater than 0", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.supplies_toast_dose_positive), ToastKind.Error))
                 return@launch
             }
             try {
                 when (app.doses.record(medication, at, unitsConsumed)) {
-                    RecordResult.Recorded -> toast(ToastRequest("Recorded as taken", ToastKind.Success))
-                    RecordResult.AlreadyRecorded -> toast(ToastRequest("Already recorded at that time", ToastKind.Error))
+                    RecordResult.Recorded -> toast(ToastRequest(app.appContext.getString(R.string.supplies_toast_dose_recorded), ToastKind.Success))
+                    RecordResult.AlreadyRecorded ->
+                        toast(ToastRequest(app.appContext.getString(R.string.supplies_toast_dose_already_recorded), ToastKind.Error))
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 log("recording a dose failed", e)
-                toast(ToastRequest("Couldn't record it", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.supplies_toast_dose_record_failed), ToastKind.Error))
                 return@launch
             }
             loads.withLock { load() }

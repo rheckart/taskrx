@@ -19,8 +19,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.taskrx.mobile.R
 import com.taskrx.mobile.ui.components.ErrorText
 import com.taskrx.mobile.ui.components.FieldLabel
 import com.taskrx.mobile.ui.components.HintText
@@ -42,29 +44,29 @@ fun ShareContent(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        FieldLabel("Subject", Modifier.padding(top = 0.dp))
+        FieldLabel(stringResource(R.string.notices_share_subject_label), Modifier.padding(top = 0.dp))
         OutlinedTextField(
             value = state.title,
             onValueChange = onTitle,
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             singleLine = true,
         )
-        FieldLabel("Shared text")
+        FieldLabel(stringResource(R.string.notices_share_text_label))
         Text(state.text, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium)
         state.detectedAt?.let { at ->
             InstantField(
-                label = "When",
+                label = stringResource(R.string.notices_share_when_label),
                 hint =
-                    state.matchedText?.let { "Read from “$it” — tap to change, or keep for Create new task." }
-                        ?: "Tap to change when this task is due.",
+                    state.matchedText?.let { stringResource(R.string.notices_share_when_hint_matched, it) }
+                        ?: stringResource(R.string.notices_share_when_hint_default),
                 value = at,
                 onChange = onDetectedAt,
                 now = now,
             )
         }
-        HintText("Create a task straight from this text, or keep it in Notices to act on later. Nothing changes until you save.")
-        state.error?.let { ErrorText("Save failed: $it", Modifier.padding(top = 16.dp)) }
-        PrimaryButton("Create new task", onCreateTask, Modifier.padding(top = 24.dp), enabled = state.canSave)
+        HintText(stringResource(R.string.notices_share_hint))
+        state.error?.let { ErrorText(stringResource(R.string.notices_share_save_failed, it), Modifier.padding(top = 16.dp)) }
+        PrimaryButton(stringResource(R.string.notices_share_action_create_task), onCreateTask, Modifier.padding(top = 24.dp), enabled = state.canSave)
         OutlinedButton(
             onClick = onSave,
             enabled = state.canSave && !state.saving,
@@ -79,7 +81,7 @@ fun ShareContent(
                 )
                 Spacer(Modifier.width(8.dp))
             }
-            Text("Save to Notices", fontWeight = FontWeight.SemiBold)
+            Text(stringResource(R.string.notices_share_action_save), fontWeight = FontWeight.SemiBold)
         }
     }
 }

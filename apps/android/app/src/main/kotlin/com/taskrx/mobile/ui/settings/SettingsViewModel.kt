@@ -9,6 +9,7 @@ import com.taskrx.core.domain.SourceKind
 import com.taskrx.core.domain.WatchedSource
 import com.taskrx.core.domain.normalizeSourceValue
 import com.taskrx.mobile.AppContainer
+import com.taskrx.mobile.R
 import com.taskrx.mobile.auth.AuthResult
 import com.taskrx.mobile.data.CreateWatchedSourceInput
 import com.taskrx.mobile.ui.components.ToastKind
@@ -88,7 +89,7 @@ class SettingsViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                mutable.update { it.copy(error = e.message ?: "Unknown error") }
+                mutable.update { it.copy(error = e.message ?: app.appContext.getString(R.string.settings_error_unknown)) }
             } finally {
                 mutable.update { it.copy(loading = false) }
             }
@@ -109,12 +110,12 @@ class SettingsViewModel(
                         label = packageName,
                     ),
                 )
-                toast(ToastRequest("Watching that app now", ToastKind.Success))
+                toast(ToastRequest(app.appContext.getString(R.string.settings_toast_watching_app), ToastKind.Success))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 log("approving a seen app failed", e)
-                toast(ToastRequest("Couldn't approve that", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.settings_toast_approve_failed), ToastKind.Error))
             }
             refresh()
         }
@@ -144,12 +145,12 @@ class SettingsViewModel(
                     ),
                 )
                 mutable.update { it.copy(adding = false, value = "", label = "") }
-                toast(ToastRequest("Watching that now", ToastKind.Success))
+                toast(ToastRequest(app.appContext.getString(R.string.settings_toast_watching_source), ToastKind.Success))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 log("adding a watched source failed", e)
-                toast(ToastRequest("Couldn't add that", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.settings_toast_add_source_failed), ToastKind.Error))
             }
             refresh()
         }
@@ -158,18 +159,18 @@ class SettingsViewModel(
         viewModelScope.launch {
             try {
                 app.watchSources.remove(source.id)
-                toast(ToastRequest("No longer watching that", ToastKind.Info))
+                toast(ToastRequest(app.appContext.getString(R.string.settings_toast_removed_source), ToastKind.Info))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 log("removing a watched source failed", e)
-                toast(ToastRequest("Couldn't remove that", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.settings_toast_remove_source_failed), ToastKind.Error))
             }
             refresh()
         }
 
     fun onRecoveryKeyCopied() {
-        toast(ToastRequest("Recovery key copied", ToastKind.Info))
+        toast(ToastRequest(app.appContext.getString(R.string.settings_toast_key_copied), ToastKind.Info))
     }
 
     fun startImportRecoveryKey() =
@@ -185,7 +186,7 @@ class SettingsViewModel(
         viewModelScope.launch {
             val trimmed = mutable.value.importKeyInput.trim()
             if (trimmed.isEmpty()) {
-                mutable.update { it.copy(importKeyError = "Enter your recovery key.") }
+                mutable.update { it.copy(importKeyError = app.appContext.getString(R.string.settings_error_key_required)) }
                 return@launch
             }
             mutable.update { it.copy(importBusy = true, importKeyError = null) }
@@ -212,13 +213,16 @@ class SettingsViewModel(
                         recoveryKey = app.auth.recoveryKey() ?: app.keyStore.recoveryKey(),
                     )
                 }
-                toast(ToastRequest("Recovery key imported", ToastKind.Success))
+                toast(ToastRequest(app.appContext.getString(R.string.settings_toast_key_imported), ToastKind.Success))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 log("importing recovery key failed", e)
                 mutable.update {
-                    it.copy(importBusy = false, importKeyError = e.message ?: "Invalid recovery key.")
+                    it.copy(
+                        importBusy = false,
+                        importKeyError = e.message ?: app.appContext.getString(R.string.settings_error_key_invalid),
+                    )
                 }
             }
         }
@@ -243,12 +247,12 @@ class SettingsViewModel(
                 app.profiles.create(app.session.userId, trimmed)
                 app.notifications.rescheduleAfterWrite(app.session.userId)
                 mutable.update { it.copy(addingProfile = false, newProfileName = "") }
-                toast(ToastRequest("Profile added", ToastKind.Success))
+                toast(ToastRequest(app.appContext.getString(R.string.settings_toast_profile_added), ToastKind.Success))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 log("adding profile failed", e)
-                toast(ToastRequest("Couldn't add profile", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.settings_toast_profile_add_failed), ToastKind.Error))
             }
             refresh()
         }
@@ -272,12 +276,12 @@ class SettingsViewModel(
                 app.profiles.rename(app.session.userId, profileId, trimmed)
                 app.notifications.rescheduleAfterWrite(app.session.userId)
                 mutable.update { it.copy(renamingProfileId = null, renameProfileName = "") }
-                toast(ToastRequest("Profile renamed", ToastKind.Success))
+                toast(ToastRequest(app.appContext.getString(R.string.settings_toast_profile_renamed), ToastKind.Success))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 log("renaming profile failed", e)
-                toast(ToastRequest("Couldn't rename profile", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.settings_toast_profile_rename_failed), ToastKind.Error))
             }
             refresh()
         }
@@ -289,12 +293,12 @@ class SettingsViewModel(
                 app.profiles.archive(profile.id)
                 app.activeProfiles(app.session.userId)
                 app.notifications.rescheduleAfterWrite(app.session.userId)
-                toast(ToastRequest("Profile archived", ToastKind.Info))
+                toast(ToastRequest(app.appContext.getString(R.string.settings_toast_profile_archived), ToastKind.Info))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 log("archiving profile failed", e)
-                toast(ToastRequest("Couldn't archive profile", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.settings_toast_profile_archive_failed), ToastKind.Error))
             }
             refresh()
         }

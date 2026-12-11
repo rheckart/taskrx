@@ -13,12 +13,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.taskrx.core.domain.InstanceStatus
+import com.taskrx.mobile.R
 import com.taskrx.mobile.format.completedAtLabel
 import com.taskrx.mobile.format.formatTime
 import com.taskrx.mobile.format.groupByDay
@@ -39,14 +41,14 @@ fun HistoryContent(state: HistoryState, onRefresh: () -> Unit, now: Long, modifi
         refreshing = state.refreshing,
         onRefresh = onRefresh,
         skeletonRows = 8,
-        loadingDescription = "Loading your history",
+        loadingDescription = stringResource(R.string.history_loading),
         modifier = modifier,
     ) {
         if (groups.isEmpty()) {
             item {
                 EmptyState(
-                    "Nothing recorded yet",
-                    "Reminders you mark taken, done or skipped will appear here.",
+                    stringResource(R.string.history_empty_title),
+                    stringResource(R.string.history_empty_body),
                     Modifier.fillParentMaxSize(),
                 )
             }
@@ -64,14 +66,23 @@ private fun HistoryRow(item: HistoryItem) {
     val instance = item.instance
     val status = historyStatusLabel(instance.status, instance.reminderKind)
     val scheduled = formatTime(instance.scheduledTime)
-    val completed = instance.completedAt?.let { "${completedAtLabel(instance.reminderKind)}: ${formatTime(it)}" }
+    val completed =
+        instance.completedAt?.let {
+            stringResource(R.string.history_completed_at, completedAtLabel(instance.reminderKind), formatTime(it))
+        }
+    val rowDescription =
+        if (completed != null) {
+            stringResource(R.string.history_row_cd_with_completed, item.name, status, scheduled, completed)
+        } else {
+            stringResource(R.string.history_row_cd, item.name, status, scheduled)
+        }
 
     Column(
         Modifier
             .fillMaxWidth()
             // One phrase for a screen reader, not five fragments.
             .semantics(mergeDescendants = true) {
-                contentDescription = "${item.name}, $status, scheduled $scheduled${completed?.let { ", $it" } ?: ""}"
+                contentDescription = rowDescription
             }
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
@@ -80,7 +91,7 @@ private fun HistoryRow(item: HistoryItem) {
             Text(status, color = statusColor(instance.status), fontWeight = FontWeight.SemiBold)
         }
         item.dosage?.let { Text(it, Modifier.padding(top = 2.dp), color = TaskRxColors.Secondary) }
-        Text("Scheduled: $scheduled", Modifier.padding(top = 4.dp), color = TaskRxColors.BodyText)
+        Text(stringResource(R.string.history_scheduled, scheduled), Modifier.padding(top = 4.dp), color = TaskRxColors.BodyText)
         completed?.let { Text(it, Modifier.padding(top = 4.dp), color = TaskRxColors.BodyText) }
         instance.notes?.takeIf { it.isNotEmpty() }?.let {
             Text(it, Modifier.padding(top = 4.dp), color = TaskRxColors.Secondary, fontStyle = FontStyle.Italic, style = MaterialTheme.typography.bodySmall)

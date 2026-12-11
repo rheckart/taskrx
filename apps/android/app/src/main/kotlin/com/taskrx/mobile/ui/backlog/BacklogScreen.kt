@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -23,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.ScheduleTimes
+import com.taskrx.mobile.R
 import com.taskrx.mobile.format.formatDayTime
 import com.taskrx.mobile.format.kindLabel
 import com.taskrx.mobile.ui.TaskRxColors
@@ -50,14 +52,14 @@ fun BacklogContent(state: BacklogState, actions: BacklogActions, modifier: Modif
         refreshing = state.refreshing,
         onRefresh = actions.onRefresh,
         skeletonRows = 4,
-        loadingDescription = "Loading your backlog",
+        loadingDescription = stringResource(R.string.backlog_loading),
         modifier = modifier,
     ) {
         if (state.entries.isEmpty()) {
             item {
                 EmptyState(
-                    "Nothing in your backlog",
-                    "Anything you add without a time waits here until you get to it.",
+                    stringResource(R.string.backlog_empty_title),
+                    stringResource(R.string.backlog_empty_body),
                     Modifier.fillParentMaxSize(),
                 )
             }
@@ -75,7 +77,9 @@ private fun BacklogRow(entry: BacklogEntry, busy: Boolean, actions: BacklogActio
     // Held per row. Whether the editor is open survives rotation; the half-built time does not.
     var picking by rememberSaveable(reminder.id) { mutableStateOf(false) }
     var schedule by remember(reminder.id) { mutableStateOf<ScheduleTimes>(defaultSchedule(ScheduleType.Once, now())) }
-    val lastDone = entry.lastCompleted?.completedAt?.let { "Last done ${formatDayTime(it)}" }
+    val lastDone = entry.lastCompleted?.completedAt?.let { stringResource(R.string.backlog_last_done, formatDayTime(it)) }
+    val completeCd = stringResource(R.string.backlog_cd_complete, reminder.name)
+    val giveTimeCd = stringResource(R.string.backlog_cd_give_time, reminder.name)
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
         Text(reminder.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
@@ -90,16 +94,16 @@ private fun BacklogRow(entry: BacklogEntry, busy: Boolean, actions: BacklogActio
         Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             PrimaryButton(
                 // ADR 0001: the stored word is Completed for both Kinds; the person reads taken or done.
-                label = if (reminder.kind == ReminderKind.Medication) "Taken" else "Done",
+                label = stringResource(if (reminder.kind == ReminderKind.Medication) R.string.backlog_action_taken else R.string.backlog_action_done),
                 onClick = { actions.onComplete(reminder) },
-                modifier = Modifier.weight(1f).semantics { contentDescription = "Complete ${reminder.name}" },
+                modifier = Modifier.weight(1f).semantics { contentDescription = completeCd },
                 enabled = !busy,
                 color = TaskRxColors.CompleteButton,
             )
             PrimaryButton(
-                label = if (picking) "Cancel" else "Give it a time",
+                label = stringResource(if (picking) R.string.backlog_action_cancel else R.string.backlog_action_give_time),
                 onClick = { picking = !picking },
-                modifier = Modifier.weight(1f).semantics { contentDescription = "Give ${reminder.name} a time" },
+                modifier = Modifier.weight(1f).semantics { contentDescription = giveTimeCd },
                 color = TaskRxColors.SnoozeButton,
             )
         }
@@ -109,7 +113,7 @@ private fun BacklogRow(entry: BacklogEntry, busy: Boolean, actions: BacklogActio
             ScheduleTypeChooser(scheduleTypeOf(schedule), { schedule = it }, now)
             SchedulePicker(schedule, { schedule = it }, now = now, offerDoseUnits = reminder.kind == ReminderKind.Medication)
             PrimaryButton(
-                label = "Move to timeline",
+                label = stringResource(R.string.backlog_action_move_to_timeline),
                 onClick = {
                     actions.onMoveToTimeline(reminder, schedule)
                     picking = false

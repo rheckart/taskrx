@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -28,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.taskrx.core.domain.OnceTimes
 import com.taskrx.core.domain.onceTimes
+import com.taskrx.mobile.R
 import com.taskrx.mobile.appointments.DoctorContact
 import com.taskrx.mobile.appointments.buildDialIntent
 import com.taskrx.mobile.appointments.buildMapIntent
@@ -82,7 +84,7 @@ fun AppointmentsContent(
             if (onLaunchDial != null) {
                 onLaunchDial(intent)
             } else {
-                launchExternal(context, intent) { actions.onOpenIntentError("No phone app found on this device.") }
+                launchExternal(context, intent) { actions.onOpenIntentError(context.getString(R.string.appointments_error_no_phone_app)) }
             }
         }
     }
@@ -91,7 +93,7 @@ fun AppointmentsContent(
             if (onLaunchMap != null) {
                 onLaunchMap(intent)
             } else {
-                launchExternal(context, intent) { actions.onOpenIntentError("No maps app found on this device.") }
+                launchExternal(context, intent) { actions.onOpenIntentError(context.getString(R.string.appointments_error_no_maps_app)) }
             }
         }
     }
@@ -102,11 +104,11 @@ fun AppointmentsContent(
         refreshing = state.refreshing,
         onRefresh = actions.onRefresh,
         skeletonRows = 4,
-        loadingDescription = "Loading appointments",
+        loadingDescription = stringResource(R.string.appointments_loading),
         modifier = modifier,
     ) {
         item(key = "hdr-appointments") {
-            SectionHeader("Appointments")
+            SectionHeader(stringResource(R.string.appointments_section_appointments))
         }
 
         item(key = "add-appointment-slot") {
@@ -115,7 +117,7 @@ fun AppointmentsContent(
             } else {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
                     TextButton(onClick = actions.onStartAddAppointment) {
-                        Text("+ Add appointment")
+                        Text(stringResource(R.string.appointments_add_appointment))
                     }
                 }
             }
@@ -125,8 +127,8 @@ fun AppointmentsContent(
         if (state.appointments.isEmpty() && !state.addingAppointment) {
             item(key = "empty-appointments") {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp)) {
-                    Text("No appointments yet", fontWeight = FontWeight.SemiBold)
-                    HintText("Appointments are saved as task reminders tagged “appointment” so they show on your timeline.")
+                    Text(stringResource(R.string.appointments_empty_appointments_title), fontWeight = FontWeight.SemiBold)
+                    HintText(stringResource(R.string.appointments_empty_appointments_hint))
                 }
                 HorizontalDivider(color = TaskRxColors.Divider)
             }
@@ -143,7 +145,7 @@ fun AppointmentsContent(
         }
 
         item(key = "hdr-doctors") {
-            SectionHeader("Doctors", Modifier.padding(top = 12.dp))
+            SectionHeader(stringResource(R.string.appointments_section_doctors), Modifier.padding(top = 12.dp))
         }
 
         item(key = "add-doctor-slot") {
@@ -151,9 +153,9 @@ fun AppointmentsContent(
                 DoctorForm(state, actions)
             } else {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-                    HintText("Stored only on this phone for quick calling and directions. Never synced.")
+                    HintText(stringResource(R.string.appointments_doctors_local_hint))
                     TextButton(onClick = actions.onStartAddDoctor) {
-                        Text("+ Add doctor")
+                        Text(stringResource(R.string.appointments_add_doctor))
                     }
                 }
             }
@@ -163,8 +165,8 @@ fun AppointmentsContent(
         if (state.doctors.isEmpty() && !state.doctorFormOpen) {
             item(key = "empty-doctors") {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp)) {
-                    Text("No doctors saved yet", fontWeight = FontWeight.SemiBold)
-                    HintText("Add a doctor or clinic to call or open directions in one tap.")
+                    Text(stringResource(R.string.appointments_empty_doctors_title), fontWeight = FontWeight.SemiBold)
+                    HintText(stringResource(R.string.appointments_empty_doctors_hint))
                 }
             }
         } else {
@@ -190,18 +192,18 @@ private fun AddAppointmentForm(
     now: () -> Long,
 ) {
     Column(Modifier.fillMaxWidth().padding(16.dp)) {
-        FieldLabel("Appointment", Modifier.padding(top = 0.dp))
+        FieldLabel(stringResource(R.string.appointments_form_title), Modifier.padding(top = 0.dp))
         OutlinedTextField(
             value = state.appointmentTitle,
             onValueChange = actions.onAppointmentTitle,
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             singleLine = true,
-            label = { Text("Title") },
-            placeholder = { Text("e.g. Cardiology follow-up") },
+            label = { Text(stringResource(R.string.appointments_field_title)) },
+            placeholder = { Text(stringResource(R.string.appointments_field_title_placeholder)) },
         )
 
         if (state.doctors.isNotEmpty()) {
-            FieldLabel("Use saved doctor")
+            FieldLabel(stringResource(R.string.appointments_field_use_saved_doctor))
             FlowRow(
                 Modifier.padding(top = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -229,46 +231,46 @@ private fun AddAppointmentForm(
             onValueChange = actions.onAppointmentDoctorName,
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             singleLine = true,
-            label = { Text("Doctor (optional)") },
+            label = { Text(stringResource(R.string.appointments_field_doctor_optional)) },
         )
         OutlinedTextField(
             value = state.appointmentClinic,
             onValueChange = actions.onAppointmentClinic,
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             singleLine = true,
-            label = { Text("Clinic (optional)") },
+            label = { Text(stringResource(R.string.appointments_field_clinic_optional)) },
         )
         OutlinedTextField(
             value = state.appointmentPhone,
             onValueChange = actions.onAppointmentPhone,
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             singleLine = true,
-            label = { Text("Phone (optional)") },
+            label = { Text(stringResource(R.string.appointments_field_phone_optional)) },
         )
         OutlinedTextField(
             value = state.appointmentAddress,
             onValueChange = actions.onAppointmentAddress,
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             singleLine = true,
-            label = { Text("Location / address (optional)") },
+            label = { Text(stringResource(R.string.appointments_field_location_optional)) },
         )
         OutlinedTextField(
             value = state.appointmentNotes,
             onValueChange = actions.onAppointmentNotes,
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             singleLine = true,
-            label = { Text("Notes (optional)") },
+            label = { Text(stringResource(R.string.appointments_field_notes_optional)) },
         )
 
         PrimaryButton(
-            "Save appointment",
+            stringResource(R.string.appointments_save_appointment),
             actions.onSaveAppointment,
             Modifier.padding(top = 16.dp),
             enabled = state.canSaveAppointment,
             busy = state.savingAppointment,
         )
         TextButton(onClick = actions.onCancelAddAppointment, Modifier.padding(top = 4.dp)) {
-            Text("Cancel")
+            Text(stringResource(R.string.appointments_cancel))
         }
     }
 }
@@ -307,21 +309,24 @@ private fun AppointmentItem(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             details.phone?.let { phone ->
+                val callCd = stringResource(R.string.appointments_cd_call_for, row.reminder.name)
                 TextButton(
                     onClick = { onDial(phone) },
-                    modifier = Modifier.semantics { contentDescription = "Call for ${row.reminder.name}" },
-                ) { Text("Call") }
+                    modifier = Modifier.semantics { contentDescription = callCd },
+                ) { Text(stringResource(R.string.appointments_action_call)) }
             }
             details.address?.let { addr ->
+                val mapCd = stringResource(R.string.appointments_cd_map_for, row.reminder.name)
                 TextButton(
                     onClick = { onMap(addr) },
-                    modifier = Modifier.semantics { contentDescription = "Map for ${row.reminder.name}" },
-                ) { Text("Map") }
+                    modifier = Modifier.semantics { contentDescription = mapCd },
+                ) { Text(stringResource(R.string.appointments_action_map)) }
             }
+            val editCd = stringResource(R.string.appointments_cd_edit, row.reminder.name)
             TextButton(
                 onClick = onEdit,
-                modifier = Modifier.semantics { contentDescription = "Edit ${row.reminder.name}" },
-            ) { Text("Edit") }
+                modifier = Modifier.semantics { contentDescription = editCd },
+            ) { Text(stringResource(R.string.appointments_action_edit)) }
         }
     }
 }
@@ -332,44 +337,47 @@ private fun DoctorForm(
     actions: AppointmentsActions,
 ) {
     Column(Modifier.fillMaxWidth().padding(16.dp)) {
-        FieldLabel(if (state.editingDoctorId != null) "Edit doctor" else "Add doctor", Modifier.padding(top = 0.dp))
+        FieldLabel(
+            stringResource(if (state.editingDoctorId != null) R.string.appointments_form_edit_doctor else R.string.appointments_form_add_doctor),
+            Modifier.padding(top = 0.dp),
+        )
         OutlinedTextField(
             value = state.doctorName,
             onValueChange = actions.onDoctorName,
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             singleLine = true,
-            label = { Text("Name") },
-            placeholder = { Text("e.g. Dr. Patel") },
+            label = { Text(stringResource(R.string.appointments_field_doctor_name)) },
+            placeholder = { Text(stringResource(R.string.appointments_field_doctor_name_placeholder)) },
         )
         OutlinedTextField(
             value = state.doctorClinic,
             onValueChange = actions.onDoctorClinic,
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             singleLine = true,
-            label = { Text("Clinic (optional)") },
+            label = { Text(stringResource(R.string.appointments_field_clinic_optional)) },
         )
         OutlinedTextField(
             value = state.doctorPhone,
             onValueChange = actions.onDoctorPhone,
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             singleLine = true,
-            label = { Text("Phone (optional)") },
+            label = { Text(stringResource(R.string.appointments_field_phone_optional)) },
         )
         OutlinedTextField(
             value = state.doctorAddress,
             onValueChange = actions.onDoctorAddress,
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             singleLine = true,
-            label = { Text("Address (optional)") },
+            label = { Text(stringResource(R.string.appointments_field_address_optional)) },
         )
         PrimaryButton(
-            if (state.editingDoctorId != null) "Save doctor" else "Add doctor",
+            stringResource(if (state.editingDoctorId != null) R.string.appointments_save_doctor else R.string.appointments_form_add_doctor),
             actions.onSaveDoctor,
             Modifier.padding(top = 16.dp),
             enabled = state.canSaveDoctor,
         )
         TextButton(onClick = actions.onCancelDoctorForm, Modifier.padding(top = 4.dp)) {
-            Text("Cancel")
+            Text(stringResource(R.string.appointments_cancel))
         }
     }
 }
@@ -399,25 +407,29 @@ private fun DoctorItem(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (contact.phone.isNotBlank()) {
+                val callCd = stringResource(R.string.appointments_cd_call_doctor, contact.name)
                 TextButton(
                     onClick = { onDial(contact.phone) },
-                    modifier = Modifier.semantics { contentDescription = "Call ${contact.name}" },
-                ) { Text("Call") }
+                    modifier = Modifier.semantics { contentDescription = callCd },
+                ) { Text(stringResource(R.string.appointments_action_call)) }
             }
             if (contact.address.isNotBlank()) {
+                val mapCd = stringResource(R.string.appointments_cd_map_doctor, contact.name)
                 TextButton(
                     onClick = { onMap(contact.address) },
-                    modifier = Modifier.semantics { contentDescription = "Map ${contact.name}" },
-                ) { Text("Map") }
+                    modifier = Modifier.semantics { contentDescription = mapCd },
+                ) { Text(stringResource(R.string.appointments_action_map)) }
             }
+            val editCd = stringResource(R.string.appointments_cd_edit, contact.name)
             TextButton(
                 onClick = onEdit,
-                modifier = Modifier.semantics { contentDescription = "Edit ${contact.name}" },
-            ) { Text("Edit") }
+                modifier = Modifier.semantics { contentDescription = editCd },
+            ) { Text(stringResource(R.string.appointments_action_edit)) }
+            val removeCd = stringResource(R.string.appointments_cd_remove_doctor, contact.name)
             TextButton(
                 onClick = onDelete,
-                modifier = Modifier.semantics { contentDescription = "Remove ${contact.name}" },
-            ) { Text("Remove", color = TaskRxColors.Error) }
+                modifier = Modifier.semantics { contentDescription = removeCd },
+            ) { Text(stringResource(R.string.appointments_action_remove), color = TaskRxColors.Error) }
         }
     }
 }

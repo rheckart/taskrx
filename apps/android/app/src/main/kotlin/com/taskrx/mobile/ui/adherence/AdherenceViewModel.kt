@@ -3,6 +3,7 @@ package com.taskrx.mobile.ui.adherence
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.taskrx.mobile.AppContainer
+import com.taskrx.mobile.R
 import com.taskrx.mobile.adherence.AdherenceReading
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -52,7 +53,7 @@ class AdherenceViewModel(private val app: AppContainer) : ViewModel() {
             throw e
         } catch (e: Exception) {
             // The old figure goes with it: it was computed before whatever just failed.
-            mutable.update { it.copy(reading = null, error = e.message ?: "Unknown error") }
+            mutable.update { it.copy(reading = null, error = e.message ?: app.appContext.getString(R.string.adherence_error_unknown)) }
         } finally {
             mutable.update { it.copy(loading = false, refreshing = false) }
         }

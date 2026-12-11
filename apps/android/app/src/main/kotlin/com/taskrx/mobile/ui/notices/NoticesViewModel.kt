@@ -23,6 +23,7 @@ import com.taskrx.core.notices.proposalsFor
 import com.taskrx.core.notices.readNoticeDate
 import com.taskrx.core.notices.readSharedMoment
 import com.taskrx.mobile.AppContainer
+import com.taskrx.mobile.R
 import com.taskrx.mobile.data.CreateReminderInput
 import com.taskrx.mobile.data.InstanceFilter
 import com.taskrx.mobile.data.UpdateReminderPatch
@@ -129,7 +130,7 @@ class NoticesViewModel(
                     CreateReminderInput(
                         userId = app.session.userId,
                         kind = ReminderKind.Task,
-                        name = draft.notice.title.trim().ifEmpty { "From a notice" },
+                        name = draft.notice.title.trim().ifEmpty { app.appContext.getString(R.string.notices_default_task_name) },
                         schedule = onceTimes(draft.at),
                         instructions = draft.notice.sentence,
                         profileId = app.activeProfileId.value,
@@ -138,12 +139,12 @@ class NoticesViewModel(
                 app.notices.resolve(draft.notice.id, NoticeResolution.NewTask)
                 app.notifications.rescheduleAfterWrite(app.session.userId)
                 mutable.update { it.copy(draft = null) }
-                toast(ToastRequest("Task added", ToastKind.Success))
+                toast(ToastRequest(app.appContext.getString(R.string.notices_toast_task_added), ToastKind.Success))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 log("creating a task from a notice failed", e)
-                toast(ToastRequest("Couldn't add that task", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.notices_toast_task_add_failed), ToastKind.Error))
             } finally {
                 mutable.update { it.copy(saving = false) }
             }
@@ -160,7 +161,7 @@ class NoticesViewModel(
                 throw e
             } catch (e: Exception) {
                 log("listing tasks for a notice failed", e)
-                toast(ToastRequest("Couldn't list your tasks", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.notices_toast_list_tasks_failed), ToastKind.Error))
             }
         }
 
@@ -172,7 +173,7 @@ class NoticesViewModel(
             val pick = mutable.value.pick ?: return@launch
             val reading = mutable.value.readings[pick.notice.id] as? ReadDate.Found
             if (reading == null) {
-                toast(ToastRequest("No date found in this notice", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.notices_toast_no_date_found), ToastKind.Error))
                 return@launch
             }
             try {
@@ -184,7 +185,7 @@ class NoticesViewModel(
                 throw e
             } catch (e: Exception) {
                 log("building a proposal by hand failed", e)
-                toast(ToastRequest("Couldn't propose that move", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.notices_toast_propose_failed), ToastKind.Error))
             }
         }
 
@@ -211,7 +212,7 @@ class NoticesViewModel(
                 throw e
             } catch (e: Exception) {
                 log("choosing an occurrence failed", e)
-                toast(ToastRequest("Couldn't choose that occurrence", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.notices_toast_choose_occurrence_failed), ToastKind.Error))
             }
         }
 
@@ -237,7 +238,7 @@ class NoticesViewModel(
                         moveRefusal(reminder, from, proposal.to, now, instances)
                     }
                 if (refusal != null) {
-                    toast(ToastRequest("That move can't be made", ToastKind.Error))
+                    toast(ToastRequest(app.appContext.getString(R.string.notices_toast_move_refused), ToastKind.Error))
                     return@launch
                 }
 
@@ -250,12 +251,12 @@ class NoticesViewModel(
                 app.notices.resolve(notice.id, NoticeResolution.Applied)
                 app.notifications.rescheduleAfterWrite(app.session.userId)
                 mutable.update { it.copy(pick = null, occurrencePick = null) }
-                toast(ToastRequest("${reminder.name} moved", ToastKind.Success))
+                toast(ToastRequest(app.appContext.getString(R.string.notices_toast_task_moved, reminder.name), ToastKind.Success))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 log("applying a notice failed", e)
-                toast(ToastRequest("Couldn't apply that notice", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.notices_toast_apply_failed), ToastKind.Error))
             } finally {
                 mutable.update { it.copy(saving = false) }
             }
@@ -267,12 +268,12 @@ class NoticesViewModel(
         viewModelScope.launch {
             try {
                 app.notices.resolve(notice.id, NoticeResolution.Dismissed)
-                toast(ToastRequest("Notice dismissed", ToastKind.Info))
+                toast(ToastRequest(app.appContext.getString(R.string.notices_toast_dismissed), ToastKind.Info))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 log("dismissing a notice failed", e)
-                toast(ToastRequest("Couldn't dismiss that", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.notices_toast_dismiss_failed), ToastKind.Error))
             }
             loads.withLock { load() }
         }
@@ -311,7 +312,7 @@ class NoticesViewModel(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            mutable.update { it.copy(error = e.message ?: "Unknown error") }
+            mutable.update { it.copy(error = e.message ?: app.appContext.getString(R.string.notices_error_unknown)) }
         } finally {
             mutable.update { it.copy(loading = false, refreshing = false) }
         }

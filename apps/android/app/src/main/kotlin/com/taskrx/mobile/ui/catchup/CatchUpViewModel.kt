@@ -10,6 +10,7 @@ import com.taskrx.core.catchup.catchUpSlots
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.timeline.TimelineRow
 import com.taskrx.mobile.AppContainer
+import com.taskrx.mobile.R
 import com.taskrx.mobile.ui.components.ToastKind
 import com.taskrx.mobile.ui.components.ToastRequest
 import java.time.ZoneId
@@ -76,14 +77,14 @@ class CatchUpViewModel(
                     ids += result.changedIds
                 }
                 if (failed > 0) {
-                    toast(ToastRequest("Couldn't answer $failed of ${rows.size}", ToastKind.Error))
+                    toast(ToastRequest(app.appContext.getString(R.string.catchup_toast_partial_failure, failed, rows.size), ToastKind.Error))
                 }
                 mutable.update { it.copy(undo = if (ids.isEmpty()) null else CatchUpUndo(undoMessage(rows, action, changed), ids)) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 log("a bulk answer failed", e)
-                toast(ToastRequest("Couldn't answer those reminders", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.catchup_toast_answer_failed), ToastKind.Error))
             }
             loads.withLock { load() }
         }
@@ -91,12 +92,15 @@ class CatchUpViewModel(
     /** "Metformin taken" for one row, "3 done" for a part of a day: the word a medication or a task is answered with. */
     private fun undoMessage(rows: List<TimelineRow>, action: BatchAction, changed: Int): String {
         val words =
-            when {
-                action == BatchAction.Skip -> "skipped"
-                rows.all { it.kind == ReminderKind.Medication } -> "taken"
-                else -> "done"
-            }
-        return "${if (rows.size == 1) rows.single().name else changed} $words"
+            app.appContext.getString(
+                when {
+                    action == BatchAction.Skip -> R.string.catchup_undo_word_skipped
+                    rows.all { it.kind == ReminderKind.Medication } -> R.string.catchup_undo_word_taken
+                    else -> R.string.catchup_undo_word_done
+                },
+            )
+        val subject = if (rows.size == 1) rows.single().name else changed.toString()
+        return app.appContext.getString(R.string.catchup_undo_message, subject, words)
     }
 
     /** Takes the last answer back, all of it. */
@@ -111,16 +115,19 @@ class CatchUpViewModel(
                 }
                 toast(
                     if (refused == 0) {
-                        ToastRequest("Taken back", ToastKind.Info)
+                        ToastRequest(app.appContext.getString(R.string.catchup_toast_undone), ToastKind.Info)
                     } else {
-                        ToastRequest("Couldn't take back $refused of ${last.instanceIds.size}", ToastKind.Error)
+                        ToastRequest(
+                            app.appContext.getString(R.string.catchup_toast_undo_partial_failure, refused, last.instanceIds.size),
+                            ToastKind.Error,
+                        )
                     },
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 log("undoing a bulk answer failed", e)
-                toast(ToastRequest("Couldn't take that back", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.catchup_toast_undo_failed), ToastKind.Error))
             }
             loads.withLock { load() }
         }
@@ -142,7 +149,7 @@ class CatchUpViewModel(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            mutable.update { it.copy(error = e.message ?: "Unknown error") }
+            mutable.update { it.copy(error = e.message ?: app.appContext.getString(R.string.catchup_error_unknown)) }
         } finally {
             mutable.update { it.copy(loading = false, refreshing = false) }
         }

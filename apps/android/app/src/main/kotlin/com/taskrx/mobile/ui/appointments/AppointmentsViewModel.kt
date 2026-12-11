@@ -7,6 +7,7 @@ import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.onceTimes
 import com.taskrx.mobile.AppContainer
+import com.taskrx.mobile.R
 import com.taskrx.mobile.appointments.APPOINTMENT_TAG
 import com.taskrx.mobile.appointments.AppointmentDetails
 import com.taskrx.mobile.appointments.DoctorContact
@@ -115,7 +116,7 @@ class AppointmentsViewModel(
                 throw e
             } catch (e: Exception) {
                 log("loading appointments failed", e)
-                mutable.update { it.copy(error = e.message ?: "Unknown error") }
+                mutable.update { it.copy(error = e.message ?: app.appContext.getString(R.string.appointments_error_unknown)) }
             } finally {
                 mutable.update { it.copy(loading = false, refreshing = false) }
             }
@@ -193,14 +194,14 @@ class AppointmentsViewModel(
                     ),
                 )
                 app.notifications.rescheduleAfterWrite(userId)
-                toast(ToastRequest("Appointment added", ToastKind.Success))
+                toast(ToastRequest(app.appContext.getString(R.string.appointments_toast_added), ToastKind.Success))
                 mutable.update { it.copy(addingAppointment = false, savingAppointment = false) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 log("saving appointment failed", e)
                 mutable.update { it.copy(savingAppointment = false) }
-                toast(ToastRequest("Couldn't save appointment", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.appointments_toast_save_failed), ToastKind.Error))
             }
             refresh()
         }
@@ -265,7 +266,7 @@ class AppointmentsViewModel(
                             address = current.doctorAddress,
                         ),
                     )
-                    toast(ToastRequest("Doctor updated", ToastKind.Success))
+                    toast(ToastRequest(app.appContext.getString(R.string.appointments_toast_doctor_updated), ToastKind.Success))
                 } else {
                     app.doctorContacts.create(
                         name = current.doctorName,
@@ -273,14 +274,14 @@ class AppointmentsViewModel(
                         phone = current.doctorPhone,
                         address = current.doctorAddress,
                     )
-                    toast(ToastRequest("Doctor saved on this device", ToastKind.Success))
+                    toast(ToastRequest(app.appContext.getString(R.string.appointments_toast_doctor_saved), ToastKind.Success))
                 }
                 cancelDoctorForm()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 log("saving doctor contact failed", e)
-                toast(ToastRequest("Couldn't save doctor", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.appointments_toast_doctor_save_failed), ToastKind.Error))
             }
             refresh()
         }
@@ -289,12 +290,12 @@ class AppointmentsViewModel(
         viewModelScope.launch {
             try {
                 app.doctorContacts.delete(id)
-                toast(ToastRequest("Doctor removed", ToastKind.Info))
+                toast(ToastRequest(app.appContext.getString(R.string.appointments_toast_doctor_removed), ToastKind.Info))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 log("removing doctor contact failed", e)
-                toast(ToastRequest("Couldn't remove doctor", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.appointments_toast_doctor_remove_failed), ToastKind.Error))
             }
             refresh()
         }

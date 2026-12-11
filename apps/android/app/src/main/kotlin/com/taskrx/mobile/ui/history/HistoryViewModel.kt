@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.taskrx.core.domain.DEFAULT_PROFILE_ID
 import com.taskrx.core.domain.ReminderInstance
 import com.taskrx.mobile.AppContainer
+import com.taskrx.mobile.R
 import com.taskrx.mobile.data.InstanceFilter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -61,7 +62,11 @@ class HistoryViewModel(private val app: AppContainer) : ViewModel() {
                     val matchesProfile =
                         if (parent != null) parent.profileId == profileId else profileId == DEFAULT_PROFILE_ID
                     if (matchesProfile) {
-                        HistoryItem(instance, parent?.name ?: UNKNOWN_REMINDER, parent?.dosage)
+                        HistoryItem(
+                            instance,
+                            parent?.name ?: app.appContext.getString(R.string.history_unknown_reminder),
+                            parent?.dosage,
+                        )
                     } else {
                         null
                     }
@@ -70,7 +75,7 @@ class HistoryViewModel(private val app: AppContainer) : ViewModel() {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            mutable.update { it.copy(error = e.message ?: "Unknown error") }
+            mutable.update { it.copy(error = e.message ?: app.appContext.getString(R.string.history_error_unknown)) }
         } finally {
             mutable.update { it.copy(loading = false, refreshing = false) }
         }

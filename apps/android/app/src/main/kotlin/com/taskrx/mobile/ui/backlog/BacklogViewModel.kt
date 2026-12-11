@@ -10,6 +10,7 @@ import com.taskrx.core.domain.ReminderInstance
 import com.taskrx.core.domain.ScheduleTimes
 import com.taskrx.core.domain.isWellFormedSchedule
 import com.taskrx.mobile.AppContainer
+import com.taskrx.mobile.R
 import com.taskrx.mobile.data.CreateReminderInstanceInput
 import com.taskrx.mobile.data.UpdateReminderPatch
 import com.taskrx.mobile.data.consumedUnitsFor
@@ -77,14 +78,18 @@ class BacklogViewModel(private val app: AppContainer) : ViewModel() {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            mutable.update { it.copy(error = e.message ?: "Unknown error") }
+            mutable.update { it.copy(error = e.message ?: app.appContext.getString(R.string.backlog_error_unknown)) }
         } finally {
             mutable.update { it.copy(loading = false, refreshing = false) }
         }
     }
 
     fun complete(reminder: Reminder): Job =
-        write(reminder, failure = "Couldn't record it", success = "Recorded") {
+        write(
+            reminder,
+            failure = app.appContext.getString(R.string.backlog_error_record_failed),
+            success = app.appContext.getString(R.string.backlog_toast_recorded),
+        ) {
             val plan = planBacklogCompletion(reminder, app.clock())
             app.instances.create(
                 CreateReminderInstanceInput(
@@ -100,8 +105,12 @@ class BacklogViewModel(private val app: AppContainer) : ViewModel() {
         }
 
     fun moveToTimeline(reminder: Reminder, schedule: ScheduleTimes): Job =
-        write(reminder, failure = "Couldn't schedule it", success = "Moved to your timeline") {
-            require(canMoveToTimeline(schedule)) { "That is not a time to move it to" }
+        write(
+            reminder,
+            failure = app.appContext.getString(R.string.backlog_error_schedule_failed),
+            success = app.appContext.getString(R.string.backlog_toast_moved),
+        ) {
+            require(canMoveToTimeline(schedule)) { app.appContext.getString(R.string.backlog_error_invalid_schedule) }
             app.reminders.update(reminder.id, UpdateReminderPatch(schedule = schedule))
             // It now has Occurrences, so what is armed must change with it.
             app.notifications.rescheduleAfterWrite(app.session.userId)

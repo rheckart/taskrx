@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -29,6 +30,7 @@ import com.taskrx.core.domain.SourceKind
 import com.taskrx.core.notices.Proposal
 import com.taskrx.core.notices.ProposalRefusal
 import com.taskrx.core.notices.ReadDate
+import com.taskrx.mobile.R
 import com.taskrx.mobile.format.formatDay
 import com.taskrx.mobile.format.formatFullDayTime
 import com.taskrx.mobile.ui.TaskRxColors
@@ -69,18 +71,18 @@ fun NoticesContent(
     val draft = state.draft
     if (draft != null) {
         Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-            FieldLabel("From this notice", Modifier.padding(top = 0.dp))
+            FieldLabel(stringResource(R.string.notices_draft_label), Modifier.padding(top = 0.dp))
             Text(draft.notice.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             draft.notice.sentence?.let { Text(it, Modifier.padding(top = 4.dp), color = TaskRxColors.Secondary) }
             InstantField(
-                label = "When",
-                hint = "The date read from the notice, or one you pick.",
+                label = stringResource(R.string.notices_draft_when_label),
+                hint = stringResource(R.string.notices_draft_when_hint),
                 value = draft.at,
                 onChange = onDraftAt,
                 now = now,
             )
-            PrimaryButton("Add task", onSaveTask, Modifier.padding(top = 24.dp), busy = state.saving)
-            TextButton(onClick = onCancelTask, modifier = Modifier.padding(top = 8.dp)) { Text("Cancel") }
+            PrimaryButton(stringResource(R.string.notices_action_add_task), onSaveTask, Modifier.padding(top = 24.dp), busy = state.saving)
+            TextButton(onClick = onCancelTask, modifier = Modifier.padding(top = 8.dp)) { Text(stringResource(R.string.notices_action_cancel)) }
         }
         return
     }
@@ -88,10 +90,10 @@ fun NoticesContent(
     val pick = state.pick
     if (pick != null) {
         Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-            FieldLabel("Apply this notice to", Modifier.padding(top = 0.dp))
+            FieldLabel(stringResource(R.string.notices_pick_label), Modifier.padding(top = 0.dp))
             Text(pick.notice.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             if (pick.tasks.isEmpty()) {
-                HintText("No tasks yet. Make one from this notice instead.")
+                HintText(stringResource(R.string.notices_pick_empty_hint))
             }
             for (task in pick.tasks) {
                 OutlinedButton(
@@ -99,7 +101,7 @@ fun NoticesContent(
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 ) { Text(task.name) }
             }
-            TextButton(onClick = onCancelPick, modifier = Modifier.padding(top = 8.dp)) { Text("Cancel") }
+            TextButton(onClick = onCancelPick, modifier = Modifier.padding(top = 8.dp)) { Text(stringResource(R.string.notices_action_cancel)) }
         }
         return
     }
@@ -107,16 +109,16 @@ fun NoticesContent(
     val occurrence = state.occurrencePick
     if (occurrence != null) {
         Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-            FieldLabel("Move which occurrence?", Modifier.padding(top = 0.dp))
+            FieldLabel(stringResource(R.string.notices_occurrence_label), Modifier.padding(top = 0.dp))
             Text(occurrence.proposal.reminder.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            HintText("The notice names ${formatFullDayTime(occurrence.proposal.to, zone)}.")
+            HintText(stringResource(R.string.notices_occurrence_hint, formatFullDayTime(occurrence.proposal.to, zone)))
             for (moment in occurrence.options) {
                 OutlinedButton(
                     onClick = { onChooseOccurrence(moment) },
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 ) { Text(formatFullDayTime(moment, zone)) }
             }
-            TextButton(onClick = onCancelOccurrence, modifier = Modifier.padding(top = 8.dp)) { Text("Cancel") }
+            TextButton(onClick = onCancelOccurrence, modifier = Modifier.padding(top = 8.dp)) { Text(stringResource(R.string.notices_action_cancel)) }
         }
         return
     }
@@ -127,20 +129,30 @@ fun NoticesContent(
         refreshing = state.refreshing,
         onRefresh = onRefresh,
         skeletonRows = 4,
-        loadingDescription = "Loading notices",
+        loadingDescription = stringResource(R.string.notices_loading),
         modifier = modifier,
     ) {
         if (state.notices.isEmpty()) {
-            item { EmptyState("No notices", "Messages from your watched senders and apps appear here.", Modifier.fillParentMaxSize()) }
+            item {
+                EmptyState(
+                    stringResource(R.string.notices_empty_title),
+                    stringResource(R.string.notices_empty_body),
+                    Modifier.fillParentMaxSize(),
+                )
+            }
         } else {
             item(key = "count") {
                 Column(Modifier.fillMaxWidth().padding(16.dp)) {
                     Text(
-                        if (state.unresolved == 1) "1 waiting for you" else "${state.unresolved} waiting for you",
+                        if (state.unresolved == 1) {
+                            stringResource(R.string.notices_waiting_one)
+                        } else {
+                            stringResource(R.string.notices_waiting_other, state.unresolved)
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    HintText("Nothing here changes a task until you say so.")
+                    HintText(stringResource(R.string.notices_waiting_hint))
                 }
                 HorizontalDivider(color = TaskRxColors.Divider)
             }
@@ -182,31 +194,40 @@ private fun NoticeRow(
         reading?.let {
             Text(readingLabel(it, zone), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, color = TaskRxColors.Secondary)
         }
-        Text("Received ${formatFullDayTime(notice.receivedAt, zone)}", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, color = TaskRxColors.Secondary)
+        Text(
+            stringResource(R.string.notices_received, formatFullDayTime(notice.receivedAt, zone)),
+            Modifier.padding(top = 4.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = TaskRxColors.Secondary,
+        )
 
         for (proposal in proposals) {
             ProposalCard(notice, proposal, zone, onApply, onBeginOccurrence)
         }
 
         when (notice.resolution) {
-            NoticeResolution.None ->
+            NoticeResolution.None -> {
+                val newTaskCd = stringResource(R.string.notices_cd_new_task, notice.title)
+                val applyToTaskCd = stringResource(R.string.notices_cd_apply_to_task, notice.title)
+                val dismissCd = stringResource(R.string.notices_cd_dismiss, notice.title)
                 Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = { onBeginTask(notice) },
-                        modifier = Modifier.semantics { contentDescription = "New task from ${notice.title}" },
-                    ) { Text("New task") }
+                        modifier = Modifier.semantics { contentDescription = newTaskCd },
+                    ) { Text(stringResource(R.string.notices_action_new_task)) }
                     OutlinedButton(
                         onClick = { onBeginPick(notice) },
-                        modifier = Modifier.semantics { contentDescription = "Apply ${notice.title} to a task" },
-                    ) { Text("Apply to a task") }
+                        modifier = Modifier.semantics { contentDescription = applyToTaskCd },
+                    ) { Text(stringResource(R.string.notices_action_apply_to_task)) }
                     OutlinedButton(
                         onClick = { onDismiss(notice) },
-                        modifier = Modifier.semantics { contentDescription = "Dismiss ${notice.title}" },
-                    ) { Text("Dismiss") }
+                        modifier = Modifier.semantics { contentDescription = dismissCd },
+                    ) { Text(stringResource(R.string.notices_action_dismiss)) }
                 }
-            NoticeResolution.Applied -> StatusLine("Moved a task")
-            NoticeResolution.NewTask -> StatusLine("Turned into a task")
-            NoticeResolution.Dismissed -> StatusLine("Dismissed")
+            }
+            NoticeResolution.Applied -> StatusLine(stringResource(R.string.notices_status_applied))
+            NoticeResolution.NewTask -> StatusLine(stringResource(R.string.notices_status_new_task))
+            NoticeResolution.Dismissed -> StatusLine(stringResource(R.string.notices_status_dismissed))
         }
         HorizontalDivider(Modifier.padding(top = 12.dp), color = TaskRxColors.Divider)
     }
@@ -225,34 +246,46 @@ private fun ProposalCard(
         val from = proposal.from
         if (from != null) {
             Text(
-                "${formatFullDayTime(from, zone)} → ${formatFullDayTime(proposal.to, zone)}",
+                stringResource(R.string.notices_proposal_move_range, formatFullDayTime(from, zone), formatFullDayTime(proposal.to, zone)),
                 Modifier.padding(top = 2.dp),
                 style = MaterialTheme.typography.bodyMedium,
             )
         } else {
             Text(
-                "No occurrence near ${formatDay(proposal.date.atStartOfDay(zone).toInstant().toEpochMilli(), zone)}",
+                stringResource(
+                    R.string.notices_proposal_no_occurrence_near,
+                    formatDay(proposal.date.atStartOfDay(zone).toInstant().toEpochMilli(), zone),
+                ),
                 Modifier.padding(top = 2.dp),
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
-        Text("“${proposal.matchedText}”", Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall, color = TaskRxColors.Secondary)
+        Text(
+            stringResource(R.string.notices_proposal_matched_quote, proposal.matchedText),
+            Modifier.padding(top = 2.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = TaskRxColors.Secondary,
+        )
 
         when (val refusal = proposal.refusal) {
-            null ->
+            null -> {
+                val applyCd = stringResource(R.string.notices_cd_apply_proposal, proposal.reminder.name)
                 Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = { onApply(notice, proposal) },
-                        modifier = Modifier.semantics { contentDescription = "Apply ${proposal.reminder.name}" },
-                    ) { Text("Apply") }
-                    OutlinedButton(onClick = { onBeginOccurrence(notice, proposal) }) { Text("Different occurrence") }
+                        modifier = Modifier.semantics { contentDescription = applyCd },
+                    ) { Text(stringResource(R.string.notices_action_apply)) }
+                    OutlinedButton(onClick = { onBeginOccurrence(notice, proposal) }) {
+                        Text(stringResource(R.string.notices_action_different_occurrence))
+                    }
                 }
-            is ProposalRefusal.NoOccurrence -> HintText("No occurrence near that date. Make a task from this notice instead.")
+            }
+            is ProposalRefusal.NoOccurrence -> HintText(stringResource(R.string.notices_refusal_no_occurrence))
             is ProposalRefusal.Move -> {
                 HintText(refusalText(refusal.reason))
                 if (from != null) {
                     OutlinedButton(onClick = { onBeginOccurrence(notice, proposal) }, modifier = Modifier.padding(top = 4.dp)) {
-                        Text("Different occurrence")
+                        Text(stringResource(R.string.notices_action_different_occurrence))
                     }
                 }
             }
@@ -265,29 +298,35 @@ private fun StatusLine(text: String) {
     Text(text, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = TaskRxColors.Secondary)
 }
 
+@Composable
 private fun readingLabel(reading: ReadDate, zone: ZoneId): String =
     when (reading) {
         is ReadDate.Found -> {
             val day = reading.date.atStartOfDay(zone).toInstant().toEpochMilli()
-            if (reading.time == null) "Date read: ${formatDay(day, zone)}" else "Date read: ${formatFullDayTime(reading.moment(zone), zone)}"
+            val formatted = if (reading.time == null) formatDay(day, zone) else formatFullDayTime(reading.moment(zone), zone)
+            stringResource(R.string.notices_date_read, formatted)
         }
-        is ReadDate.Unread -> "No date found"
+        is ReadDate.Unread -> stringResource(R.string.notices_no_date_found)
     }
 
+@Composable
 private fun refusalText(reason: MoveRefusal): String =
-    when (reason) {
-        MoveRefusal.NotATask -> "Medication schedules don't move."
-        MoveRefusal.NotAfter -> "That date is not after the task's moment."
-        MoveRefusal.InThePast -> "That date has passed."
-        MoveRefusal.TooLate -> "That moment is past its grace period."
-        MoveRefusal.AlreadyAnswered -> "That moment is already answered."
-        MoveRefusal.InProgress -> "That moment is open on another screen."
-        MoveRefusal.InAPause -> "A pause covers that moment."
-    }
+    stringResource(
+        when (reason) {
+            MoveRefusal.NotATask -> R.string.notices_refusal_not_a_task
+            MoveRefusal.NotAfter -> R.string.notices_refusal_not_after
+            MoveRefusal.InThePast -> R.string.notices_refusal_in_the_past
+            MoveRefusal.TooLate -> R.string.notices_refusal_too_late
+            MoveRefusal.AlreadyAnswered -> R.string.notices_refusal_already_answered
+            MoveRefusal.InProgress -> R.string.notices_refusal_in_progress
+            MoveRefusal.InAPause -> R.string.notices_refusal_in_a_pause
+        },
+    )
 
+@Composable
 private fun sourceLabel(kind: SourceKind, value: String): String =
     when (kind) {
-        SourceKind.Email -> "Email · $value"
-        SourceKind.App -> "App · $value"
-        SourceKind.Share -> "Shared with TaskRx"
+        SourceKind.Email -> stringResource(R.string.notices_source_email, value)
+        SourceKind.App -> stringResource(R.string.notices_source_app, value)
+        SourceKind.Share -> stringResource(R.string.notices_source_share)
     }

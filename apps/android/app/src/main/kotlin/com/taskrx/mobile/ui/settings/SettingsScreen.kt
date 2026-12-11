@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -36,6 +37,7 @@ import com.taskrx.core.domain.Profile
 import com.taskrx.core.domain.SourceKind
 import com.taskrx.core.domain.WatchedSource
 import com.taskrx.core.snooze.SNOOZE_CHOICES_MINUTES
+import com.taskrx.mobile.R
 import com.taskrx.mobile.TaskRxApplication
 import com.taskrx.mobile.settings.AppSettings
 import com.taskrx.mobile.settings.ThemeMode
@@ -122,9 +124,9 @@ fun SettingsContent(
         }
     }
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        Text("Snooze length", fontWeight = FontWeight.SemiBold)
+        Text(stringResource(R.string.settings_snooze_title), fontWeight = FontWeight.SemiBold)
         Text(
-            "How long Snooze puts a reminder off. A snooze you already set keeps its time.",
+            stringResource(R.string.settings_snooze_hint),
             Modifier.padding(top = 4.dp, bottom = 8.dp),
             color = TaskRxColors.Secondary,
         )
@@ -137,12 +139,19 @@ fun SettingsContent(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     RadioButton(selected = minutes == snoozeMinutes, onClick = null)
-                    Text(snoozeLabel(minutes), Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp))
+                    Text(
+                        if (minutes == 60) {
+                            stringResource(R.string.settings_snooze_one_hour)
+                        } else {
+                            stringResource(R.string.settings_snooze_minutes, minutes)
+                        },
+                        Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp),
+                    )
                 }
             }
         }
 
-        FieldLabel("Medication reminders", Modifier.padding(top = 32.dp))
+        FieldLabel(stringResource(R.string.settings_nag_section), Modifier.padding(top = 32.dp))
         Row(
             Modifier
                 .fillMaxWidth()
@@ -155,9 +164,9 @@ fun SettingsContent(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                Text("Repeat unanswered medication reminders", fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.settings_nag_title), fontWeight = FontWeight.SemiBold)
                 Text(
-                    "Follow up at +5, +15, and +30 min while unanswered. Tasks never repeat.",
+                    stringResource(R.string.settings_nag_hint),
                     Modifier.padding(top = 4.dp),
                     color = TaskRxColors.Secondary,
                 )
@@ -165,17 +174,21 @@ fun SettingsContent(
             Switch(checked = effectiveNagEnabled, onCheckedChange = null)
         }
 
-        FieldLabel("Theme", Modifier.padding(top = 32.dp))
-        HintText("Choose how TaskRx looks on this device.")
+        FieldLabel(stringResource(R.string.settings_theme_section), Modifier.padding(top = 32.dp))
+        HintText(stringResource(R.string.settings_theme_hint))
         ChoiceRow(
-            listOf(ThemeMode.SYSTEM to "System", ThemeMode.LIGHT to "Light", ThemeMode.DARK to "Dark"),
+            listOf(
+                ThemeMode.SYSTEM to stringResource(R.string.settings_theme_system),
+                ThemeMode.LIGHT to stringResource(R.string.settings_theme_light),
+                ThemeMode.DARK to stringResource(R.string.settings_theme_dark),
+            ),
             themeMode,
             onThemeMode,
             Modifier.padding(top = 4.dp),
         )
 
-        FieldLabel("Profiles", Modifier.padding(top = 32.dp))
-        HintText("Keep medications and tasks separate for people you care for.")
+        FieldLabel(stringResource(R.string.settings_profiles_section), Modifier.padding(top = 32.dp))
+        HintText(stringResource(R.string.settings_profiles_hint))
         for (profile in profiles) {
             if (renamingProfileId == profile.id) {
                 OutlinedTextField(
@@ -183,27 +196,29 @@ fun SettingsContent(
                     onValueChange = onRenameProfileName,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     singleLine = true,
-                    label = { Text("Profile name") },
+                    label = { Text(stringResource(R.string.settings_profile_name_label)) },
                 )
                 PrimaryButton(
-                    "Save name",
+                    stringResource(R.string.settings_profile_save_name),
                     onSaveProfileRename,
                     Modifier.padding(top = 8.dp),
                     enabled = renameProfileName.trim().isNotEmpty(),
                 )
-                TextButton(onClick = onCancelRenameProfile) { Text("Cancel") }
+                TextButton(onClick = onCancelRenameProfile) { Text(stringResource(R.string.settings_cancel)) }
             } else {
+                val renameCd = stringResource(R.string.settings_cd_rename_profile, profile.name)
+                val archiveCd = stringResource(R.string.settings_cd_archive_profile, profile.name)
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(profile.name, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
                     TextButton(
                         onClick = { onStartRenameProfile(profile) },
-                        modifier = Modifier.semantics { contentDescription = "Rename ${profile.name}" },
-                    ) { Text("Rename") }
+                        modifier = Modifier.semantics { contentDescription = renameCd },
+                    ) { Text(stringResource(R.string.settings_profile_rename)) }
                     if (profile.id != DEFAULT_PROFILE_ID) {
                         TextButton(
                             onClick = { onArchiveProfile(profile) },
-                            modifier = Modifier.semantics { contentDescription = "Archive ${profile.name}" },
-                        ) { Text("Archive", color = TaskRxColors.Error) }
+                            modifier = Modifier.semantics { contentDescription = archiveCd },
+                        ) { Text(stringResource(R.string.settings_profile_archive), color = TaskRxColors.Error) }
                     }
                 }
             }
@@ -214,25 +229,22 @@ fun SettingsContent(
                 onValueChange = onNewProfileName,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 singleLine = true,
-                placeholder = { Text("e.g. Mom") },
+                placeholder = { Text(stringResource(R.string.settings_profile_name_placeholder)) },
             )
             PrimaryButton(
-                "Add profile",
+                stringResource(R.string.settings_profile_add),
                 onSaveNewProfile,
                 Modifier.padding(top = 12.dp),
                 enabled = newProfileName.trim().isNotEmpty(),
             )
-            TextButton(onClick = onCancelAddProfile, modifier = Modifier.padding(top = 4.dp)) { Text("Cancel") }
+            TextButton(onClick = onCancelAddProfile, modifier = Modifier.padding(top = 4.dp)) { Text(stringResource(R.string.settings_cancel)) }
         } else {
-            TextButton(onClick = onStartAddProfile, Modifier.padding(top = 8.dp)) { Text("+ Add profile") }
+            TextButton(onClick = onStartAddProfile, Modifier.padding(top = 8.dp)) { Text(stringResource(R.string.settings_profile_add_button)) }
         }
 
         if (syncConfigured || recoveryKey != null) {
-            FieldLabel("Sync & Encryption", Modifier.padding(top = 32.dp))
-            HintText(
-                "Your reminders, doses, and notices are encrypted with this recovery key before syncing. " +
-                    "Keep it somewhere safe to pair another device.",
-            )
+            FieldLabel(stringResource(R.string.settings_sync_section), Modifier.padding(top = 32.dp))
+            HintText(stringResource(R.string.settings_sync_hint))
             if (recoveryKey != null) {
                 Text(
                     recoveryKey,
@@ -246,7 +258,7 @@ fun SettingsContent(
                         onRecoveryKeyCopied()
                     },
                 ) {
-                    Text("Copy recovery key")
+                    Text(stringResource(R.string.settings_copy_recovery_key))
                 }
             }
             if (importingKey) {
@@ -256,45 +268,48 @@ fun SettingsContent(
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     enabled = !importBusy,
                     singleLine = true,
-                    label = { Text("Recovery key") },
-                    placeholder = { Text("TRXK-...") },
+                    label = { Text(stringResource(R.string.settings_recovery_key_label)) },
+                    placeholder = { Text(stringResource(R.string.settings_recovery_key_placeholder)) },
                 )
                 importKeyError?.let { ErrorText(it) }
                 PrimaryButton(
-                    "Import & resync",
+                    stringResource(R.string.settings_import_resync),
                     onSubmitImportKey,
                     Modifier.padding(top = 12.dp),
                     enabled = importKeyInput.trim().isNotEmpty(),
                     busy = importBusy,
                 )
-                TextButton(onClick = onCancelImportKey, enabled = !importBusy) { Text("Cancel") }
+                TextButton(onClick = onCancelImportKey, enabled = !importBusy) { Text(stringResource(R.string.settings_cancel)) }
             } else {
-                TextButton(onClick = onStartImportKey) { Text("Import recovery key") }
+                TextButton(onClick = onStartImportKey) { Text(stringResource(R.string.settings_import_recovery_key)) }
             }
         }
 
-        FieldLabel("Watched senders and apps", Modifier.padding(top = 32.dp))
-        HintText("Only notices from these are kept. Watching one moves nothing: a reminder's own “Notices about this” decides what may be proposed.")
-        watchedError?.let { ErrorText("Couldn't load them: $it") }
+        FieldLabel(stringResource(R.string.settings_watched_section), Modifier.padding(top = 32.dp))
+        HintText(stringResource(R.string.settings_watched_hint))
+        watchedError?.let { ErrorText(stringResource(R.string.settings_watched_error, it)) }
         if (watchedLoading) {
-            Text("Loading…", Modifier.padding(top = 8.dp), color = TaskRxColors.Secondary)
+            Text(stringResource(R.string.settings_watched_loading), Modifier.padding(top = 8.dp), color = TaskRxColors.Secondary)
         }
         for (source in watchedSources) {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(source.label, fontWeight = FontWeight.SemiBold)
                     Text(
-                        if (source.kind == SourceKind.Email) source.value else "App · ${source.value}",
+                        if (source.kind == SourceKind.Email) source.value else stringResource(R.string.settings_watched_app_value, source.value),
                         color = TaskRxColors.Secondary,
                     )
                 }
-                TextButton(onClick = { onRemoveSource(source) }) { Text("Remove", color = TaskRxColors.Error) }
+                TextButton(onClick = { onRemoveSource(source) }) { Text(stringResource(R.string.settings_remove), color = TaskRxColors.Error) }
             }
         }
         if (adding) {
-            FieldLabel("What to watch")
+            FieldLabel(stringResource(R.string.settings_what_to_watch))
             ChoiceRow(
-                listOf(SourceKind.Email to "Email sender", SourceKind.App to "App"),
+                listOf(
+                    SourceKind.Email to stringResource(R.string.settings_source_kind_email),
+                    SourceKind.App to stringResource(R.string.settings_source_kind_app),
+                ),
                 newKind,
                 onNewKind,
             )
@@ -303,43 +318,51 @@ fun SettingsContent(
                 onValueChange = onNewValue,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 singleLine = true,
-                placeholder = { Text(if (newKind == SourceKind.Email) "waste@city.example" else "com.example.app") },
+                placeholder = {
+                    Text(
+                        stringResource(
+                            if (newKind == SourceKind.Email) R.string.settings_source_email_placeholder else R.string.settings_source_app_placeholder,
+                        ),
+                    )
+                },
             )
             OutlinedTextField(
                 value = newLabel,
                 onValueChange = onNewLabel,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 singleLine = true,
-                placeholder = { Text("A name you'll recognise") },
+                placeholder = { Text(stringResource(R.string.settings_source_label_placeholder)) },
             )
-            PrimaryButton("Watch it", onSaveSource, Modifier.padding(top = 16.dp), enabled = canSaveSource)
-            TextButton(onClick = onCancelAdd, modifier = Modifier.padding(top = 8.dp)) { Text("Cancel") }
+            PrimaryButton(stringResource(R.string.settings_watch_it), onSaveSource, Modifier.padding(top = 16.dp), enabled = canSaveSource)
+            TextButton(onClick = onCancelAdd, modifier = Modifier.padding(top = 8.dp)) { Text(stringResource(R.string.settings_cancel)) }
         } else {
-            TextButton(onClick = onStartAdd, Modifier.padding(top = 8.dp)) { Text("+ Add a sender or app") }
+            TextButton(onClick = onStartAdd, Modifier.padding(top = 8.dp)) { Text(stringResource(R.string.settings_add_source_button)) }
         }
 
-        FieldLabel("Notifications", Modifier.padding(top = 32.dp))
-        HintText(
-            "With notification access, TaskRx sees every notification and keeps a package name from each. " +
-                "It reads the text only of an app you watch below.",
-        )
+        FieldLabel(stringResource(R.string.settings_notifications_section), Modifier.padding(top = 32.dp))
+        HintText(stringResource(R.string.settings_notifications_hint))
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(if (listenerAllowed) "On" else "Off", fontWeight = FontWeight.SemiBold)
                 Text(
-                    if (listenerAllowed) "TaskRx can read app notifications." else "TaskRx cannot read app notifications yet.",
+                    stringResource(if (listenerAllowed) R.string.settings_listener_on else R.string.settings_listener_off),
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    stringResource(if (listenerAllowed) R.string.settings_listener_on_hint else R.string.settings_listener_off_hint),
                     color = TaskRxColors.Secondary,
                 )
             }
-            TextButton(onClick = onOpenListenerSettings) { Text(if (listenerAllowed) "Change" else "Turn on") }
+            TextButton(onClick = onOpenListenerSettings) {
+                Text(stringResource(if (listenerAllowed) R.string.settings_listener_change else R.string.settings_listener_turn_on))
+            }
         }
         if (seenApps.isNotEmpty()) {
-            FieldLabel("Apps seen recently", Modifier.padding(top = 16.dp))
-            HintText("Approve one to keep its notices. Until you do, TaskRx has kept only the package name.")
+            FieldLabel(stringResource(R.string.settings_seen_apps_section), Modifier.padding(top = 16.dp))
+            HintText(stringResource(R.string.settings_seen_apps_hint))
             for (app in seenApps) {
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(app, Modifier.weight(1f))
-                    TextButton(onClick = { onApproveSeenApp(app) }) { Text("Watch") }
+                    TextButton(onClick = { onApproveSeenApp(app) }) { Text(stringResource(R.string.settings_seen_apps_watch)) }
                 }
             }
         }

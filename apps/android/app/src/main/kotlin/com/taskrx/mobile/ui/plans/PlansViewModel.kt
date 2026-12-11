@@ -10,6 +10,7 @@ import com.taskrx.core.domain.Reminder
 import com.taskrx.core.plan.PlanProposal
 import com.taskrx.core.plan.planProposals
 import com.taskrx.mobile.AppContainer
+import com.taskrx.mobile.R
 import com.taskrx.mobile.data.InstanceFilter
 import com.taskrx.mobile.ui.components.ToastKind
 import com.taskrx.mobile.ui.components.ToastRequest
@@ -164,7 +165,13 @@ class PlansViewModel(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            mutable.update { it.copy(loading = false, refreshing = false, error = e.message ?: "Failed to load plans") }
+            mutable.update {
+                it.copy(
+                    loading = false,
+                    refreshing = false,
+                    error = e.message ?: app.appContext.getString(R.string.plans_error_load_failed),
+                )
+            }
         }
     }
 
@@ -261,13 +268,13 @@ class PlansViewModel(
                         id = ed.editingPlanId,
                     )
                 mutable.update { it.copy(busy = false, editor = null) }
-                app.toaster.show(ToastRequest("Plan saved — review proposals before applying", ToastKind.Info))
+                app.toaster.show(ToastRequest(app.appContext.getString(R.string.plans_toast_saved), ToastKind.Info))
                 load()
                 openReviewLocked(saved)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                mutable.update { it.copy(busy = false, error = e.message ?: "Couldn't save plan") }
+                mutable.update { it.copy(busy = false, error = e.message ?: app.appContext.getString(R.string.plans_error_save_failed)) }
             }
         }
 
@@ -297,7 +304,7 @@ class PlansViewModel(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            mutable.update { it.copy(error = e.message ?: "Couldn't preview proposals") }
+            mutable.update { it.copy(error = e.message ?: app.appContext.getString(R.string.plans_error_preview_failed)) }
         }
     }
 
@@ -330,7 +337,7 @@ class PlansViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                mutable.update { it.copy(error = e.message ?: "Couldn't compute shifted proposals") }
+                mutable.update { it.copy(error = e.message ?: app.appContext.getString(R.string.plans_error_shift_failed)) }
             }
         }
 
@@ -368,15 +375,20 @@ class PlansViewModel(
                     app.notifications.rescheduleAfterWrite(userId)
                 }
                 val message =
-                    if (selected.isEmpty()) "Anchor updated (no reminder changes applied)"
-                    else "Applied ${selected.size} ${if (selected.size == 1) "proposal" else "proposals"}"
+                    if (selected.isEmpty()) {
+                        app.appContext.getString(R.string.plans_toast_anchor_updated)
+                    } else if (selected.size == 1) {
+                        app.appContext.getString(R.string.plans_toast_applied_one, selected.size)
+                    } else {
+                        app.appContext.getString(R.string.plans_toast_applied_other, selected.size)
+                    }
                 app.toaster.show(ToastRequest(message, ToastKind.Success))
                 mutable.update { it.copy(busy = false, review = null) }
                 load()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                mutable.update { it.copy(busy = false, error = e.message ?: "Couldn't apply proposals") }
+                mutable.update { it.copy(busy = false, error = e.message ?: app.appContext.getString(R.string.plans_error_apply_failed)) }
             }
         }
 
@@ -384,12 +396,12 @@ class PlansViewModel(
         viewModelScope.launch {
             try {
                 app.plans.delete(planId)
-                app.toaster.show(ToastRequest("Plan removed", ToastKind.Success))
+                app.toaster.show(ToastRequest(app.appContext.getString(R.string.plans_toast_removed), ToastKind.Success))
                 load()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                app.toaster.show(ToastRequest("Couldn't remove plan", ToastKind.Error))
+                app.toaster.show(ToastRequest(app.appContext.getString(R.string.plans_toast_remove_failed), ToastKind.Error))
             }
         }
 

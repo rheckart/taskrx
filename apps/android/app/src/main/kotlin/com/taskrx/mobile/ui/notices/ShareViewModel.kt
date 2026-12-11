@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.taskrx.core.domain.SourceKind
 import com.taskrx.core.notices.readSharedMoment
 import com.taskrx.mobile.AppContainer
+import com.taskrx.mobile.R
 import com.taskrx.mobile.data.CreateNoticeInput
 import com.taskrx.mobile.ui.components.ToastKind
 import com.taskrx.mobile.ui.components.ToastRequest
@@ -83,14 +84,19 @@ class ShareViewModel(
                         receivedAt = app.clock(),
                     ),
                 )
-                toast(ToastRequest("Saved to Notices", ToastKind.Success))
+                toast(ToastRequest(app.appContext.getString(R.string.notices_share_toast_saved), ToastKind.Success))
                 mutable.update { it.copy(saving = false, saved = true) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 log("saving a shared notice failed", e)
-                mutable.update { it.copy(saving = false, error = e.message ?: "Save failed") }
-                toast(ToastRequest("Couldn't save that", ToastKind.Error))
+                mutable.update {
+                    it.copy(
+                        saving = false,
+                        error = e.message ?: app.appContext.getString(R.string.notices_share_error_save_failed),
+                    )
+                }
+                toast(ToastRequest(app.appContext.getString(R.string.notices_share_toast_save_failed), ToastKind.Error))
             }
         }
 }

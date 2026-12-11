@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.taskrx.core.sync.SyncBadge
 import com.taskrx.mobile.AppContainer
+import com.taskrx.mobile.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,7 +64,7 @@ class SyncProblemsViewModel(private val app: AppContainer) : ViewModel() {
                 throw e
             } catch (e: Exception) {
                 mutable.update {
-                    it.copy(lastError = e.message ?: "Unknown error", loading = false)
+                    it.copy(lastError = e.message ?: app.appContext.getString(R.string.sync_error_unknown), loading = false)
                 }
             }
         }
@@ -88,7 +89,7 @@ class SyncProblemsViewModel(private val app: AppContainer) : ViewModel() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                mutable.update { it.copy(lastError = e.message ?: "Sync failed") }
+                mutable.update { it.copy(lastError = e.message ?: app.appContext.getString(R.string.sync_error_sync_failed)) }
             } finally {
                 mutable.update { it.copy(syncing = false) }
             }
