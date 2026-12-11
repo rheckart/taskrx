@@ -13,6 +13,8 @@ package com.taskrx.core.domain
  * identifiers and instants.
  */
 
+import com.taskrx.core.internal.toFfi
+import uniffi.taskrx_core.isAppointment as ffiIsAppointment
 import uniffi.taskrx_core.normalizeProfileId as ffiNormalizeProfileId
 
 /** Anything with a last-write timestamp; what the sync conflict rules read. */
@@ -28,7 +30,13 @@ interface StatusTracked : Timestamped {
 const val DEFAULT_PROFILE_ID: String = "self"
 const val DEFAULT_PROFILE_NAME: String = "Me"
 
+/** Canonical tag marking a Task [Reminder] as an appointment (strictly no third Kind, ADR 0001). */
+const val APPOINTMENT_TAG: String = "appointment"
+
 fun normalizeProfileId(raw: String?): String = ffiNormalizeProfileId(raw)
+
+/** Returns true if [reminder] is a Task carrying the [APPOINTMENT_TAG] tag (never true for Medications). */
+fun isAppointment(reminder: Reminder): Boolean = ffiIsAppointment(reminder.toFfi())
 
 data class Profile(
     val id: String,

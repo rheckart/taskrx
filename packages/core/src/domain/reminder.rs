@@ -10,6 +10,19 @@ use super::schedule::ScheduleTimes;
 pub const DEFAULT_PROFILE_ID: &str = "self";
 pub const DEFAULT_PROFILE_NAME: &str = "Me";
 
+/// Canonical tag marking a Task [`Reminder`] as an appointment (strictly no third `Kind`, ADR 0001).
+pub const APPOINTMENT_TAG: &str = "appointment";
+
+/// Returns `true` if `reminder` is a [`ReminderKind::Task`] carrying the [`APPOINTMENT_TAG`] tag
+/// (trimmed, ASCII case-insensitive). Medications always return `false` per ADR 0001.
+pub fn is_appointment(reminder: &Reminder) -> bool {
+    reminder.kind == ReminderKind::Task
+        && reminder
+            .tags
+            .iter()
+            .any(|tag| tag.trim().eq_ignore_ascii_case(APPOINTMENT_TAG))
+}
+
 pub fn default_profile_id() -> String {
     DEFAULT_PROFILE_ID.to_string()
 }

@@ -1,5 +1,9 @@
 package com.taskrx.core.internal
 
+import com.taskrx.core.barcode.NdcBarcodeFormat
+import com.taskrx.core.barcode.NdcErrorKind
+import com.taskrx.core.barcode.NdcNormalization
+import com.taskrx.core.barcode.NdcParseResult
 import com.taskrx.core.notices.DEFAULT_NOTICE_TIME
 import com.taskrx.core.notices.Proposal
 import com.taskrx.core.notices.ProposalRefusal
@@ -7,7 +11,10 @@ import com.taskrx.core.notices.UnreadReason
 import com.taskrx.core.notifications.ArmedNotification
 import com.taskrx.core.notifications.ChannelImportance
 import com.taskrx.core.notifications.Mechanism
+import com.taskrx.core.notifications.NagPolicy
+import com.taskrx.core.notifications.NagSlot
 import com.taskrx.core.notifications.NotificationSpec
+import com.taskrx.core.notifications.ParsedNagId
 import com.taskrx.core.notifications.PermissionGap
 import com.taskrx.core.notifications.PermissionGateInput
 import com.taskrx.core.notifications.PermissionRemedy
@@ -27,6 +34,8 @@ import com.taskrx.core.refill.SupplyNeed
 import com.taskrx.core.schedule.ScheduledOccurrence
 import com.taskrx.core.spacing.SpacingStatus
 import com.taskrx.core.spacing.SpacingWait
+import com.taskrx.core.template.Template
+import com.taskrx.core.template.TemplateDraft
 import com.taskrx.core.timeline.TimelineRow
 import java.time.LocalDate
 import java.time.LocalTime
@@ -37,7 +46,14 @@ import uniffi.taskrx_core.FfiLocalTime
 import uniffi.taskrx_core.FfiProposal
 import uniffi.taskrx_core.FfiProposalRefusal
 import uniffi.taskrx_core.Mechanism as FfiMechanism
+import uniffi.taskrx_core.NagPolicy as FfiNagPolicy
+import uniffi.taskrx_core.NagSlot as FfiNagSlot
+import uniffi.taskrx_core.NdcBarcodeFormat as FfiNdcBarcodeFormat
+import uniffi.taskrx_core.NdcErrorKind as FfiNdcErrorKind
+import uniffi.taskrx_core.NdcNormalization as FfiNdcNormalization
+import uniffi.taskrx_core.NdcParseResult as FfiNdcParseResult
 import uniffi.taskrx_core.NotificationSpec as FfiNotificationSpec
+import uniffi.taskrx_core.ParsedNagId as FfiParsedNagId
 import uniffi.taskrx_core.PermissionGap as FfiPermissionGap
 import uniffi.taskrx_core.PermissionGateInput as FfiPermissionGateInput
 import uniffi.taskrx_core.PermissionRemedy as FfiPermissionRemedy
@@ -57,6 +73,8 @@ import uniffi.taskrx_core.SpacingWait as FfiSpacingWait
 import uniffi.taskrx_core.SupplyNeed as FfiSupplyNeed
 import uniffi.taskrx_core.TapOutcome as FfiTapOutcome
 import uniffi.taskrx_core.TapTarget as FfiTapTarget
+import uniffi.taskrx_core.Template as FfiTemplate
+import uniffi.taskrx_core.TemplateDraft as FfiTemplateDraft
 import uniffi.taskrx_core.Tier as FfiTier
 import uniffi.taskrx_core.TimelineRow as FfiTimelineRow
 import uniffi.taskrx_core.UnreadReason as FfiUnreadReason
@@ -435,4 +453,120 @@ internal fun FfiPlanProposal.toDomain(): PlanProposal =
         proposedDate = proposedDate,
         change = change?.toDomain(),
         refusal = refusal?.toDomain(),
+    )
+
+internal fun NagPolicy.toFfi(): FfiNagPolicy =
+    FfiNagPolicy(
+        offsetsMinutes = offsetsMinutes,
+        maxNags = maxNags,
+        gracePeriodMs = gracePeriodMs,
+    )
+
+internal fun FfiNagPolicy.toDomain(): NagPolicy =
+    NagPolicy(
+        offsetsMinutes = offsetsMinutes,
+        maxNags = maxNags,
+        gracePeriodMs = gracePeriodMs,
+    )
+
+internal fun FfiParsedNagId.toDomain(): ParsedNagId =
+    ParsedNagId(
+        reminderId = reminderId,
+        scheduledTime = scheduledTime,
+        index = index,
+    )
+
+internal fun FfiNagSlot.toDomain(): NagSlot =
+    NagSlot(
+        index = index,
+        total = total,
+        fireAt = fireAt,
+    )
+
+internal fun FfiNdcBarcodeFormat.toDomain(): NdcBarcodeFormat =
+    when (this) {
+        FfiNdcBarcodeFormat.NDC11 -> NdcBarcodeFormat.Ndc11
+        FfiNdcBarcodeFormat.NDC11_HYPHENATED -> NdcBarcodeFormat.Ndc11Hyphenated
+        FfiNdcBarcodeFormat.NDC10_HYPHENATED442 -> NdcBarcodeFormat.Ndc10Hyphenated442
+        FfiNdcBarcodeFormat.NDC10_HYPHENATED532 -> NdcBarcodeFormat.Ndc10Hyphenated532
+        FfiNdcBarcodeFormat.NDC10_HYPHENATED541 -> NdcBarcodeFormat.Ndc10Hyphenated541
+        FfiNdcBarcodeFormat.NDC10_RAW -> NdcBarcodeFormat.Ndc10Raw
+        FfiNdcBarcodeFormat.UPC_A -> NdcBarcodeFormat.UpcA
+        FfiNdcBarcodeFormat.EAN13 -> NdcBarcodeFormat.Ean13
+        FfiNdcBarcodeFormat.GTIN14 -> NdcBarcodeFormat.Gtin14
+        FfiNdcBarcodeFormat.GS1_DATA_MATRIX -> NdcBarcodeFormat.Gs1DataMatrix
+    }
+
+internal fun FfiNdcErrorKind.toDomain(): NdcErrorKind =
+    when (this) {
+        FfiNdcErrorKind.EMPTY -> NdcErrorKind.Empty
+        FfiNdcErrorKind.INVALID_FORMAT -> NdcErrorKind.InvalidFormat
+        FfiNdcErrorKind.INVALID_CHECK_DIGIT -> NdcErrorKind.InvalidCheckDigit
+        FfiNdcErrorKind.NOT_US_NDC_PREFIX -> NdcErrorKind.NotUsNdcPrefix
+    }
+
+internal fun FfiNdcNormalization.toDomain(): NdcNormalization =
+    NdcNormalization(
+        format = format.toDomain(),
+        canonicalNdc11 = canonicalNdc11,
+        candidatesNdc11 = candidatesNdc11,
+        formattedCandidates = formattedCandidates,
+        rawNdc10 = rawNdc10,
+    )
+
+internal fun FfiNdcParseResult.toDomain(): NdcParseResult =
+    when (this) {
+        is FfiNdcParseResult.Valid -> NdcParseResult.Valid(normalization.toDomain())
+        is FfiNdcParseResult.Invalid -> NdcParseResult.Invalid(kind.toDomain(), reason)
+    }
+
+internal fun Template.toFfi(): FfiTemplate =
+    FfiTemplate(
+        id = id,
+        userId = userId,
+        name = name,
+        kind = kind.toFfi(),
+        dosage = dosage,
+        instructions = instructions,
+        schedule = schedule.toFfi(),
+        timezonePolicy = timezonePolicy.toFfi(),
+        tags = tags,
+        pillsPerDose = pillsPerDose,
+        refillReminderDays = refillReminderDays,
+        rxcui = rxcui,
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+    )
+
+internal fun FfiTemplate.toDomain(): Template =
+    Template(
+        id = id,
+        userId = userId,
+        name = name,
+        kind = kind.toDomain(),
+        dosage = dosage,
+        instructions = instructions,
+        schedule = schedule.toDomain(),
+        timezonePolicy = timezonePolicy.toDomain(),
+        tags = tags,
+        pillsPerDose = pillsPerDose,
+        refillReminderDays = refillReminderDays,
+        rxcui = rxcui,
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+    )
+
+internal fun FfiTemplateDraft.toDomain(): TemplateDraft =
+    TemplateDraft(
+        name = name,
+        kind = kind.toDomain(),
+        priority = priority.toDomain(),
+        dosage = dosage,
+        instructions = instructions,
+        schedule = schedule.toDomain(),
+        timezonePolicy = timezonePolicy.toDomain(),
+        tags = tags,
+        pillsPerDose = pillsPerDose,
+        refillReminderDays = refillReminderDays,
+        rxcui = rxcui,
     )

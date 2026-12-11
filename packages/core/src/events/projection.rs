@@ -10,6 +10,7 @@ use crate::domain::{
 };
 use crate::refill::DEFAULT_PILLS_PER_DOSE;
 use crate::refill::supply::clean_non_negative_supply;
+use crate::template::Template;
 
 use super::hlc::Hlc;
 use super::model::{DomainEvent, PatchField, ReminderEventPatch};
@@ -491,6 +492,62 @@ impl PlanAcc {
     }
 }
 
+#[derive(Debug, Clone)]
+struct TemplateFields {
+    user_id: String,
+    name: String,
+    kind: ReminderKind,
+    dosage: Option<String>,
+    instructions: Option<String>,
+    schedule: ScheduleTimes,
+    timezone_policy: TimezonePolicy,
+    tags: Vec<String>,
+    pills_per_dose: Option<f64>,
+    refill_reminder_days: Option<i32>,
+    rxcui: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct TemplateAcc {
+    upserted: Option<LwwReg<TemplateFields>>,
+    deleted_key: Option<EventKey>,
+    min_created_at: Option<i64>,
+    max_updated_at: Option<i64>,
+}
+
+impl TemplateAcc {
+    fn project(
+        &self,
+        template_id: &str,
+        user_remap: &HashMap<String, String>,
+    ) -> Option<Template> {
+        let reg = self.upserted.as_ref()?;
+        if let Some(del_key) = &self.deleted_key
+            && del_key > &reg.key
+        {
+            return None;
+        }
+        let created_at = self.min_created_at?;
+        let updated_at = self.max_updated_at.unwrap_or(created_at);
+        Some(Template {
+            id: template_id.to_string(),
+            user_id: resolve_user_id(&reg.value.user_id, user_remap),
+            name: reg.value.name.clone(),
+            kind: reg.value.kind,
+            dosage: reg.value.dosage.clone(),
+            instructions: reg.value.instructions.clone(),
+            schedule: reg.value.schedule.clone(),
+            timezone_policy: reg.value.timezone_policy.clone(),
+            tags: reg.value.tags.clone(),
+            pills_per_dose: reg.value.pills_per_dose,
+            refill_reminder_days: reg.value.refill_reminder_days,
+            rxcui: reg.value.rxcui.clone(),
+            created_at,
+            updated_at,
+        })
+    }
+}
+
 /// Deterministic CRDT projection state over all ingested events.
 #[derive(Debug, Clone, Default)]
 pub struct ProjectionState {
@@ -502,6 +559,7 @@ pub struct ProjectionState {
     profiles: HashMap<String, ProfileAcc>,
     spacing_rules: HashMap<String, SpacingRuleAcc>,
     plans: HashMap<String, PlanAcc>,
+    templates: HashMap<String, TemplateAcc>,
     user_adoptions: BTreeMap<EventKey, (String, String)>,
     user_remap: HashMap<String, String>,
     projected_instances: HashMap<String, ProjectedInstance>,
@@ -914,6 +972,63 @@ impl ProjectionState {
                 deleted_at,
             } => {
                 let acc = self.plans.entry(plan_id).or_default();
+                match &acc.deleted_key {
+                    Some(prev) if prev >= &key => {}
+                    _ => acc.deleted_key = Some(key),
+                }
+                acc.max_updated_at = Some(match acc.max_updated_at {
+                    Some(prev) => prev.max(deleted_at),
+                    None => deleted_at,
+                });
+            }
+            DomainEvent::TemplateUpserted {
+                template_id,
+                user_id,
+                name,
+                kind,
+                dosage,
+                instructions,
+                schedule,
+                timezone_policy,
+                tags,
+                pills_per_dose,
+                refill_reminder_days,
+                rxcui,
+                created_at,
+                updated_at,
+            } => {
+                let acc = self.templates.entry(template_id).or_default();
+                lww_set(
+                    &mut acc.upserted,
+                    &key,
+                    TemplateFields {
+                        user_id,
+                        name,
+                        kind,
+                        dosage,
+                        instructions,
+                        schedule,
+                        timezone_policy,
+                        tags,
+                        pills_per_dose,
+                        refill_reminder_days,
+                        rxcui,
+                    },
+                );
+                acc.min_created_at = Some(match acc.min_created_at {
+                    Some(prev) => prev.min(created_at),
+                    None => created_at,
+                });
+                acc.max_updated_at = Some(match acc.max_updated_at {
+                    Some(prev) => prev.max(updated_at),
+                    None => updated_at,
+                });
+            }
+            DomainEvent::TemplateDeleted {
+                template_id,
+                deleted_at,
+            } => {
+                let acc = self.templates.entry(template_id).or_default();
                 match &acc.deleted_key {
                     Some(prev) if prev >= &key => {}
                     _ => acc.deleted_key = Some(key),
@@ -1448,6 +1563,29 @@ impl ProjectionState {
 
     pub fn get_plan(&self, id: &str) -> Option<Plan> {
         self.plans
+            .get(id)
+            .and_then(|acc| acc.project(id, &self.user_remap))
+    }
+
+    pub fn list_templates(&self, user_id: &str, kind: Option<ReminderKind>) -> Vec<Template> {
+        let mut out: Vec<Template> = self
+            .templates
+            .iter()
+            .filter_map(|(id, acc)| acc.project(id, &self.user_remap))
+            .filter(|t| t.user_id == user_id && kind.is_none_or(|k| t.kind == k))
+            .collect();
+        out.sort_by(|a, b| {
+            a.name
+                .to_lowercase()
+                .cmp(&b.name.to_lowercase())
+                .then_with(|| a.created_at.cmp(&b.created_at))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        out
+    }
+
+    pub fn get_template(&self, id: &str) -> Option<Template> {
+        self.templates
             .get(id)
             .and_then(|acc| acc.project(id, &self.user_remap))
     }

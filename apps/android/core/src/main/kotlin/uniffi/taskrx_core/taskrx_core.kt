@@ -1303,6 +1303,54 @@ internal open class UniffiVTableCallbackInterfaceFfiIdGenerator(
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 // For large crates we prevent `MethodTooLargeException` (see #2340)
 // N.B. the name of the extension is very misleading, since it is 
 // rather `InterfaceTooLargeException`, caused by too many methods 
@@ -1341,6 +1389,8 @@ fun uniffi_taskrx_core_checksum_func_android_alarm_setting(
 fun uniffi_taskrx_core_checksum_func_answer_route(
 ): Short
 fun uniffi_taskrx_core_checksum_func_answer_route_constant(
+): Short
+fun uniffi_taskrx_core_checksum_func_appointment_tag(
 ): Short
 fun uniffi_taskrx_core_checksum_func_as_needed_is_ready(
 ): Short
@@ -1406,6 +1456,8 @@ fun uniffi_taskrx_core_checksum_func_days_of_month_min(
 ): Short
 fun uniffi_taskrx_core_checksum_func_default_max_occurrences_per_reminder(
 ): Short
+fun uniffi_taskrx_core_checksum_func_default_nag_policy(
+): Short
 fun uniffi_taskrx_core_checksum_func_default_notice_hour(
 ): Short
 fun uniffi_taskrx_core_checksum_func_default_notice_minute(
@@ -1444,6 +1496,10 @@ fun uniffi_taskrx_core_checksum_func_enters_task_horizon(
 ): Short
 fun uniffi_taskrx_core_checksum_func_exact_alarm_min_sdk(
 ): Short
+fun uniffi_taskrx_core_checksum_func_expand_horizon_nags(
+): Short
+fun uniffi_taskrx_core_checksum_func_format_ndc11(
+): Short
 fun uniffi_taskrx_core_checksum_func_format_profile_title(
 ): Short
 fun uniffi_taskrx_core_checksum_func_generate_recovery_key(
@@ -1468,6 +1524,8 @@ fun uniffi_taskrx_core_checksum_func_instant_at_parts(
 ): Short
 fun uniffi_taskrx_core_checksum_func_is_answerable(
 ): Short
+fun uniffi_taskrx_core_checksum_func_is_appointment(
+): Short
 fun uniffi_taskrx_core_checksum_func_is_backlog(
 ): Short
 fun uniffi_taskrx_core_checksum_func_is_course_completed(
@@ -1479,6 +1537,10 @@ fun uniffi_taskrx_core_checksum_func_is_exact_alarm_granted(
 fun uniffi_taskrx_core_checksum_func_is_grammar_token(
 ): Short
 fun uniffi_taskrx_core_checksum_func_is_moment_answered(
+): Short
+fun uniffi_taskrx_core_checksum_func_is_nag_for_occurrence(
+): Short
+fun uniffi_taskrx_core_checksum_func_is_nag_notification_id(
 ): Short
 fun uniffi_taskrx_core_checksum_func_is_paused_at(
 ): Short
@@ -1536,6 +1598,16 @@ fun uniffi_taskrx_core_checksum_func_move_refusal_wire(
 ): Short
 fun uniffi_taskrx_core_checksum_func_move_refusal_with_grace(
 ): Short
+fun uniffi_taskrx_core_checksum_func_nag_id_prefix(
+): Short
+fun uniffi_taskrx_core_checksum_func_nag_notification_id(
+): Short
+fun uniffi_taskrx_core_checksum_func_nag_plan(
+): Short
+fun uniffi_taskrx_core_checksum_func_nag_plan_slots(
+): Short
+fun uniffi_taskrx_core_checksum_func_nag_spec(
+): Short
 fun uniffi_taskrx_core_checksum_func_needs_catch_up(
 ): Short
 fun uniffi_taskrx_core_checksum_func_next_occurrences(
@@ -1575,6 +1647,10 @@ fun uniffi_taskrx_core_checksum_func_occurrence_options_around(
 fun uniffi_taskrx_core_checksum_func_overrides_from_json(
 ): Short
 fun uniffi_taskrx_core_checksum_func_overrides_to_json(
+): Short
+fun uniffi_taskrx_core_checksum_func_parse_nag_notification_id(
+): Short
+fun uniffi_taskrx_core_checksum_func_parse_ndc_barcode(
 ): Short
 fun uniffi_taskrx_core_checksum_func_parse_notice_terms(
 ): Short
@@ -1746,6 +1822,12 @@ fun uniffi_taskrx_core_checksum_func_task_window(
 ): Short
 fun uniffi_taskrx_core_checksum_func_task_window_max_occurrences(
 ): Short
+fun uniffi_taskrx_core_checksum_func_template_from_reminder(
+): Short
+fun uniffi_taskrx_core_checksum_func_template_to_draft(
+): Short
+fun uniffi_taskrx_core_checksum_func_template_to_reminder_draft(
+): Short
 fun uniffi_taskrx_core_checksum_func_tier_for(
 ): Short
 fun uniffi_taskrx_core_checksum_func_tier_wire(
@@ -1770,7 +1852,13 @@ fun uniffi_taskrx_core_checksum_func_unprojectable_reason_wire(
 ): Short
 fun uniffi_taskrx_core_checksum_func_unread_reason_wire(
 ): Short
+fun uniffi_taskrx_core_checksum_func_validate_gs1_check_digit(
+): Short
 fun uniffi_taskrx_core_checksum_func_validate_recovery_key(
+): Short
+fun uniffi_taskrx_core_checksum_func_validate_template(
+): Short
+fun uniffi_taskrx_core_checksum_func_with_horizon_nags(
 ): Short
 fun uniffi_taskrx_core_checksum_func_with_kind(
 ): Short
@@ -1802,6 +1890,8 @@ fun uniffi_taskrx_core_checksum_method_ffieventstore_delete_plan(
 ): Short
 fun uniffi_taskrx_core_checksum_method_ffieventstore_delete_spacing_rule(
 ): Short
+fun uniffi_taskrx_core_checksum_method_ffieventstore_delete_template(
+): Short
 fun uniffi_taskrx_core_checksum_method_ffieventstore_delete_watch_source(
 ): Short
 fun uniffi_taskrx_core_checksum_method_ffieventstore_find_notice_by_external_id(
@@ -1819,6 +1909,8 @@ fun uniffi_taskrx_core_checksum_method_ffieventstore_get_reminder(
 fun uniffi_taskrx_core_checksum_method_ffieventstore_get_reminder_rxcui(
 ): Short
 fun uniffi_taskrx_core_checksum_method_ffieventstore_get_spacing_rule(
+): Short
+fun uniffi_taskrx_core_checksum_method_ffieventstore_get_template(
 ): Short
 fun uniffi_taskrx_core_checksum_method_ffieventstore_get_watch_source(
 ): Short
@@ -1843,6 +1935,8 @@ fun uniffi_taskrx_core_checksum_method_ffieventstore_list_reminders(
 fun uniffi_taskrx_core_checksum_method_ffieventstore_list_reminders_for_profile(
 ): Short
 fun uniffi_taskrx_core_checksum_method_ffieventstore_list_spacing_rules(
+): Short
+fun uniffi_taskrx_core_checksum_method_ffieventstore_list_templates(
 ): Short
 fun uniffi_taskrx_core_checksum_method_ffieventstore_list_watch_sources(
 ): Short
@@ -1877,6 +1971,8 @@ fun uniffi_taskrx_core_checksum_method_ffieventstore_upsert_plan(
 fun uniffi_taskrx_core_checksum_method_ffieventstore_upsert_profile(
 ): Short
 fun uniffi_taskrx_core_checksum_method_ffieventstore_upsert_spacing_rule(
+): Short
+fun uniffi_taskrx_core_checksum_method_ffieventstore_upsert_template(
 ): Short
 fun uniffi_taskrx_core_checksum_method_ffieventstore_upsert_watch_source(
 ): Short
@@ -1968,6 +2064,8 @@ fun uniffi_taskrx_core_fn_method_ffieventstore_delete_plan(`ptr`: Pointer,`planI
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_method_ffieventstore_delete_spacing_rule(`ptr`: Pointer,`ruleId`: RustBuffer.ByValue,`deletedAt`: Long,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_taskrx_core_fn_method_ffieventstore_delete_template(`ptr`: Pointer,`templateId`: RustBuffer.ByValue,`deletedAt`: Long,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_method_ffieventstore_delete_watch_source(`ptr`: Pointer,`sourceId`: RustBuffer.ByValue,`deletedAt`: Long,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_method_ffieventstore_find_notice_by_external_id(`ptr`: Pointer,`userId`: RustBuffer.ByValue,`externalId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1985,6 +2083,8 @@ fun uniffi_taskrx_core_fn_method_ffieventstore_get_reminder(`ptr`: Pointer,`id`:
 fun uniffi_taskrx_core_fn_method_ffieventstore_get_reminder_rxcui(`ptr`: Pointer,`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_method_ffieventstore_get_spacing_rule(`ptr`: Pointer,`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_taskrx_core_fn_method_ffieventstore_get_template(`ptr`: Pointer,`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_method_ffieventstore_get_watch_source(`ptr`: Pointer,`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -2009,6 +2109,8 @@ fun uniffi_taskrx_core_fn_method_ffieventstore_list_reminders(`ptr`: Pointer,`us
 fun uniffi_taskrx_core_fn_method_ffieventstore_list_reminders_for_profile(`ptr`: Pointer,`userId`: RustBuffer.ByValue,`profileId`: RustBuffer.ByValue,`kind`: RustBuffer.ByValue,`includeInactive`: Byte,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_method_ffieventstore_list_spacing_rules(`ptr`: Pointer,`userId`: RustBuffer.ByValue,`profileId`: RustBuffer.ByValue,`includeInactive`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_taskrx_core_fn_method_ffieventstore_list_templates(`ptr`: Pointer,`userId`: RustBuffer.ByValue,`kind`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_method_ffieventstore_list_watch_sources(`ptr`: Pointer,`userId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -2044,6 +2146,8 @@ fun uniffi_taskrx_core_fn_method_ffieventstore_upsert_profile(`ptr`: Pointer,`pr
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_method_ffieventstore_upsert_spacing_rule(`ptr`: Pointer,`rule`: RustBuffer.ByValue,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_taskrx_core_fn_method_ffieventstore_upsert_template(`ptr`: Pointer,`template`: RustBuffer.ByValue,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_method_ffieventstore_upsert_watch_source(`ptr`: Pointer,`source`: RustBuffer.ByValue,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_method_ffieventstore_watched_emails(`ptr`: Pointer,`userId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -2073,6 +2177,8 @@ fun uniffi_taskrx_core_fn_func_android_alarm_setting(`sdkInt`: Int,`canScheduleE
 fun uniffi_taskrx_core_fn_func_answer_route(`target`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_answer_route_constant(uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_taskrx_core_fn_func_appointment_tag(uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_as_needed_is_ready(`status`: RustBuffer.ByValue,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
@@ -2138,6 +2244,8 @@ fun uniffi_taskrx_core_fn_func_days_of_month_min(uniffi_out_err: UniffiRustCallS
 ): Int
 fun uniffi_taskrx_core_fn_func_default_max_occurrences_per_reminder(uniffi_out_err: UniffiRustCallStatus, 
 ): Long
+fun uniffi_taskrx_core_fn_func_default_nag_policy(uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_default_notice_hour(uniffi_out_err: UniffiRustCallStatus, 
 ): Int
 fun uniffi_taskrx_core_fn_func_default_notice_minute(uniffi_out_err: UniffiRustCallStatus, 
@@ -2176,6 +2284,10 @@ fun uniffi_taskrx_core_fn_func_enters_task_horizon(`reminder`: RustBuffer.ByValu
 ): Byte
 fun uniffi_taskrx_core_fn_func_exact_alarm_min_sdk(uniffi_out_err: UniffiRustCallStatus, 
 ): Int
+fun uniffi_taskrx_core_fn_func_expand_horizon_nags(`horizonSpecs`: RustBuffer.ByValue,`statuses`: RustBuffer.ByValue,`now`: Long,`policy`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_taskrx_core_fn_func_format_ndc11(`ndc11`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_format_profile_title(`title`: RustBuffer.ByValue,`profileName`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_generate_recovery_key(uniffi_out_err: UniffiRustCallStatus, 
@@ -2200,6 +2312,8 @@ fun uniffi_taskrx_core_fn_func_instant_at_parts(`date`: RustBuffer.ByValue,`hour
 ): Long
 fun uniffi_taskrx_core_fn_func_is_answerable(`status`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
+fun uniffi_taskrx_core_fn_func_is_appointment(`reminder`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Byte
 fun uniffi_taskrx_core_fn_func_is_backlog(`reminder`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
 fun uniffi_taskrx_core_fn_func_is_course_completed(`reminder`: RustBuffer.ByValue,`now`: Long,`zoneId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -2211,6 +2325,10 @@ fun uniffi_taskrx_core_fn_func_is_exact_alarm_granted(`alarm`: RustBuffer.ByValu
 fun uniffi_taskrx_core_fn_func_is_grammar_token(`token`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
 fun uniffi_taskrx_core_fn_func_is_moment_answered(`statuses`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Byte
+fun uniffi_taskrx_core_fn_func_is_nag_for_occurrence(`id`: RustBuffer.ByValue,`reminderId`: RustBuffer.ByValue,`scheduledTime`: Long,uniffi_out_err: UniffiRustCallStatus, 
+): Byte
+fun uniffi_taskrx_core_fn_func_is_nag_notification_id(`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
 fun uniffi_taskrx_core_fn_func_is_paused_at(`windows`: RustBuffer.ByValue,`instant`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
@@ -2268,6 +2386,16 @@ fun uniffi_taskrx_core_fn_func_move_refusal_wire(`refusal`: RustBuffer.ByValue,u
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_move_refusal_with_grace(`reminder`: RustBuffer.ByValue,`from`: Long,`to`: Long,`now`: Long,`instances`: RustBuffer.ByValue,`gracePeriodMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_taskrx_core_fn_func_nag_id_prefix(uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_taskrx_core_fn_func_nag_notification_id(`reminderId`: RustBuffer.ByValue,`scheduledTime`: Long,`index`: Int,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_taskrx_core_fn_func_nag_plan(`occurrence`: RustBuffer.ByValue,`status`: RustBuffer.ByValue,`tier`: RustBuffer.ByValue,`now`: Long,`policy`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_taskrx_core_fn_func_nag_plan_slots(`occurrence`: RustBuffer.ByValue,`status`: RustBuffer.ByValue,`tier`: RustBuffer.ByValue,`now`: Long,`policy`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_taskrx_core_fn_func_nag_spec(`base`: RustBuffer.ByValue,`fireAt`: Long,`index`: Int,`total`: Int,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_needs_catch_up(`rows`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_next_occurrences(`reminder`: RustBuffer.ByValue,`fromMs`: Long,`count`: Long,`zoneId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -2307,6 +2435,10 @@ fun uniffi_taskrx_core_fn_func_occurrence_options_around(`reminder`: RustBuffer.
 fun uniffi_taskrx_core_fn_func_overrides_from_json(`json`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_overrides_to_json(`overrides`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_taskrx_core_fn_func_parse_nag_notification_id(`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_taskrx_core_fn_func_parse_ndc_barcode(`raw`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_parse_notice_terms(`text`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -2478,6 +2610,12 @@ fun uniffi_taskrx_core_fn_func_task_window(`now`: Long,`zoneId`: RustBuffer.ByVa
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_task_window_max_occurrences(uniffi_out_err: UniffiRustCallStatus, 
 ): Long
+fun uniffi_taskrx_core_fn_func_template_from_reminder(`reminder`: RustBuffer.ByValue,`id`: RustBuffer.ByValue,`rxcui`: RustBuffer.ByValue,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_taskrx_core_fn_func_template_to_draft(`template`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_taskrx_core_fn_func_template_to_reminder_draft(`template`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_tier_for(`kind`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_tier_wire(`tier`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -2502,8 +2640,14 @@ fun uniffi_taskrx_core_fn_func_unprojectable_reason_wire(`reason`: RustBuffer.By
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_unread_reason_wire(`reason`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_taskrx_core_fn_func_validate_gs1_check_digit(`digits`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Byte
 fun uniffi_taskrx_core_fn_func_validate_recovery_key(`recoveryKey`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
+fun uniffi_taskrx_core_fn_func_validate_template(`template`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+fun uniffi_taskrx_core_fn_func_with_horizon_nags(`horizonSpecs`: RustBuffer.ByValue,`statuses`: RustBuffer.ByValue,`now`: Long,`policy`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_with_kind(`draft`: RustBuffer.ByValue,`kind`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_taskrx_core_fn_func_with_name(`draft`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -2674,6 +2818,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_taskrx_core_checksum_func_answer_route_constant() != 35659.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_taskrx_core_checksum_func_appointment_tag() != 53376.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_taskrx_core_checksum_func_as_needed_is_ready() != 23309.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2770,6 +2917,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_taskrx_core_checksum_func_default_max_occurrences_per_reminder() != 61052.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_taskrx_core_checksum_func_default_nag_policy() != 32626.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_taskrx_core_checksum_func_default_notice_hour() != 12109.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2827,6 +2977,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_taskrx_core_checksum_func_exact_alarm_min_sdk() != 4456.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_taskrx_core_checksum_func_expand_horizon_nags() != 29890.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_taskrx_core_checksum_func_format_ndc11() != 49181.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_taskrx_core_checksum_func_format_profile_title() != 33849.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2863,6 +3019,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_taskrx_core_checksum_func_is_answerable() != 36587.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_taskrx_core_checksum_func_is_appointment() != 11671.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_taskrx_core_checksum_func_is_backlog() != 54517.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2879,6 +3038,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_func_is_moment_answered() != 58361.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_taskrx_core_checksum_func_is_nag_for_occurrence() != 33004.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_taskrx_core_checksum_func_is_nag_notification_id() != 39113.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_func_is_paused_at() != 37656.toShort()) {
@@ -2965,6 +3130,21 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_taskrx_core_checksum_func_move_refusal_with_grace() != 54224.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_taskrx_core_checksum_func_nag_id_prefix() != 3327.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_taskrx_core_checksum_func_nag_notification_id() != 10208.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_taskrx_core_checksum_func_nag_plan() != 61317.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_taskrx_core_checksum_func_nag_plan_slots() != 7362.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_taskrx_core_checksum_func_nag_spec() != 32550.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_taskrx_core_checksum_func_needs_catch_up() != 14475.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -3023,6 +3203,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_func_overrides_to_json() != 56406.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_taskrx_core_checksum_func_parse_nag_notification_id() != 1360.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_taskrx_core_checksum_func_parse_ndc_barcode() != 51214.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_func_parse_notice_terms() != 29565.toShort()) {
@@ -3280,6 +3466,15 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_taskrx_core_checksum_func_task_window_max_occurrences() != 38376.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_taskrx_core_checksum_func_template_from_reminder() != 54627.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_taskrx_core_checksum_func_template_to_draft() != 2697.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_taskrx_core_checksum_func_template_to_reminder_draft() != 3627.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_taskrx_core_checksum_func_tier_for() != 43514.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -3316,7 +3511,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_taskrx_core_checksum_func_unread_reason_wire() != 41376.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_taskrx_core_checksum_func_validate_gs1_check_digit() != 30151.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_taskrx_core_checksum_func_validate_recovery_key() != 17883.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_taskrx_core_checksum_func_validate_template() != 18611.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_taskrx_core_checksum_func_with_horizon_nags() != 29501.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_func_with_kind() != 64514.toShort()) {
@@ -3364,6 +3568,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_taskrx_core_checksum_method_ffieventstore_delete_spacing_rule() != 20216.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_taskrx_core_checksum_method_ffieventstore_delete_template() != 47674.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_taskrx_core_checksum_method_ffieventstore_delete_watch_source() != 3234.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -3389,6 +3596,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_method_ffieventstore_get_spacing_rule() != 25673.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_taskrx_core_checksum_method_ffieventstore_get_template() != 34134.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_method_ffieventstore_get_watch_source() != 38923.toShort()) {
@@ -3425,6 +3635,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_method_ffieventstore_list_spacing_rules() != 55875.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_taskrx_core_checksum_method_ffieventstore_list_templates() != 47007.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_method_ffieventstore_list_watch_sources() != 7374.toShort()) {
@@ -3476,6 +3689,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_method_ffieventstore_upsert_spacing_rule() != 53773.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_taskrx_core_checksum_method_ffieventstore_upsert_template() != 10113.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_taskrx_core_checksum_method_ffieventstore_upsert_watch_source() != 53266.toShort()) {
@@ -3939,6 +4155,8 @@ public interface FfiEventStoreInterface {
     
     fun `deleteSpacingRule`(`ruleId`: kotlin.String, `deletedAt`: kotlin.Long, `nowMs`: kotlin.Long): kotlin.String
     
+    fun `deleteTemplate`(`templateId`: kotlin.String, `deletedAt`: kotlin.Long, `nowMs`: kotlin.Long): kotlin.String
+    
     fun `deleteWatchSource`(`sourceId`: kotlin.String, `deletedAt`: kotlin.Long, `nowMs`: kotlin.Long): kotlin.String
     
     fun `findNoticeByExternalId`(`userId`: kotlin.String, `externalId`: kotlin.String): Notice?
@@ -3956,6 +4174,8 @@ public interface FfiEventStoreInterface {
     fun `getReminderRxcui`(`id`: kotlin.String): kotlin.String?
     
     fun `getSpacingRule`(`id`: kotlin.String): SpacingRule?
+    
+    fun `getTemplate`(`id`: kotlin.String): Template?
     
     fun `getWatchSource`(`id`: kotlin.String): WatchedSource?
     
@@ -3980,6 +4200,8 @@ public interface FfiEventStoreInterface {
     fun `listRemindersForProfile`(`userId`: kotlin.String, `profileId`: kotlin.String?, `kind`: ReminderKind?, `includeInactive`: kotlin.Boolean): List<Reminder>
     
     fun `listSpacingRules`(`userId`: kotlin.String, `profileId`: kotlin.String?, `includeInactive`: kotlin.Boolean): List<SpacingRule>
+    
+    fun `listTemplates`(`userId`: kotlin.String, `kind`: ReminderKind?): List<Template>
     
     fun `listWatchSources`(`userId`: kotlin.String): List<WatchedSource>
     
@@ -4014,6 +4236,8 @@ public interface FfiEventStoreInterface {
     fun `upsertProfile`(`profile`: Profile, `nowMs`: kotlin.Long): kotlin.String
     
     fun `upsertSpacingRule`(`rule`: SpacingRule, `nowMs`: kotlin.Long): kotlin.String
+    
+    fun `upsertTemplate`(`template`: Template, `nowMs`: kotlin.Long): kotlin.String
     
     fun `upsertWatchSource`(`source`: WatchedSource, `nowMs`: kotlin.Long): kotlin.String
     
@@ -4248,6 +4472,19 @@ open class FfiEventStore: Disposable, AutoCloseable, FfiEventStoreInterface
     
 
     
+    @Throws(TaskRxCoreException::class)override fun `deleteTemplate`(`templateId`: kotlin.String, `deletedAt`: kotlin.Long, `nowMs`: kotlin.Long): kotlin.String {
+            return FfiConverterString.lift(
+    callWithPointer {
+    uniffiRustCallWithError(TaskRxCoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_method_ffieventstore_delete_template(
+        it, FfiConverterString.lower(`templateId`),FfiConverterLong.lower(`deletedAt`),FfiConverterLong.lower(`nowMs`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(TaskRxCoreException::class)override fun `deleteWatchSource`(`sourceId`: kotlin.String, `deletedAt`: kotlin.Long, `nowMs`: kotlin.Long): kotlin.String {
             return FfiConverterString.lift(
     callWithPointer {
@@ -4357,6 +4594,19 @@ open class FfiEventStore: Disposable, AutoCloseable, FfiEventStoreInterface
     callWithPointer {
     uniffiRustCallWithError(TaskRxCoreException) { _status ->
     UniffiLib.INSTANCE.uniffi_taskrx_core_fn_method_ffieventstore_get_spacing_rule(
+        it, FfiConverterString.lower(`id`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(TaskRxCoreException::class)override fun `getTemplate`(`id`: kotlin.String): Template? {
+            return FfiConverterOptionalTypeTemplate.lift(
+    callWithPointer {
+    uniffiRustCallWithError(TaskRxCoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_method_ffieventstore_get_template(
         it, FfiConverterString.lower(`id`),_status)
 }
     }
@@ -4514,6 +4764,19 @@ open class FfiEventStore: Disposable, AutoCloseable, FfiEventStoreInterface
     uniffiRustCallWithError(TaskRxCoreException) { _status ->
     UniffiLib.INSTANCE.uniffi_taskrx_core_fn_method_ffieventstore_list_spacing_rules(
         it, FfiConverterString.lower(`userId`),FfiConverterOptionalString.lower(`profileId`),FfiConverterBoolean.lower(`includeInactive`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(TaskRxCoreException::class)override fun `listTemplates`(`userId`: kotlin.String, `kind`: ReminderKind?): List<Template> {
+            return FfiConverterSequenceTypeTemplate.lift(
+    callWithPointer {
+    uniffiRustCallWithError(TaskRxCoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_method_ffieventstore_list_templates(
+        it, FfiConverterString.lower(`userId`),FfiConverterOptionalTypeReminderKind.lower(`kind`),_status)
 }
     }
     )
@@ -4733,6 +4996,19 @@ open class FfiEventStore: Disposable, AutoCloseable, FfiEventStoreInterface
     uniffiRustCallWithError(TaskRxCoreException) { _status ->
     UniffiLib.INSTANCE.uniffi_taskrx_core_fn_method_ffieventstore_upsert_spacing_rule(
         it, FfiConverterTypeSpacingRule.lower(`rule`),FfiConverterLong.lower(`nowMs`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(TaskRxCoreException::class)override fun `upsertTemplate`(`template`: Template, `nowMs`: kotlin.Long): kotlin.String {
+            return FfiConverterString.lift(
+    callWithPointer {
+    uniffiRustCallWithError(TaskRxCoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_method_ffieventstore_upsert_template(
+        it, FfiConverterTypeTemplate.lower(`template`),FfiConverterLong.lower(`nowMs`),_status)
 }
     }
     )
@@ -5518,6 +5794,42 @@ public object FfiConverterTypeFfiOccurrenceKey: FfiConverterRustBuffer<FfiOccurr
 
 
 
+data class FfiOccurrenceStatus (
+    val `reminderId`: kotlin.String, 
+    val `scheduledTime`: kotlin.Long, 
+    val `status`: InstanceStatus
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiOccurrenceStatus: FfiConverterRustBuffer<FfiOccurrenceStatus> {
+    override fun read(buf: ByteBuffer): FfiOccurrenceStatus {
+        return FfiOccurrenceStatus(
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterTypeInstanceStatus.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiOccurrenceStatus) = (
+            FfiConverterString.allocationSize(value.`reminderId`) +
+            FfiConverterLong.allocationSize(value.`scheduledTime`) +
+            FfiConverterTypeInstanceStatus.allocationSize(value.`status`)
+    )
+
+    override fun write(value: FfiOccurrenceStatus, buf: ByteBuffer) {
+            FfiConverterString.write(value.`reminderId`, buf)
+            FfiConverterLong.write(value.`scheduledTime`, buf)
+            FfiConverterTypeInstanceStatus.write(value.`status`, buf)
+    }
+}
+
+
+
 data class FfiProposal (
     val `reminderId`: kotlin.String, 
     val `from`: kotlin.Long?, 
@@ -5769,6 +6081,154 @@ public object FfiConverterTypeMissedVerdict: FfiConverterRustBuffer<MissedVerdic
             FfiConverterTypeReminderKind.write(value.`reminderKind`, buf)
             FfiConverterLong.write(value.`scheduledTime`, buf)
             FfiConverterOptionalString.write(value.`instanceId`, buf)
+    }
+}
+
+
+
+/**
+ * Policy governing repeat-until-answered nags for unanswered medication occurrences.
+ */
+data class NagPolicy (
+    /**
+     * Positive minute offsets after `scheduled_time` at which follow-ups may fire.
+     */
+    val `offsetsMinutes`: List<kotlin.Int>, 
+    /**
+     * Maximum number of nags armed for a single occurrence (`<= 0` disables nagging).
+     */
+    val `maxNags`: kotlin.Int, 
+    /**
+     * Grace period window in milliseconds; every nag must fire strictly before
+     * `scheduled_time + grace_period_ms`.
+     */
+    val `gracePeriodMs`: kotlin.Long
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNagPolicy: FfiConverterRustBuffer<NagPolicy> {
+    override fun read(buf: ByteBuffer): NagPolicy {
+        return NagPolicy(
+            FfiConverterSequenceInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NagPolicy) = (
+            FfiConverterSequenceInt.allocationSize(value.`offsetsMinutes`) +
+            FfiConverterInt.allocationSize(value.`maxNags`) +
+            FfiConverterLong.allocationSize(value.`gracePeriodMs`)
+    )
+
+    override fun write(value: NagPolicy, buf: ByteBuffer) {
+            FfiConverterSequenceInt.write(value.`offsetsMinutes`, buf)
+            FfiConverterInt.write(value.`maxNags`, buf)
+            FfiConverterLong.write(value.`gracePeriodMs`, buf)
+    }
+}
+
+
+
+/**
+ * A single planned nag follow-up slot carrying its stable 1-based `index` out of `total`.
+ */
+data class NagSlot (
+    val `index`: kotlin.Int, 
+    val `total`: kotlin.Int, 
+    val `fireAt`: kotlin.Long
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNagSlot: FfiConverterRustBuffer<NagSlot> {
+    override fun read(buf: ByteBuffer): NagSlot {
+        return NagSlot(
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NagSlot) = (
+            FfiConverterInt.allocationSize(value.`index`) +
+            FfiConverterInt.allocationSize(value.`total`) +
+            FfiConverterLong.allocationSize(value.`fireAt`)
+    )
+
+    override fun write(value: NagSlot, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`index`, buf)
+            FfiConverterInt.write(value.`total`, buf)
+            FfiConverterLong.write(value.`fireAt`, buf)
+    }
+}
+
+
+
+/**
+ * Normalized US NDC output.
+ */
+data class NdcNormalization (
+    val `format`: NdcBarcodeFormat, 
+    /**
+     * Unambiguous 11-digit NDC (digits only), or `None` when an unhyphenated 10-digit source
+     * expands into multiple distinct 4-4-2 / 5-3-2 / 5-4-1 candidates.
+     */
+    val `canonicalNdc11`: kotlin.String?, 
+    /**
+     * All distinct normalized 11-digit NDC candidates (1 when unambiguous, up to 3 when ambiguous).
+     */
+    val `candidatesNdc11`: List<kotlin.String>, 
+    /**
+     * Hyphenated `5-4-2` display forms matching `candidates_ndc11` 1-to-1.
+     */
+    val `formattedCandidates`: List<kotlin.String>, 
+    /**
+     * Underlying 10-digit NDC body when derived from a 10-digit or UPC-A/EAN-13/GTIN-14 code.
+     */
+    val `rawNdc10`: kotlin.String?
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNdcNormalization: FfiConverterRustBuffer<NdcNormalization> {
+    override fun read(buf: ByteBuffer): NdcNormalization {
+        return NdcNormalization(
+            FfiConverterTypeNdcBarcodeFormat.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NdcNormalization) = (
+            FfiConverterTypeNdcBarcodeFormat.allocationSize(value.`format`) +
+            FfiConverterOptionalString.allocationSize(value.`canonicalNdc11`) +
+            FfiConverterSequenceString.allocationSize(value.`candidatesNdc11`) +
+            FfiConverterSequenceString.allocationSize(value.`formattedCandidates`) +
+            FfiConverterOptionalString.allocationSize(value.`rawNdc10`)
+    )
+
+    override fun write(value: NdcNormalization, buf: ByteBuffer) {
+            FfiConverterTypeNdcBarcodeFormat.write(value.`format`, buf)
+            FfiConverterOptionalString.write(value.`canonicalNdc11`, buf)
+            FfiConverterSequenceString.write(value.`candidatesNdc11`, buf)
+            FfiConverterSequenceString.write(value.`formattedCandidates`, buf)
+            FfiConverterOptionalString.write(value.`rawNdc10`, buf)
     }
 }
 
@@ -6028,6 +6488,45 @@ public object FfiConverterTypeParseReminderOptions: FfiConverterRustBuffer<Parse
             FfiConverterString.write(value.`id`, buf)
             FfiConverterString.write(value.`userId`, buf)
             FfiConverterLong.write(value.`now`, buf)
+    }
+}
+
+
+
+/**
+ * Parsed components of a deterministic nag notification ID (`nag-{reminderId}-{scheduledTime}-{index}`).
+ */
+data class ParsedNagId (
+    val `reminderId`: kotlin.String, 
+    val `scheduledTime`: kotlin.Long, 
+    val `index`: kotlin.Int
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeParsedNagId: FfiConverterRustBuffer<ParsedNagId> {
+    override fun read(buf: ByteBuffer): ParsedNagId {
+        return ParsedNagId(
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ParsedNagId) = (
+            FfiConverterString.allocationSize(value.`reminderId`) +
+            FfiConverterLong.allocationSize(value.`scheduledTime`) +
+            FfiConverterInt.allocationSize(value.`index`)
+    )
+
+    override fun write(value: ParsedNagId, buf: ByteBuffer) {
+            FfiConverterString.write(value.`reminderId`, buf)
+            FfiConverterLong.write(value.`scheduledTime`, buf)
+            FfiConverterInt.write(value.`index`, buf)
     }
 }
 
@@ -7274,6 +7773,161 @@ public object FfiConverterTypeTaskSections: FfiConverterRustBuffer<TaskSections>
 
 
 
+/**
+ * A saved, reusable preset for creating a Medication or Task [`Reminder`].
+ */
+data class Template (
+    val `id`: kotlin.String, 
+    val `userId`: kotlin.String, 
+    val `name`: kotlin.String, 
+    val `kind`: ReminderKind, 
+    val `dosage`: kotlin.String?, 
+    val `instructions`: kotlin.String?, 
+    val `schedule`: ScheduleTimes, 
+    val `timezonePolicy`: TimezonePolicy, 
+    val `tags`: List<kotlin.String>, 
+    val `pillsPerDose`: kotlin.Double?, 
+    val `refillReminderDays`: kotlin.Int?, 
+    val `rxcui`: kotlin.String?, 
+    val `createdAt`: kotlin.Long, 
+    val `updatedAt`: kotlin.Long
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTemplate: FfiConverterRustBuffer<Template> {
+    override fun read(buf: ByteBuffer): Template {
+        return Template(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeReminderKind.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterTypeScheduleTimes.read(buf),
+            FfiConverterTypeTimezonePolicy.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterOptionalInt.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: Template) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`userId`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterTypeReminderKind.allocationSize(value.`kind`) +
+            FfiConverterOptionalString.allocationSize(value.`dosage`) +
+            FfiConverterOptionalString.allocationSize(value.`instructions`) +
+            FfiConverterTypeScheduleTimes.allocationSize(value.`schedule`) +
+            FfiConverterTypeTimezonePolicy.allocationSize(value.`timezonePolicy`) +
+            FfiConverterSequenceString.allocationSize(value.`tags`) +
+            FfiConverterOptionalDouble.allocationSize(value.`pillsPerDose`) +
+            FfiConverterOptionalInt.allocationSize(value.`refillReminderDays`) +
+            FfiConverterOptionalString.allocationSize(value.`rxcui`) +
+            FfiConverterLong.allocationSize(value.`createdAt`) +
+            FfiConverterLong.allocationSize(value.`updatedAt`)
+    )
+
+    override fun write(value: Template, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`userId`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterTypeReminderKind.write(value.`kind`, buf)
+            FfiConverterOptionalString.write(value.`dosage`, buf)
+            FfiConverterOptionalString.write(value.`instructions`, buf)
+            FfiConverterTypeScheduleTimes.write(value.`schedule`, buf)
+            FfiConverterTypeTimezonePolicy.write(value.`timezonePolicy`, buf)
+            FfiConverterSequenceString.write(value.`tags`, buf)
+            FfiConverterOptionalDouble.write(value.`pillsPerDose`, buf)
+            FfiConverterOptionalInt.write(value.`refillReminderDays`, buf)
+            FfiConverterOptionalString.write(value.`rxcui`, buf)
+            FfiConverterLong.write(value.`createdAt`, buf)
+            FfiConverterLong.write(value.`updatedAt`, buf)
+    }
+}
+
+
+
+/**
+ * Form draft fields prefilled from a [`Template`], preserving `timezone_policy` and `tags`
+ * alongside the standard Reminder fields.
+ */
+data class TemplateDraft (
+    val `name`: kotlin.String, 
+    val `kind`: ReminderKind, 
+    val `priority`: Priority, 
+    val `dosage`: kotlin.String?, 
+    val `instructions`: kotlin.String?, 
+    val `schedule`: ScheduleTimes, 
+    val `timezonePolicy`: TimezonePolicy, 
+    val `tags`: List<kotlin.String>, 
+    val `pillsPerDose`: kotlin.Double?, 
+    val `refillReminderDays`: kotlin.Int?, 
+    val `rxcui`: kotlin.String?
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTemplateDraft: FfiConverterRustBuffer<TemplateDraft> {
+    override fun read(buf: ByteBuffer): TemplateDraft {
+        return TemplateDraft(
+            FfiConverterString.read(buf),
+            FfiConverterTypeReminderKind.read(buf),
+            FfiConverterTypePriority.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterTypeScheduleTimes.read(buf),
+            FfiConverterTypeTimezonePolicy.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterOptionalInt.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TemplateDraft) = (
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterTypeReminderKind.allocationSize(value.`kind`) +
+            FfiConverterTypePriority.allocationSize(value.`priority`) +
+            FfiConverterOptionalString.allocationSize(value.`dosage`) +
+            FfiConverterOptionalString.allocationSize(value.`instructions`) +
+            FfiConverterTypeScheduleTimes.allocationSize(value.`schedule`) +
+            FfiConverterTypeTimezonePolicy.allocationSize(value.`timezonePolicy`) +
+            FfiConverterSequenceString.allocationSize(value.`tags`) +
+            FfiConverterOptionalDouble.allocationSize(value.`pillsPerDose`) +
+            FfiConverterOptionalInt.allocationSize(value.`refillReminderDays`) +
+            FfiConverterOptionalString.allocationSize(value.`rxcui`)
+    )
+
+    override fun write(value: TemplateDraft, buf: ByteBuffer) {
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterTypeReminderKind.write(value.`kind`, buf)
+            FfiConverterTypePriority.write(value.`priority`, buf)
+            FfiConverterOptionalString.write(value.`dosage`, buf)
+            FfiConverterOptionalString.write(value.`instructions`, buf)
+            FfiConverterTypeScheduleTimes.write(value.`schedule`, buf)
+            FfiConverterTypeTimezonePolicy.write(value.`timezonePolicy`, buf)
+            FfiConverterSequenceString.write(value.`tags`, buf)
+            FfiConverterOptionalDouble.write(value.`pillsPerDose`, buf)
+            FfiConverterOptionalInt.write(value.`refillReminderDays`, buf)
+            FfiConverterOptionalString.write(value.`rxcui`, buf)
+    }
+}
+
+
+
 data class TierDelivery (
     val `channelId`: kotlin.String, 
     val `channelName`: kotlin.String, 
@@ -8079,6 +8733,159 @@ public object FfiConverterTypeMoveRefusal: FfiConverterRustBuffer<MoveRefusal> {
 
     override fun write(value: MoveRefusal, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * Input barcode / text representation recognized by [`parse_ndc_barcode`].
+ */
+
+enum class NdcBarcodeFormat {
+    
+    NDC11,
+    NDC11_HYPHENATED,
+    NDC10_HYPHENATED442,
+    NDC10_HYPHENATED532,
+    NDC10_HYPHENATED541,
+    NDC10_RAW,
+    UPC_A,
+    EAN13,
+    GTIN14,
+    GS1_DATA_MATRIX;
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNdcBarcodeFormat: FfiConverterRustBuffer<NdcBarcodeFormat> {
+    override fun read(buf: ByteBuffer) = try {
+        NdcBarcodeFormat.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: NdcBarcodeFormat) = 4UL
+
+    override fun write(value: NdcBarcodeFormat, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * Structured rejection category returned inside [`NdcParseResult::Invalid`].
+ */
+
+enum class NdcErrorKind {
+    
+    EMPTY,
+    INVALID_FORMAT,
+    INVALID_CHECK_DIGIT,
+    NOT_US_NDC_PREFIX;
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNdcErrorKind: FfiConverterRustBuffer<NdcErrorKind> {
+    override fun read(buf: ByteBuffer) = try {
+        NdcErrorKind.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: NdcErrorKind) = 4UL
+
+    override fun write(value: NdcErrorKind, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * Structured result of [`parse_ndc_barcode`].
+ */
+sealed class NdcParseResult {
+    
+    data class Valid(
+        val `normalization`: NdcNormalization) : NdcParseResult() {
+        companion object
+    }
+    
+    data class Invalid(
+        val `kind`: NdcErrorKind, 
+        val `reason`: kotlin.String) : NdcParseResult() {
+        companion object
+    }
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNdcParseResult : FfiConverterRustBuffer<NdcParseResult>{
+    override fun read(buf: ByteBuffer): NdcParseResult {
+        return when(buf.getInt()) {
+            1 -> NdcParseResult.Valid(
+                FfiConverterTypeNdcNormalization.read(buf),
+                )
+            2 -> NdcParseResult.Invalid(
+                FfiConverterTypeNdcErrorKind.read(buf),
+                FfiConverterString.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: NdcParseResult) = when(value) {
+        is NdcParseResult.Valid -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeNdcNormalization.allocationSize(value.`normalization`)
+            )
+        }
+        is NdcParseResult.Invalid -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeNdcErrorKind.allocationSize(value.`kind`)
+                + FfiConverterString.allocationSize(value.`reason`)
+            )
+        }
+    }
+
+    override fun write(value: NdcParseResult, buf: ByteBuffer) {
+        when(value) {
+            is NdcParseResult.Valid -> {
+                buf.putInt(1)
+                FfiConverterTypeNdcNormalization.write(value.`normalization`, buf)
+                Unit
+            }
+            is NdcParseResult.Invalid -> {
+                buf.putInt(2)
+                FfiConverterTypeNdcErrorKind.write(value.`kind`, buf)
+                FfiConverterString.write(value.`reason`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
     }
 }
 
@@ -10387,6 +11194,38 @@ public object FfiConverterOptionalTypeNotice: FfiConverterRustBuffer<Notice?> {
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeParsedNagId: FfiConverterRustBuffer<ParsedNagId?> {
+    override fun read(buf: ByteBuffer): ParsedNagId? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeParsedNagId.read(buf)
+    }
+
+    override fun allocationSize(value: ParsedNagId?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeParsedNagId.allocationSize(value)
+        }
+    }
+
+    override fun write(value: ParsedNagId?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeParsedNagId.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypePauseWindow: FfiConverterRustBuffer<PauseWindow?> {
     override fun read(buf: ByteBuffer): PauseWindow? {
         if (buf.get().toInt() == 0) {
@@ -10665,6 +11504,38 @@ public object FfiConverterOptionalTypeSpacingRule: FfiConverterRustBuffer<Spacin
         } else {
             buf.put(1)
             FfiConverterTypeSpacingRule.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeTemplate: FfiConverterRustBuffer<Template?> {
+    override fun read(buf: ByteBuffer): Template? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeTemplate.read(buf)
+    }
+
+    override fun allocationSize(value: Template?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeTemplate.allocationSize(value)
+        }
+    }
+
+    override fun write(value: Template?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeTemplate.write(value, buf)
         }
     }
 }
@@ -11443,6 +12314,34 @@ public object FfiConverterSequenceTypeFfiOccurrenceKey: FfiConverterRustBuffer<L
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeFfiOccurrenceStatus: FfiConverterRustBuffer<List<FfiOccurrenceStatus>> {
+    override fun read(buf: ByteBuffer): List<FfiOccurrenceStatus> {
+        val len = buf.getInt()
+        return List<FfiOccurrenceStatus>(len) {
+            FfiConverterTypeFfiOccurrenceStatus.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiOccurrenceStatus>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiOccurrenceStatus.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiOccurrenceStatus>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiOccurrenceStatus.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeFfiProposal: FfiConverterRustBuffer<List<FfiProposal>> {
     override fun read(buf: ByteBuffer): List<FfiProposal> {
         val len = buf.getInt()
@@ -11517,6 +12416,34 @@ public object FfiConverterSequenceTypeMissedVerdict: FfiConverterRustBuffer<List
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeMissedVerdict.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeNagSlot: FfiConverterRustBuffer<List<NagSlot>> {
+    override fun read(buf: ByteBuffer): List<NagSlot> {
+        val len = buf.getInt()
+        return List<NagSlot>(len) {
+            FfiConverterTypeNagSlot.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<NagSlot>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeNagSlot.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<NagSlot>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeNagSlot.write(it, buf)
         }
     }
 }
@@ -12003,6 +12930,34 @@ public object FfiConverterSequenceTypeSupplyNeed: FfiConverterRustBuffer<List<Su
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeTemplate: FfiConverterRustBuffer<List<Template>> {
+    override fun read(buf: ByteBuffer): List<Template> {
+        val len = buf.getInt()
+        return List<Template>(len) {
+            FfiConverterTypeTemplate.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<Template>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeTemplate.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<Template>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeTemplate.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeTimelineRow: FfiConverterRustBuffer<List<TimelineRow>> {
     override fun read(buf: ByteBuffer): List<TimelineRow> {
         val len = buf.getInt()
@@ -12340,6 +13295,15 @@ public object FfiConverterMapStringSequenceLong: FfiConverterRustBuffer<Map<kotl
     )
     }
     
+ fun `appointmentTag`(): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_appointment_tag(
+        _status)
+}
+    )
+    }
+    
  fun `asNeededIsReady`(`status`: AsNeededStatus, `now`: kotlin.Long): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     uniffiRustCall() { _status ->
@@ -12634,6 +13598,15 @@ public object FfiConverterMapStringSequenceLong: FfiConverterRustBuffer<Map<kotl
     )
     }
     
+ fun `defaultNagPolicy`(): NagPolicy {
+            return FfiConverterTypeNagPolicy.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_default_nag_policy(
+        _status)
+}
+    )
+    }
+    
  fun `defaultNoticeHour`(): kotlin.Int {
             return FfiConverterInt.lift(
     uniffiRustCall() { _status ->
@@ -12811,6 +13784,24 @@ public object FfiConverterMapStringSequenceLong: FfiConverterRustBuffer<Map<kotl
     )
     }
     
+ fun `expandHorizonNags`(`horizonSpecs`: List<NotificationSpec>, `statuses`: List<FfiOccurrenceStatus>, `now`: kotlin.Long, `policy`: NagPolicy): List<NotificationSpec> {
+            return FfiConverterSequenceTypeNotificationSpec.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_expand_horizon_nags(
+        FfiConverterSequenceTypeNotificationSpec.lower(`horizonSpecs`),FfiConverterSequenceTypeFfiOccurrenceStatus.lower(`statuses`),FfiConverterLong.lower(`now`),FfiConverterTypeNagPolicy.lower(`policy`),_status)
+}
+    )
+    }
+    
+ fun `formatNdc11`(`ndc11`: kotlin.String): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_format_ndc11(
+        FfiConverterString.lower(`ndc11`),_status)
+}
+    )
+    }
+    
  fun `formatProfileTitle`(`title`: kotlin.String, `profileName`: kotlin.String?): kotlin.String {
             return FfiConverterString.lift(
     uniffiRustCall() { _status ->
@@ -12920,6 +13911,15 @@ public object FfiConverterMapStringSequenceLong: FfiConverterRustBuffer<Map<kotl
     )
     }
     
+ fun `isAppointment`(`reminder`: Reminder): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_is_appointment(
+        FfiConverterTypeReminder.lower(`reminder`),_status)
+}
+    )
+    }
+    
  fun `isBacklog`(`reminder`: Reminder): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     uniffiRustCall() { _status ->
@@ -12971,6 +13971,24 @@ public object FfiConverterMapStringSequenceLong: FfiConverterRustBuffer<Map<kotl
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_is_moment_answered(
         FfiConverterSequenceTypeInstanceStatus.lower(`statuses`),_status)
+}
+    )
+    }
+    
+ fun `isNagForOccurrence`(`id`: kotlin.String, `reminderId`: kotlin.String, `scheduledTime`: kotlin.Long): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_is_nag_for_occurrence(
+        FfiConverterString.lower(`id`),FfiConverterString.lower(`reminderId`),FfiConverterLong.lower(`scheduledTime`),_status)
+}
+    )
+    }
+    
+ fun `isNagNotificationId`(`id`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_is_nag_notification_id(
+        FfiConverterString.lower(`id`),_status)
 }
     )
     }
@@ -13234,6 +14252,51 @@ public object FfiConverterMapStringSequenceLong: FfiConverterRustBuffer<Map<kotl
     )
     }
     
+ fun `nagIdPrefix`(): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_nag_id_prefix(
+        _status)
+}
+    )
+    }
+    
+ fun `nagNotificationId`(`reminderId`: kotlin.String, `scheduledTime`: kotlin.Long, `index`: kotlin.Int): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_nag_notification_id(
+        FfiConverterString.lower(`reminderId`),FfiConverterLong.lower(`scheduledTime`),FfiConverterInt.lower(`index`),_status)
+}
+    )
+    }
+    
+ fun `nagPlan`(`occurrence`: ScheduledOccurrence, `status`: InstanceStatus?, `tier`: Tier, `now`: kotlin.Long, `policy`: NagPolicy): List<kotlin.Long> {
+            return FfiConverterSequenceLong.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_nag_plan(
+        FfiConverterTypeScheduledOccurrence.lower(`occurrence`),FfiConverterOptionalTypeInstanceStatus.lower(`status`),FfiConverterTypeTier.lower(`tier`),FfiConverterLong.lower(`now`),FfiConverterTypeNagPolicy.lower(`policy`),_status)
+}
+    )
+    }
+    
+ fun `nagPlanSlots`(`occurrence`: ScheduledOccurrence, `status`: InstanceStatus?, `tier`: Tier, `now`: kotlin.Long, `policy`: NagPolicy): List<NagSlot> {
+            return FfiConverterSequenceTypeNagSlot.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_nag_plan_slots(
+        FfiConverterTypeScheduledOccurrence.lower(`occurrence`),FfiConverterOptionalTypeInstanceStatus.lower(`status`),FfiConverterTypeTier.lower(`tier`),FfiConverterLong.lower(`now`),FfiConverterTypeNagPolicy.lower(`policy`),_status)
+}
+    )
+    }
+    
+ fun `nagSpec`(`base`: NotificationSpec, `fireAt`: kotlin.Long, `index`: kotlin.Int, `total`: kotlin.Int): NotificationSpec {
+            return FfiConverterTypeNotificationSpec.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_nag_spec(
+        FfiConverterTypeNotificationSpec.lower(`base`),FfiConverterLong.lower(`fireAt`),FfiConverterInt.lower(`index`),FfiConverterInt.lower(`total`),_status)
+}
+    )
+    }
+    
  fun `needsCatchUp`(`rows`: List<TimelineRow>): List<TimelineRow> {
             return FfiConverterSequenceTypeTimelineRow.lift(
     uniffiRustCall() { _status ->
@@ -13414,6 +14477,24 @@ public object FfiConverterMapStringSequenceLong: FfiConverterRustBuffer<Map<kotl
     uniffiRustCallWithError(TaskRxCoreException) { _status ->
     UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_overrides_to_json(
         FfiConverterSequenceTypeOccurrenceOverride.lower(`overrides`),_status)
+}
+    )
+    }
+    
+ fun `parseNagNotificationId`(`id`: kotlin.String): ParsedNagId? {
+            return FfiConverterOptionalTypeParsedNagId.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_parse_nag_notification_id(
+        FfiConverterString.lower(`id`),_status)
+}
+    )
+    }
+    
+ fun `parseNdcBarcode`(`raw`: kotlin.String): NdcParseResult {
+            return FfiConverterTypeNdcParseResult.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_parse_ndc_barcode(
+        FfiConverterString.lower(`raw`),_status)
 }
     )
     }
@@ -14209,6 +15290,33 @@ public object FfiConverterMapStringSequenceLong: FfiConverterRustBuffer<Map<kotl
     )
     }
     
+ fun `templateFromReminder`(`reminder`: Reminder, `id`: kotlin.String, `rxcui`: kotlin.String?, `nowMs`: kotlin.Long): Template {
+            return FfiConverterTypeTemplate.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_template_from_reminder(
+        FfiConverterTypeReminder.lower(`reminder`),FfiConverterString.lower(`id`),FfiConverterOptionalString.lower(`rxcui`),FfiConverterLong.lower(`nowMs`),_status)
+}
+    )
+    }
+    
+ fun `templateToDraft`(`template`: Template): TemplateDraft {
+            return FfiConverterTypeTemplateDraft.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_template_to_draft(
+        FfiConverterTypeTemplate.lower(`template`),_status)
+}
+    )
+    }
+    
+ fun `templateToReminderDraft`(`template`: Template): ReminderDraft {
+            return FfiConverterTypeReminderDraft.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_template_to_reminder_draft(
+        FfiConverterTypeTemplate.lower(`template`),_status)
+}
+    )
+    }
+    
  fun `tierFor`(`kind`: ReminderKind): Tier {
             return FfiConverterTypeTier.lift(
     uniffiRustCall() { _status ->
@@ -14321,11 +15429,38 @@ public object FfiConverterMapStringSequenceLong: FfiConverterRustBuffer<Map<kotl
     )
     }
     
+ fun `validateGs1CheckDigit`(`digits`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_validate_gs1_check_digit(
+        FfiConverterString.lower(`digits`),_status)
+}
+    )
+    }
+    
  fun `validateRecoveryKey`(`recoveryKey`: kotlin.String): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_validate_recovery_key(
         FfiConverterString.lower(`recoveryKey`),_status)
+}
+    )
+    }
+    
+
+    @Throws(TaskRxCoreException::class) fun `validateTemplate`(`template`: Template)
+        = 
+    uniffiRustCallWithError(TaskRxCoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_validate_template(
+        FfiConverterTypeTemplate.lower(`template`),_status)
+}
+    
+    
+ fun `withHorizonNags`(`horizonSpecs`: List<NotificationSpec>, `statuses`: List<FfiOccurrenceStatus>, `now`: kotlin.Long, `policy`: NagPolicy): List<NotificationSpec> {
+            return FfiConverterSequenceTypeNotificationSpec.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_taskrx_core_fn_func_with_horizon_nags(
+        FfiConverterSequenceTypeNotificationSpec.lower(`horizonSpecs`),FfiConverterSequenceTypeFfiOccurrenceStatus.lower(`statuses`),FfiConverterLong.lower(`now`),FfiConverterTypeNagPolicy.lower(`policy`),_status)
 }
     )
     }

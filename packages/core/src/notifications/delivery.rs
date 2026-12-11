@@ -13,6 +13,7 @@ use crate::domain::{
 use crate::schedule::{ScheduledOccurrence, select_medication_horizon, select_task_horizon};
 use crate::spacing::{batch_group_for_reminder, batch_group_map};
 
+use super::nag::NAG_ID_PREFIX;
 use super::tier::{Tier, tier_for};
 
 pub const MEDICATION_CHANNEL_ID: &str = "medication_reminders";
@@ -59,6 +60,7 @@ pub fn belongs_to_reminder(id: &str, reminder_id: &str) -> bool {
         || id.starts_with(&task_id_prefix_for(reminder_id))
         || id.starts_with(&format!("{SNOOZE_ID_PREFIX}{reminder_id}-"))
         || id.starts_with(&format!("{READY_ID_PREFIX}{reminder_id}-"))
+        || id.starts_with(&format!("{NAG_ID_PREFIX}{reminder_id}-"))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]

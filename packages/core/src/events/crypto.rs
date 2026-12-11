@@ -385,6 +385,8 @@ const KNOWN_DOMAIN_EVENT_TYPES: &[&str] = &[
     "spacingRuleDeleted",
     "planUpserted",
     "planDeleted",
+    "templateUpserted",
+    "templateDeleted",
 ];
 
 const KNOWN_SCHEDULE_TYPES: &[&str] = &[
@@ -438,6 +440,9 @@ fn decode_e2ee_forward_compat(
             .get_mut("patch")
             .and_then(Value::as_object_mut)
             .and_then(|p| p.get_mut("schedule"))
+            .is_some_and(replace_unknown_schedule_with_none),
+        "templateUpserted" => obj
+            .get_mut("schedule")
             .is_some_and(replace_unknown_schedule_with_none),
         _ => false,
     };

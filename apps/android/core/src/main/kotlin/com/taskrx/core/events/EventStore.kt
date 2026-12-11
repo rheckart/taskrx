@@ -14,6 +14,7 @@ import com.taskrx.core.internal.ffiCall
 import com.taskrx.core.internal.toDomain
 import com.taskrx.core.internal.toFfi
 import com.taskrx.core.plan.PlanProposal
+import com.taskrx.core.template.Template
 import uniffi.taskrx_core.FfiEventStore
 import uniffi.taskrx_core.ImportReport as FfiImportReport
 import uniffi.taskrx_core.IngestReport as FfiIngestReport
@@ -23,6 +24,7 @@ import uniffi.taskrx_core.Profile as FfiProfile
 import uniffi.taskrx_core.Reminder as FfiReminder
 import uniffi.taskrx_core.ReminderInstance as FfiReminderInstance
 import uniffi.taskrx_core.SpacingRule as FfiSpacingRule
+import uniffi.taskrx_core.Template as FfiTemplate
 import uniffi.taskrx_core.WatchedSource as FfiWatchedSource
 import uniffi.taskrx_core.generateRecoveryKey as ffiGenerateRecoveryKey
 import uniffi.taskrx_core.mailboxPubkeyForRecoveryKey as ffiMailboxPubkeyForRecoveryKey
@@ -326,6 +328,18 @@ class EventStore private constructor(
         nowMs: Long,
     ): List<String> =
         ffiCall { ffi.applyPlanProposals(proposals.map(PlanProposal::toFfi), updatedAt, nowMs) }
+
+    fun upsertTemplate(template: Template, nowMs: Long): String =
+        ffiCall { ffi.upsertTemplate(template.toFfi(), nowMs) }
+
+    fun deleteTemplate(templateId: String, deletedAt: Long, nowMs: Long): String =
+        ffiCall { ffi.deleteTemplate(templateId, deletedAt, nowMs) }
+
+    fun listTemplates(userId: String, kind: ReminderKind? = null): List<Template> =
+        ffiCall { ffi.listTemplates(userId, kind?.toFfi()) }.map(FfiTemplate::toDomain)
+
+    fun getTemplate(id: String): Template? =
+        ffiCall { ffi.getTemplate(id) }?.toDomain()
 
     override fun close() {
         ffi.close()

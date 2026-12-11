@@ -368,6 +368,35 @@ pub enum DomainEvent {
         plan_id: String,
         deleted_at: i64,
     },
+    #[serde(rename_all = "camelCase")]
+    TemplateUpserted {
+        template_id: String,
+        user_id: String,
+        name: String,
+        kind: ReminderKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dosage: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instructions: Option<String>,
+        schedule: ScheduleTimes,
+        #[serde(default)]
+        timezone_policy: TimezonePolicy,
+        #[serde(default)]
+        tags: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pills_per_dose: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refill_reminder_days: Option<i32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rxcui: Option<String>,
+        created_at: i64,
+        updated_at: i64,
+    },
+    #[serde(rename_all = "camelCase")]
+    TemplateDeleted {
+        template_id: String,
+        deleted_at: i64,
+    },
     /// Forward-compatibility fallback for `e2ee_v1` event types introduced by newer clients.
     #[serde(skip_serializing)]
     Unknown,

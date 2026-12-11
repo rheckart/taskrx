@@ -12,14 +12,16 @@ use serde_json::Value;
 use crate::adherence::{ADHERENCE_PERIOD_DAYS, AdherencePeriod, AdherenceStats};
 use crate::asneeded::{AS_NEEDED_WINDOW_MS, AsNeededStatus};
 use crate::backlog::BacklogCompletion;
+use crate::barcode::NdcParseResult;
 use crate::batch::{BatchAction, BatchText, MIN_BATCH_SIZE};
 use crate::catchup::{CATCH_UP_WINDOW_MS, CatchUpDay};
 use crate::domain::instance_id::INSTANCE_ID_NAMESPACE;
 use crate::domain::{
-    DAYS_OF_MONTH, DEFAULT_PROFILE_NAME, InstanceAction, InstanceStatus, MAX_MOMENT_MS,
-    MoveRefusal, Notice, NoticeResolution, NoticeRule, NotificationType, OccurrenceOverride,
-    PauseWindow, Plan, Priority, Profile, Reminder, ReminderAction, ReminderInstance, ReminderKind,
-    ReminderPhase, ScheduleTimes, SourceKind, SpacingRule, TimezonePolicy, WatchedSource,
+    APPOINTMENT_TAG, DAYS_OF_MONTH, DEFAULT_PROFILE_NAME, InstanceAction, InstanceStatus,
+    MAX_MOMENT_MS, MoveRefusal, Notice, NoticeResolution, NoticeRule, NotificationType,
+    OccurrenceOverride, PauseWindow, Plan, Priority, Profile, Reminder, ReminderAction,
+    ReminderInstance, ReminderKind, ReminderPhase, ScheduleTimes, SourceKind, SpacingRule,
+    TimezonePolicy, WatchedSource,
 };
 use crate::events::store::AnswerOccurrenceInput;
 use crate::events::{
@@ -33,12 +35,12 @@ use crate::notices::{
 use crate::notifications::{
     ANDROID_ALARM_DISABLED, ANDROID_ALARM_ENABLED, ANDROID_ALARM_NOT_SUPPORTED, ANSWER_ROUTE,
     ArmedNotification, EXACT_ALARM_MIN_SDK, MAX_MEDICATION_TRIGGERS, MAX_TASK_TRIGGERS,
-    MEDICATION_CHANNEL_ID, MEDICATION_CHANNEL_NAME, NOTIFICATION_AUTH_AUTHORIZED,
+    MEDICATION_CHANNEL_ID, MEDICATION_CHANNEL_NAME, NAG_ID_PREFIX, NOTIFICATION_AUTH_AUTHORIZED,
     NOTIFICATION_AUTH_DENIED, NOTIFICATION_AUTH_NOT_DETERMINED, NOTIFICATION_AUTH_PROVISIONAL,
-    NotificationSpec, POST_NOTIFICATIONS_MIN_SDK, PermissionGap, PermissionGateInput,
-    PermissionRemedy, PermissionSeverity, PermissionSnapshot, PermissionSnapshotInput,
-    PermissionStatus, RearmCause, ReschedulePlan, TASK_CHANNEL_ID, TASK_CHANNEL_NAME, TapOutcome,
-    TapTarget, Tier, TierDelivery,
+    NagPolicy, NagSlot, NotificationSpec, POST_NOTIFICATIONS_MIN_SDK, ParsedNagId, PermissionGap,
+    PermissionGateInput, PermissionRemedy, PermissionSeverity, PermissionSnapshot,
+    PermissionSnapshotInput, PermissionStatus, RearmCause, ReschedulePlan, TASK_CHANNEL_ID,
+    TASK_CHANNEL_NAME, TapOutcome, TapTarget, Tier, TierDelivery,
 };
 use crate::parser::{
     ParseReminderOptions, PhraseReading, ReminderDraft, ReminderParseResult, ScheduleParseResult,
@@ -62,6 +64,7 @@ use crate::sync::{
 use crate::tasks::{
     TASK_WINDOW_MAX_OCCURRENCES, TaskRescheduleOutcome, TaskSections, TasksTabInput,
 };
+use crate::template::{Template, TemplateDraft};
 use crate::time::LocalDayBounds;
 use crate::timeline::{
     DEFAULT_MAX_OCCURRENCES_PER_REMINDER, ProjectTimelineInput, TimelineRow, TimelineWindow,
@@ -108,6 +111,13 @@ pub struct FfiLocalTime {
 pub struct FfiOccurrenceKey {
     pub reminder_id: String,
     pub scheduled_time: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiOccurrenceStatus {
+    pub reminder_id: String,
+    pub scheduled_time: i64,
+    pub status: InstanceStatus,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -270,6 +280,16 @@ pub fn default_profile_name() -> String {
 #[uniffi::export]
 pub fn normalize_profile_id(raw: Option<String>) -> String {
     crate::domain::normalize_profile_id(raw.as_deref())
+}
+
+#[uniffi::export]
+pub fn appointment_tag() -> String {
+    APPOINTMENT_TAG.to_string()
+}
+
+#[uniffi::export]
+pub fn is_appointment(reminder: Reminder) -> bool {
+    crate::domain::is_appointment(&reminder)
 }
 
 #[uniffi::export]
@@ -1464,6 +1484,139 @@ pub fn resolve_tap(
 #[uniffi::export]
 pub fn tap_outcome_log_line(outcome: TapOutcome) -> String {
     outcome.log_line()
+}
+
+// ---- notifications / nag --------------------------------------------------------------------
+
+fn statuses_map(entries: Vec<FfiOccurrenceStatus>) -> HashMap<(String, i64), InstanceStatus> {
+    entries
+        .into_iter()
+        .map(|entry| ((entry.reminder_id, entry.scheduled_time), entry.status))
+        .collect()
+}
+
+#[uniffi::export]
+pub fn nag_id_prefix() -> String {
+    NAG_ID_PREFIX.to_string()
+}
+
+#[uniffi::export]
+pub fn default_nag_policy() -> NagPolicy {
+    crate::notifications::default_nag_policy()
+}
+
+#[uniffi::export]
+pub fn nag_notification_id(reminder_id: String, scheduled_time: i64, index: i32) -> String {
+    crate::notifications::nag_notification_id(&reminder_id, scheduled_time, index)
+}
+
+#[uniffi::export]
+pub fn parse_nag_notification_id(id: String) -> Option<ParsedNagId> {
+    crate::notifications::parse_nag_notification_id(&id)
+}
+
+#[uniffi::export]
+pub fn is_nag_notification_id(id: String) -> bool {
+    crate::notifications::is_nag_notification_id(&id)
+}
+
+#[uniffi::export]
+pub fn is_nag_for_occurrence(id: String, reminder_id: String, scheduled_time: i64) -> bool {
+    crate::notifications::is_nag_for_occurrence(&id, &reminder_id, scheduled_time)
+}
+
+#[uniffi::export]
+pub fn nag_plan_slots(
+    occurrence: ScheduledOccurrence,
+    status: Option<InstanceStatus>,
+    tier: Tier,
+    now: i64,
+    policy: NagPolicy,
+) -> Vec<NagSlot> {
+    crate::notifications::nag_plan_slots(&occurrence, status, tier, now, &policy)
+}
+
+#[uniffi::export]
+pub fn nag_plan(
+    occurrence: ScheduledOccurrence,
+    status: Option<InstanceStatus>,
+    tier: Tier,
+    now: i64,
+    policy: NagPolicy,
+) -> Vec<i64> {
+    crate::notifications::nag_plan(&occurrence, status, tier, now, &policy)
+}
+
+#[uniffi::export]
+pub fn nag_spec(base: NotificationSpec, fire_at: i64, index: i32, total: i32) -> NotificationSpec {
+    crate::notifications::nag_spec(&base, fire_at, index, total)
+}
+
+#[uniffi::export]
+pub fn expand_horizon_nags(
+    horizon_specs: Vec<NotificationSpec>,
+    statuses: Vec<FfiOccurrenceStatus>,
+    now: i64,
+    policy: NagPolicy,
+) -> Vec<NotificationSpec> {
+    let map = statuses_map(statuses);
+    crate::notifications::expand_horizon_nags(&horizon_specs, &map, now, &policy)
+}
+
+#[uniffi::export]
+pub fn with_horizon_nags(
+    horizon_specs: Vec<NotificationSpec>,
+    statuses: Vec<FfiOccurrenceStatus>,
+    now: i64,
+    policy: NagPolicy,
+) -> Vec<NotificationSpec> {
+    let map = statuses_map(statuses);
+    crate::notifications::with_horizon_nags(&horizon_specs, &map, now, &policy)
+}
+
+// ---- barcode / NDC --------------------------------------------------------------------------
+
+#[uniffi::export]
+pub fn parse_ndc_barcode(raw: String) -> NdcParseResult {
+    crate::barcode::parse_ndc_barcode(&raw)
+}
+
+#[uniffi::export]
+pub fn format_ndc11(ndc11: String) -> Option<String> {
+    crate::barcode::format_ndc11(&ndc11)
+}
+
+#[uniffi::export]
+pub fn validate_gs1_check_digit(digits: String) -> bool {
+    crate::barcode::validate_gs1_check_digit(&digits)
+}
+
+// ---- template -------------------------------------------------------------------------------
+
+#[uniffi::export]
+pub fn validate_template(template: Template) -> Result<(), TaskRxCoreError> {
+    crate::template::validate_template(&template)
+        .map_err(|detail| TaskRxCoreError::InvalidArgument { detail })
+}
+
+#[uniffi::export]
+pub fn template_from_reminder(
+    reminder: Reminder,
+    id: String,
+    rxcui: Option<String>,
+    now_ms: i64,
+) -> Template {
+    crate::template::template_from_reminder(&reminder, &id, rxcui.as_deref(), now_ms)
+}
+
+#[uniffi::export]
+pub fn template_to_draft(template: Template) -> TemplateDraft {
+    crate::template::template_to_draft(&template)
+}
+
+#[uniffi::export]
+pub fn template_to_reminder_draft(template: Template) -> ReminderDraft {
+    crate::template::template_to_reminder_draft(&template)
 }
 
 // ---- parser ---------------------------------------------------------------------------------
@@ -2891,5 +3044,44 @@ impl FfiEventStore {
             .apply_plan_proposals(&proposals, updated_at, now_ms)
             .map_err(event_err_to_ffi)?;
         Ok(wires.into_iter().map(|w| w.event_id).collect())
+    }
+
+    pub fn upsert_template(
+        &self,
+        template: Template,
+        now_ms: i64,
+    ) -> Result<String, TaskRxCoreError> {
+        let wire = self
+            .inner
+            .upsert_template(&template, now_ms)
+            .map_err(event_err_to_ffi)?;
+        Ok(wire.event_id)
+    }
+
+    pub fn delete_template(
+        &self,
+        template_id: String,
+        deleted_at: i64,
+        now_ms: i64,
+    ) -> Result<String, TaskRxCoreError> {
+        let wire = self
+            .inner
+            .delete_template(&template_id, deleted_at, now_ms)
+            .map_err(event_err_to_ffi)?;
+        Ok(wire.event_id)
+    }
+
+    pub fn list_templates(
+        &self,
+        user_id: String,
+        kind: Option<ReminderKind>,
+    ) -> Result<Vec<Template>, TaskRxCoreError> {
+        self.inner
+            .list_templates(&user_id, kind)
+            .map_err(event_err_to_ffi)
+    }
+
+    pub fn get_template(&self, id: String) -> Result<Option<Template>, TaskRxCoreError> {
+        self.inner.get_template(&id).map_err(event_err_to_ffi)
     }
 }

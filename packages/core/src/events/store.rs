@@ -14,6 +14,7 @@ use crate::domain::{
     with_override,
 };
 use crate::plan::{PlanProposal, PlanProposedChange, validate_plan};
+use crate::template::{Template, clean_opt_string, clean_tags, validate_template};
 
 use super::EventError;
 use super::crypto::{EVENT_KIND_SEALED_NOTICE_V1, MasterKey, open_envelope};
@@ -1309,6 +1310,84 @@ impl EventStore {
             out.push(wire);
         }
         Ok(out)
+    }
+
+    /// Creates or updates a reusable [`Template`], validating its fields and sanitizing
+    /// medication-only attributes on Task templates (ADR 0001).
+    pub fn upsert_template(
+        &self,
+        template: &Template,
+        now_ms: i64,
+    ) -> Result<WireEvent, EventError> {
+        validate_template(template).map_err(EventError::InvalidArgument)?;
+        let is_med = template.kind == ReminderKind::Medication;
+        self.append_local(
+            DomainEvent::TemplateUpserted {
+                template_id: template.id.trim().to_string(),
+                user_id: template.user_id.trim().to_string(),
+                name: template.name.trim().to_string(),
+                kind: template.kind,
+                dosage: if is_med {
+                    clean_opt_string(template.dosage.as_deref())
+                } else {
+                    None
+                },
+                instructions: clean_opt_string(template.instructions.as_deref()),
+                schedule: template.schedule.clone(),
+                timezone_policy: template.timezone_policy.clone(),
+                tags: clean_tags(&template.tags),
+                pills_per_dose: if is_med { template.pills_per_dose } else { None },
+                refill_reminder_days: if is_med {
+                    template.refill_reminder_days
+                } else {
+                    None
+                },
+                rxcui: if is_med {
+                    clean_opt_string(template.rxcui.as_deref())
+                } else {
+                    None
+                },
+                created_at: template.created_at,
+                updated_at: template.updated_at,
+            },
+            now_ms,
+        )
+    }
+
+    /// Deletes a [`Template`] by appending a `TemplateDeleted` tombstone event.
+    pub fn delete_template(
+        &self,
+        template_id: &str,
+        deleted_at: i64,
+        now_ms: i64,
+    ) -> Result<WireEvent, EventError> {
+        let trimmed = template_id.trim();
+        if trimmed.is_empty() {
+            return Err(EventError::InvalidArgument(
+                "Template id cannot be empty".to_string(),
+            ));
+        }
+        self.append_local(
+            DomainEvent::TemplateDeleted {
+                template_id: trimmed.to_string(),
+                deleted_at,
+            },
+            now_ms,
+        )
+    }
+
+    pub fn list_templates(
+        &self,
+        user_id: &str,
+        kind: Option<ReminderKind>,
+    ) -> Result<Vec<Template>, EventError> {
+        let inner = self.lock_inner()?;
+        Ok(inner.projection.list_templates(user_id, kind))
+    }
+
+    pub fn get_template(&self, id: &str) -> Result<Option<Template>, EventError> {
+        let inner = self.lock_inner()?;
+        Ok(inner.projection.get_template(id))
     }
 }
 
