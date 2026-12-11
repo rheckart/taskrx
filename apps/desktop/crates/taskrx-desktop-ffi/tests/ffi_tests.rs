@@ -1086,7 +1086,13 @@ fn reminders_tabs_and_schedule_filters_hide_one_time_tasks_by_default() {
             .collect();
         assert_eq!(
             filter_counts,
-            vec![("recurring", 1), ("backlog", 1), ("once", 4), ("all", 6)]
+            vec![
+                ("recurring", 1),
+                ("appointments", 0),
+                ("backlog", 1),
+                ("once", 4),
+                ("all", 6)
+            ]
         );
 
         // Backlog filter shows only backlog tasks.
@@ -2197,6 +2203,300 @@ fn phase4_fixed_zone_spacing_split_batches_and_anchored_plan_proposals() {
         );
         assert_eq!(stored_after_approve.reminder("t_prep").unwrap().overrides.len(), 1);
         assert_eq!(snapshot(app)["plans"]["pending_proposals_count"], 0);
+
+        taskrx_app_free(app);
+    }
+}
+
+#[test]
+fn templates_save_from_reminder_prefill_add_update_and_delete() {
+    unsafe {
+        let app = taskrx_app_new();
+        assert!(load_scene(app, "day"));
+        let now = snapshot(app)["now_ms"].as_i64().unwrap();
+
+        let snap = LegacySnapshot {
+            reminders: vec![LegacyReminder {
+                id: "m_lis".into(),
+                user_id: "user_scene".into(),
+                profile_id: default_profile_id(),
+                kind: ReminderKind::Medication,
+                name: "Lisinopril".into(),
+                rxcui: Some("314076".into()),
+                dosage: Some("10 mg".into()),
+                instructions: Some("Take with water".into()),
+                schedule: ScheduleTimes::Daily {
+                    times: vec!["08:00".into(), "20:00".into()],
+                },
+                timezone_policy: TimezonePolicy::FixedZone {
+                    zone_id: "America/Chicago".into(),
+                },
+                priority: Priority::Normal,
+                tags: vec!["bp".into(), "morning".into()],
+                pills_remaining: Some(30.0),
+                pills_per_dose: Some(1.5),
+                refill_reminder_days: Some(7),
+                caregiver_ids: Vec::new(),
+                active: true,
+                created_at: now - 10_000,
+                updated_at: now - 10_000,
+                pauses: Vec::new(),
+                overrides: Vec::new(),
+                notice_rules: Vec::new(),
+            }],
+            ..LegacySnapshot::default()
+        };
+        let backend = attach_recording(app, snap, now);
+
+        // 1. Save reminder as template from Reminders screen.
+        dispatch(
+            app,
+            json!({ "type": "save_reminder_as_template", "reminder_id": "m_lis" }),
+        );
+        let s1 = snapshot(app);
+        assert_eq!(s1["templates"]["count"], 1);
+        let tpl = &s1["templates"]["items"][0];
+        let tpl_id = tpl["id"].as_str().unwrap().to_string();
+        assert_eq!(tpl["name"], "Lisinopril");
+        assert_eq!(tpl["kind"], "medication");
+        assert_eq!(tpl["dosage"], "10 mg");
+        assert_eq!(tpl["instructions"], "Take with water");
+        assert_eq!(tpl["timezone_policy"], "fixed_zone");
+        assert_eq!(tpl["timezone_zone_id"], "America/Chicago");
+        assert_eq!(tpl["tags"], json!(["bp", "morning"]));
+        assert_eq!(tpl["pills_per_dose"], 1.5);
+        assert_eq!(tpl["refill_reminder_days"], 7);
+        assert_eq!(tpl["rxcui"], "314076");
+        assert_eq!(tpl["is_appointment"], false);
+
+        // Confirm WriteAction::UpsertTemplate was executed.
+        let writes = backend.take_writes();
+        assert!(writes.iter().flatten().any(|w| matches!(w, WriteAction::UpsertTemplate { .. })));
+
+        // 2. Apply template in Add screen and confirm EVERY field is pre-filled.
+        dispatch(app, json!({ "type": "switch_screen", "screen": "add" }));
+        dispatch(app, json!({ "type": "apply_template", "template_id": tpl_id }));
+        let s2 = snapshot(app);
+        assert_eq!(s2["add"]["selected_template_id"], tpl_id);
+        assert_eq!(s2["add"]["name"], "Lisinopril");
+        assert_eq!(s2["add"]["kind"], "medication");
+        assert_eq!(s2["add"]["dosage"], "10 mg");
+        assert_eq!(s2["add"]["instructions"], "Take with water");
+        assert_eq!(s2["add"]["schedule"]["kind"], "daily");
+        assert_eq!(s2["add"]["schedule"]["times"], "8:00 AM, 8:00 PM");
+        assert_eq!(s2["add"]["timezone_policy"], "fixed_zone");
+        assert_eq!(s2["add"]["timezone_zone_id"], "America/Chicago");
+        assert_eq!(s2["add"]["tags"], json!(["bp", "morning"]));
+        assert_eq!(s2["add"]["tags_text"], "bp, morning");
+        assert_eq!(s2["add"]["pills_per_dose"], "1.5");
+        assert_eq!(s2["add"]["refill_reminder_days"], "7");
+        assert_eq!(s2["add"]["rxcui"], "314076");
+        assert_eq!(s2["add"]["can_save"], true);
+
+        // 3. Save a new Reminder from the pre-filled form and verify all fields persisted.
+        dispatch(app, json!({ "type": "set_add_field", "field": "name", "value": "Lisinopril Copy" }));
+        dispatch(app, json!({ "type": "save_add" }));
+        let stored =
+            taskrx_desktop_service::data::Data::from_store(&backend.inner.store, "user_scene")
+                .unwrap();
+        let created = stored
+            .reminders
+            .iter()
+            .find(|r| r.name == "Lisinopril Copy")
+            .expect("created reminder from template");
+        assert_eq!(created.kind, ReminderKind::Medication);
+        assert_eq!(created.dosage.as_deref(), Some("10 mg"));
+        assert_eq!(created.instructions.as_deref(), Some("Take with water"));
+        assert_eq!(created.tags, vec!["bp", "morning"]);
+        assert_eq!(created.pills_per_dose, Some(1.5));
+        assert_eq!(created.refill_reminder_days, Some(7));
+        assert_eq!(stored.reminder_rxcui(&created.id), Some("314076"));
+        assert_eq!(
+            created.timezone_policy,
+            TimezonePolicy::FixedZone {
+                zone_id: "America/Chicago".into()
+            }
+        );
+
+        // 4. Create & update template from Add form, then delete it.
+        dispatch(app, json!({ "type": "switch_screen", "screen": "add" }));
+        dispatch(app, json!({ "type": "set_add_appointment", "enabled": true }));
+        dispatch(app, json!({ "type": "set_add_field", "field": "name", "value": "Lab Blood Draw" }));
+        dispatch(app, json!({ "type": "set_add_field", "field": "instructions", "value": "Fasting 12h" }));
+        dispatch(app, json!({ "type": "save_add_as_template" }));
+        let s3 = snapshot(app);
+        assert_eq!(s3["templates"]["count"], 2);
+        let lab_tpl_id = s3["add"]["selected_template_id"].as_str().unwrap().to_string();
+
+        // Update existing template in place.
+        dispatch(app, json!({ "type": "set_add_field", "field": "name", "value": "Lab Blood Draw (Quest)" }));
+        dispatch(
+            app,
+            json!({ "type": "save_add_as_template", "template_id": lab_tpl_id }),
+        );
+        let s4 = snapshot(app);
+        assert_eq!(s4["templates"]["count"], 2);
+        assert!(
+            s4["templates"]["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["id"] == lab_tpl_id
+                    && t["name"] == "Lab Blood Draw (Quest)"
+                    && t["is_appointment"] == true)
+        );
+
+        // Delete template removes it and clears selected_template_id.
+        dispatch(app, json!({ "type": "delete_template", "template_id": lab_tpl_id }));
+        let s5 = snapshot(app);
+        assert_eq!(s5["templates"]["count"], 1);
+        assert!(s5["add"]["selected_template_id"].is_null());
+        let del_writes = backend.take_writes();
+        assert!(
+            del_writes
+                .iter()
+                .flatten()
+                .any(|w| matches!(w, WriteAction::DeleteTemplate { .. }))
+        );
+
+        taskrx_app_free(app);
+    }
+}
+
+#[test]
+fn appointments_filter_and_quick_preset_follow_adr_0001() {
+    unsafe {
+        let app = taskrx_app_new();
+        assert!(load_scene(app, "day"));
+        let now = snapshot(app)["now_ms"].as_i64().unwrap();
+
+        let snap = LegacySnapshot {
+            reminders: vec![
+                LegacyReminder {
+                    id: "m_tagged".into(),
+                    user_id: "user_scene".into(),
+                    profile_id: default_profile_id(),
+                    kind: ReminderKind::Medication,
+                    name: "Infusion Med".into(),
+                    rxcui: None,
+                    dosage: Some("100mg".into()),
+                    instructions: None,
+                    schedule: ScheduleTimes::Once { at: now + 3_600_000 },
+                    timezone_policy: TimezonePolicy::default(),
+                    priority: Priority::Normal,
+                    // Even if tagged "appointment", a Medication is NEVER an appointment (ADR 0001).
+                    tags: vec!["appointment".into()],
+                    pills_remaining: None,
+                    pills_per_dose: None,
+                    refill_reminder_days: None,
+                    caregiver_ids: Vec::new(),
+                    active: true,
+                    created_at: now - 10_000,
+                    updated_at: now - 10_000,
+                    pauses: Vec::new(),
+                    overrides: Vec::new(),
+                    notice_rules: Vec::new(),
+                },
+                LegacyReminder {
+                    id: "t_regular".into(),
+                    user_id: "user_scene".into(),
+                    profile_id: default_profile_id(),
+                    kind: ReminderKind::Task,
+                    name: "Pay water bill".into(),
+                    rxcui: None,
+                    dosage: None,
+                    instructions: None,
+                    schedule: ScheduleTimes::Daily {
+                        times: vec!["09:00".into()],
+                    },
+                    timezone_policy: TimezonePolicy::default(),
+                    priority: Priority::Normal,
+                    tags: vec!["errands".into()],
+                    pills_remaining: None,
+                    pills_per_dose: None,
+                    refill_reminder_days: None,
+                    caregiver_ids: Vec::new(),
+                    active: true,
+                    created_at: now - 10_000,
+                    updated_at: now - 10_000,
+                    pauses: Vec::new(),
+                    overrides: Vec::new(),
+                    notice_rules: Vec::new(),
+                },
+                LegacyReminder {
+                    id: "t_appt".into(),
+                    user_id: "user_scene".into(),
+                    profile_id: default_profile_id(),
+                    kind: ReminderKind::Task,
+                    name: "Cardiologist follow-up".into(),
+                    rxcui: None,
+                    dosage: None,
+                    instructions: Some("Bring blood pressure log".into()),
+                    schedule: ScheduleTimes::Once { at: now + 7_200_000 },
+                    timezone_policy: TimezonePolicy::default(),
+                    priority: Priority::Normal,
+                    tags: vec!["Appointment".into()],
+                    pills_remaining: None,
+                    pills_per_dose: None,
+                    refill_reminder_days: None,
+                    caregiver_ids: Vec::new(),
+                    active: true,
+                    created_at: now - 10_000,
+                    updated_at: now - 10_000,
+                    pauses: Vec::new(),
+                    overrides: Vec::new(),
+                    notice_rules: Vec::new(),
+                },
+            ],
+            ..LegacySnapshot::default()
+        };
+        let backend = attach_recording(app, snap, now);
+
+        // 1. Medications tab refuses Appointments filter and reports is_appointment=false on m_tagged.
+        dispatch(app, json!({ "type": "switch_screen", "screen": "reminders" }));
+        dispatch(app, json!({ "type": "set_reminders_filter", "filter": "appointments" }));
+        let med_snap = snapshot(app);
+        assert_eq!(med_snap["reminders"]["tab"], "medication");
+        assert_eq!(med_snap["reminders"]["filter"], "all");
+        assert_eq!(med_snap["reminders"]["items"][0]["is_appointment"], false);
+
+        // 2. Tasks tab -> Appointments filter shows only Task reminders tagged "appointment".
+        dispatch(app, json!({ "type": "switch_reminders_tab", "tab": "task" }));
+        dispatch(app, json!({ "type": "set_reminders_filter", "filter": "appointments" }));
+        let appt_snap = snapshot(app);
+        assert_eq!(appt_snap["reminders"]["filter"], "appointments");
+        let items = appt_snap["reminders"]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["id"], "t_appt");
+        assert_eq!(items[0]["is_appointment"], true);
+
+        // 3. Add view quick Appointment preset creates a Task tagged "appointment" (never a 3rd Kind).
+        dispatch(app, json!({ "type": "switch_screen", "screen": "add" }));
+        dispatch(app, json!({ "type": "set_add_appointment", "enabled": true }));
+        let add_snap = snapshot(app);
+        assert_eq!(add_snap["add"]["kind"], "task");
+        assert_eq!(add_snap["add"]["is_appointment"], true);
+        assert_eq!(add_snap["add"]["tags"], json!(["appointment"]));
+        assert_eq!(add_snap["add"]["schedule"]["kind"], "once");
+
+        dispatch(app, json!({ "type": "set_add_field", "field": "name", "value": "Dental cleaning" }));
+        dispatch(app, json!({ "type": "save_add" }));
+
+        let stored =
+            taskrx_desktop_service::data::Data::from_store(&backend.inner.store, "user_scene")
+                .unwrap();
+        let created = stored
+            .reminders
+            .iter()
+            .find(|r| r.name == "Dental cleaning")
+            .expect("created appointment task");
+        assert_eq!(created.kind, ReminderKind::Task);
+        assert!(taskrx_core::domain::is_appointment(created));
+
+        // Now Appointments filter lists both appointments.
+        dispatch(app, json!({ "type": "switch_screen", "screen": "reminders" }));
+        let after = snapshot(app);
+        assert_eq!(after["reminders"]["items"].as_array().unwrap().len(), 2);
 
         taskrx_app_free(app);
     }

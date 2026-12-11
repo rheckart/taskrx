@@ -276,7 +276,7 @@ ColumnLayout {
             CardRow {
                 objectName: "reminderCard"
                 Layout.fillWidth: true
-                highlighted: !!reminderItem.editing
+                highlighted: !!reminderItem.editing || !!reminderItem.is_appointment
 
                 RowLayout {
                     Layout.fillWidth: true
@@ -286,13 +286,42 @@ ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 2
 
-                        Label {
+                        RowLayout {
                             Layout.fillWidth: true
-                            text: reminderItem.title || reminderItem.name || ""
-                            font.pixelSize: 15
-                            font.bold: true
-                            color: theme.foreground
-                            elide: Text.ElideRight
+                            spacing: 6
+
+                            Label {
+                                text: reminderItem.title || reminderItem.name || ""
+                                font.pixelSize: 15
+                                font.bold: true
+                                color: theme.foreground
+                                elide: Text.ElideRight
+                                Layout.fillWidth: !reminderItem.is_appointment
+                                Layout.maximumWidth: 340
+                            }
+
+                            Rectangle {
+                                objectName: "appointmentBadge"
+                                visible: !!reminderItem.is_appointment
+                                radius: Math.min(6, theme.radius)
+                                color: theme.accent
+                                implicitWidth: apptBadgeLabel.implicitWidth + 10
+                                implicitHeight: apptBadgeLabel.implicitHeight + 4
+
+                                Label {
+                                    id: apptBadgeLabel
+                                    anchors.centerIn: parent
+                                    text: "Appointment"
+                                    font.pixelSize: 11
+                                    font.bold: true
+                                    color: theme.accentForeground
+                                }
+                            }
+
+                            Item {
+                                visible: !!reminderItem.is_appointment
+                                Layout.fillWidth: true
+                            }
                         }
 
                         Label {
@@ -332,6 +361,17 @@ ColumnLayout {
                         text: reminderItem.waiting_word || "Saving…"
                         font.pixelSize: 12
                         color: theme.textSecondary
+                    }
+
+                    StyledButton {
+                        objectName: "saveAsTemplateButton_" + (reminderItem.id || "")
+                        compact: true
+                        visible: !reminderItem.in_flight
+                        text: "Save as template"
+                        onClicked: bridge.dispatch({
+                            type: "save_reminder_as_template",
+                            reminder_id: reminderItem.id
+                        })
                     }
 
                     StyledButton {
@@ -461,6 +501,32 @@ ColumnLayout {
                         field: "instructions",
                         value: text
                     })
+                }
+
+                RowLayout {
+                    visible: reminderEditor.isTask
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    StyledButton {
+                        objectName: reminderEditor.visible ? "editAppointmentToggle" : ""
+                        compact: true
+                        primary: !!reminderEditor.edit.is_appointment
+                        text: reminderEditor.edit.is_appointment ? "Appointment ✓" : "Mark as appointment"
+                        onClicked: bridge.dispatch({
+                            type: "set_edit_appointment",
+                            enabled: !reminderEditor.edit.is_appointment
+                        })
+                    }
+
+                    Label {
+                        visible: !!reminderEditor.edit.is_appointment
+                        Layout.fillWidth: true
+                        text: "Tagged “appointment” — shown under Tasks → Appointments."
+                        font.pixelSize: 11
+                        color: theme.accent
+                        elide: Text.ElideRight
+                    }
                 }
 
                 Label {

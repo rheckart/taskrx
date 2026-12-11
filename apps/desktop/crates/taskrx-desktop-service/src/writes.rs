@@ -20,6 +20,7 @@ use taskrx_core::events::{DomainEvent, EventStore, PatchField, ReminderEventPatc
 use taskrx_core::parser::ReminderDraft;
 use taskrx_core::plan::{PlanProposal, validate_plan};
 use taskrx_core::schedule::scheduled_dose_units_at;
+use taskrx_core::template::{Template, template_from_reminder, validate_template};
 use taskrx_core::time::resolve_zone;
 
 use crate::data::Data;
@@ -99,6 +100,17 @@ pub enum WriteAction {
         proposals: Vec<PlanProposal>,
         updated_at: i64,
     },
+    /// Creates or updates a reusable [`Template`] via `EventStore::upsert_template`, syncing
+    /// automatically through the E2EE event log (`TemplateUpserted`).
+    UpsertTemplate {
+        template: Template,
+    },
+    /// Deletes a reusable [`Template`] via `EventStore::delete_template`, syncing automatically
+    /// through the E2EE event log (`TemplateDeleted`).
+    DeleteTemplate {
+        template_id: String,
+        deleted_at: i64,
+    },
 }
 
 /// Applies `writes` to `store` right away, returning an error if any write fails validation or I/O.
@@ -166,6 +178,19 @@ pub fn execute_writes(
             } => {
                 store
                     .apply_plan_proposals(proposals, *updated_at, now)
+                    .map_err(|e| e.to_string())?;
+            }
+            WriteAction::UpsertTemplate { template } => {
+                store
+                    .upsert_template(template, now)
+                    .map_err(|e| e.to_string())?;
+            }
+            WriteAction::DeleteTemplate {
+                template_id,
+                deleted_at,
+            } => {
+                store
+                    .delete_template(template_id, *deleted_at, now)
                     .map_err(|e| e.to_string())?;
             }
         }
@@ -308,12 +333,30 @@ pub struct ReminderPatch {
     pub instructions: PatchField<String>,
     pub schedule: Option<ScheduleTimes>,
     pub timezone_policy: Option<TimezonePolicy>,
+    pub tags: Option<Vec<String>>,
     pub active: Option<bool>,
     /// Only a count the person explicitly typed: emits `SupplySet` only when `Some`.
     pub pills_remaining: Option<f64>,
     pub pauses: Option<Vec<PauseWindow>>,
     pub overrides: Option<Vec<OccurrenceOverride>>,
     pub notice_rules: Option<Vec<NoticeRule>>,
+}
+
+fn clean_opt_string(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn clean_tags(tags: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(tags.len());
+    for tag in tags {
+        let trimmed = tag.trim();
+        if !trimmed.is_empty() && !out.iter().any(|existing: &String| existing == trimmed) {
+            out.push(trimmed.to_string());
+        }
+    }
+    out
 }
 
 fn validate_timezone_policy(policy: &TimezonePolicy) -> Result<TimezonePolicy, Refusal> {
@@ -354,6 +397,7 @@ pub fn reminder_patch_events(
         instructions: patch.instructions.clone(),
         schedule: patch.schedule.clone(),
         timezone_policy,
+        tags: patch.tags.as_deref().map(clean_tags),
         active: patch.active,
         pauses: patch.pauses.clone(),
         overrides: patch.overrides.clone(),
@@ -366,6 +410,7 @@ pub fn reminder_patch_events(
         || !field_patch.instructions.is_unchanged()
         || field_patch.schedule.is_some()
         || field_patch.timezone_policy.is_some()
+        || field_patch.tags.is_some()
         || field_patch.active.is_some()
         || field_patch.pauses.is_some()
         || field_patch.overrides.is_some()
@@ -401,6 +446,7 @@ pub struct NewReminder {
     pub schedule: ScheduleTimes,
     pub timezone_policy: TimezonePolicy,
     pub priority: Option<Priority>,
+    pub tags: Vec<String>,
     pub rxcui: Option<String>,
     pub pills_remaining: Option<f64>,
     pub pills_per_dose: Option<f64>,
@@ -425,6 +471,7 @@ impl NewReminder {
             schedule: draft.schedule.clone(),
             timezone_policy: TimezonePolicy::default(),
             priority: Some(draft.priority),
+            tags: Vec::new(),
             rxcui: draft.rxcui.clone(),
             pills_remaining: draft.pills_remaining,
             pills_per_dose: draft.pills_per_dose,
@@ -443,6 +490,7 @@ impl NewReminder {
             schedule: ScheduleTimes::Once { at },
             timezone_policy: TimezonePolicy::default(),
             priority: None,
+            tags: Vec::new(),
             rxcui: None,
             pills_remaining: None,
             pills_per_dose: None,
@@ -477,7 +525,7 @@ pub fn reminder_create_events(
         schedule: new.schedule.clone(),
         timezone_policy,
         priority: new.priority.unwrap_or(Priority::Normal),
-        tags: Vec::new(),
+        tags: clean_tags(&new.tags),
         pills_remaining: new.pills_remaining,
         pills_per_dose: new.pills_per_dose,
         refill_reminder_days: new.refill_reminder_days,
@@ -878,6 +926,118 @@ pub fn apply_plan_proposals_action(
     Ok(WriteAction::ApplyPlanProposals {
         proposals,
         updated_at: now,
+    })
+}
+
+/// Input for creating or updating a reusable [`Template`] (strictly Medication or Task per ADR 0001).
+#[derive(Debug, Clone, PartialEq)]
+pub struct UpsertTemplateInput {
+    pub template_id: Option<String>,
+    pub name: String,
+    pub kind: ReminderKind,
+    pub dosage: Option<String>,
+    pub instructions: Option<String>,
+    pub schedule: ScheduleTimes,
+    pub timezone_policy: TimezonePolicy,
+    pub tags: Vec<String>,
+    pub pills_per_dose: Option<f64>,
+    pub refill_reminder_days: Option<i32>,
+    pub rxcui: Option<String>,
+}
+
+/// Validates and packages a create/update template write (`WriteAction::UpsertTemplate`).
+/// Medication-only fields are stripped when `input.kind == ReminderKind::Task` (ADR 0001).
+pub fn upsert_template_action(
+    data: &Data,
+    user_id: &str,
+    input: &UpsertTemplateInput,
+    now: i64,
+) -> Result<(String, WriteAction), Refusal> {
+    let trimmed_user = user_id.trim();
+    if trimmed_user.is_empty() {
+        return Err(Refusal::Rejected("Missing user_id".into()));
+    }
+    let timezone_policy = validate_timezone_policy(&input.timezone_policy)?;
+    let (id, created_at) = match input.template_id.as_deref() {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(Refusal::Rejected("Template id cannot be empty".into()));
+            }
+            let existing_created = data
+                .template(trimmed)
+                .map(|t| t.created_at)
+                .filter(|&ts| ts > 0)
+                .unwrap_or(now);
+            (trimmed.to_string(), existing_created)
+        }
+        None => (uuid::Uuid::new_v4().to_string(), now),
+    };
+    let is_med = input.kind == ReminderKind::Medication;
+    let template = Template {
+        id: id.clone(),
+        user_id: trimmed_user.to_string(),
+        name: input.name.trim().to_string(),
+        kind: input.kind,
+        dosage: if is_med {
+            clean_opt_string(input.dosage.as_deref())
+        } else {
+            None
+        },
+        instructions: clean_opt_string(input.instructions.as_deref()),
+        schedule: input.schedule.clone(),
+        timezone_policy,
+        tags: clean_tags(&input.tags),
+        pills_per_dose: if is_med { input.pills_per_dose } else { None },
+        refill_reminder_days: if is_med {
+            input.refill_reminder_days
+        } else {
+            None
+        },
+        rxcui: if is_med {
+            clean_opt_string(input.rxcui.as_deref())
+        } else {
+            None
+        },
+        created_at,
+        updated_at: now,
+    };
+    validate_template(&template).map_err(Refusal::Rejected)?;
+    Ok((id, WriteAction::UpsertTemplate { template }))
+}
+
+/// Builds a [`WriteAction::UpsertTemplate`] from an existing [`Reminder`] via
+/// [`taskrx_core::template::template_from_reminder`], preserving its RxCUI when present.
+pub fn template_from_reminder_action(
+    data: &Data,
+    reminder_id: &str,
+    now: i64,
+) -> Result<(String, WriteAction), Refusal> {
+    let trimmed = reminder_id.trim();
+    if trimmed.is_empty() {
+        return Err(Refusal::Rejected("Reminder id cannot be empty".into()));
+    }
+    let reminder = data.reminder(trimmed).ok_or(Refusal::NotFound)?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let template = template_from_reminder(reminder, &id, data.reminder_rxcui(&reminder.id), now);
+    validate_template(&template).map_err(Refusal::Rejected)?;
+    Ok((id, WriteAction::UpsertTemplate { template }))
+}
+
+/// Builds a [`WriteAction::DeleteTemplate`] tombstone for an existing template.
+pub fn delete_template_action(
+    data: &Data,
+    template_id: &str,
+    now: i64,
+) -> Result<WriteAction, Refusal> {
+    let trimmed = template_id.trim();
+    if trimmed.is_empty() {
+        return Err(Refusal::Rejected("Template id cannot be empty".into()));
+    }
+    let _ = data.template(trimmed).ok_or(Refusal::NotFound)?;
+    Ok(WriteAction::DeleteTemplate {
+        template_id: trimmed.to_string(),
+        deleted_at: now,
     })
 }
 
@@ -1289,6 +1449,7 @@ mod tests {
                 },
                 timezone_policy: TimezonePolicy::default(),
                 priority: Some(Priority::Normal),
+                tags: Vec::new(),
                 rxcui: None,
                 pills_remaining: Some(10.0),
                 pills_per_dose: Some(2.5),
@@ -1462,6 +1623,7 @@ mod tests {
                 schedule: ScheduleTimes::None,
                 timezone_policy: TimezonePolicy::default(),
                 priority: Some(Priority::Normal),
+                tags: Vec::new(),
                 rxcui: None,
                 pills_remaining: Some(0.3),
                 pills_per_dose: Some(0.1),
@@ -1528,6 +1690,7 @@ mod tests {
                 },
                 timezone_policy: TimezonePolicy::default(),
                 priority: Some(Priority::Normal),
+                tags: Vec::new(),
                 rxcui: None,
                 pills_remaining: Some(10.0),
                 pills_per_dose: None,
@@ -1549,6 +1712,7 @@ mod tests {
                 },
                 timezone_policy: TimezonePolicy::default(),
                 priority: Some(Priority::Normal),
+                tags: Vec::new(),
                 rxcui: None,
                 pills_remaining: Some(10.0),
                 pills_per_dose: Some(2.0),
@@ -1682,6 +1846,7 @@ mod tests {
                 },
                 timezone_policy: TimezonePolicy::default(),
                 priority: Some(Priority::Normal),
+                tags: Vec::new(),
                 rxcui: None,
                 pills_remaining: Some(10.0),
                 pills_per_dose: Some(1.0),
@@ -1919,6 +2084,7 @@ mod tests {
                 zone_id: "America/Chicago".into(),
             },
             priority: Some(Priority::Normal),
+            tags: Vec::new(),
             rxcui: None,
             pills_remaining: None,
             pills_per_dose: None,
@@ -2067,6 +2233,154 @@ mod tests {
             ScheduleTimes::Daily {
                 times: vec!["18:30".into()]
             }
+        );
+    }
+
+    #[test]
+    fn template_write_actions_create_update_from_reminder_and_delete() {
+        let store = EventStore::open_in_memory(MasterKey::generate(), "dev_test").unwrap();
+        let (med_id, med_ev) = reminder_create_events(
+            "user_1",
+            &NewReminder {
+                profile_id: default_profile_id(),
+                kind: ReminderKind::Medication,
+                name: "Metformin".into(),
+                dosage: Some("500mg".into()),
+                instructions: Some("With dinner".into()),
+                schedule: ScheduleTimes::Daily {
+                    times: vec!["18:00".into()],
+                },
+                timezone_policy: TimezonePolicy::FixedZone {
+                    zone_id: "America/New_York".into(),
+                },
+                priority: Some(Priority::Normal),
+                tags: vec![" evening ".into(), "evening".into()],
+                rxcui: Some("861004".into()),
+                pills_remaining: Some(30.0),
+                pills_per_dose: Some(1.0),
+                refill_reminder_days: Some(5),
+            },
+            AT,
+        )
+        .unwrap();
+        let mut appt = NewReminder::task(
+            "Dentist".into(),
+            Some("Bring insurance card".into()),
+            AT + 86_400_000,
+        );
+        appt.tags = vec!["appointment".into(), "health".into()];
+        let (appt_id, appt_ev) = reminder_create_events("user_1", &appt, AT + 1).unwrap();
+        execute_writes(
+            &store,
+            &[WriteAction::Events(med_ev), WriteAction::Events(appt_ev)],
+            AT + 1,
+        )
+        .unwrap();
+        let data = Data::from_store(&store, "user_1").unwrap();
+        assert_eq!(data.reminder(&med_id).unwrap().tags, vec!["evening"]);
+        assert!(taskrx_core::domain::is_appointment(
+            data.reminder(&appt_id).unwrap()
+        ));
+
+        // 1. Save Medication reminder as template (preserves rxcui, pills_per_dose, refill_reminder_days, timezone_policy, tags).
+        let (med_tpl_id, med_tpl_action) =
+            template_from_reminder_action(&data, &med_id, AT + 10).unwrap();
+        // 2. Save Appointment Task reminder as template (preserves appointment tag, strips med fields).
+        let (appt_tpl_id, appt_tpl_action) =
+            template_from_reminder_action(&data, &appt_id, AT + 11).unwrap();
+        execute_writes(&store, &[med_tpl_action, appt_tpl_action], AT + 11).unwrap();
+
+        let data = Data::from_store(&store, "user_1").unwrap();
+        assert_eq!(data.templates.len(), 2);
+        let med_tpl = data.template(&med_tpl_id).unwrap();
+        assert_eq!(med_tpl.name, "Metformin");
+        assert_eq!(med_tpl.kind, ReminderKind::Medication);
+        assert_eq!(med_tpl.dosage.as_deref(), Some("500mg"));
+        assert_eq!(med_tpl.instructions.as_deref(), Some("With dinner"));
+        assert_eq!(med_tpl.rxcui.as_deref(), Some("861004"));
+        assert_eq!(med_tpl.pills_per_dose, Some(1.0));
+        assert_eq!(med_tpl.refill_reminder_days, Some(5));
+        assert_eq!(med_tpl.tags, vec!["evening"]);
+        assert_eq!(
+            med_tpl.timezone_policy,
+            TimezonePolicy::FixedZone {
+                zone_id: "America/New_York".into()
+            }
+        );
+
+        let appt_tpl = data.template(&appt_tpl_id).unwrap();
+        assert_eq!(appt_tpl.name, "Dentist");
+        assert_eq!(appt_tpl.kind, ReminderKind::Task);
+        assert_eq!(appt_tpl.dosage, None);
+        assert_eq!(appt_tpl.rxcui, None);
+        assert_eq!(appt_tpl.tags, vec!["appointment", "health"]);
+
+        // 3. Upsert (update) existing template preserves created_at and validates bad input.
+        let (_, update_action) = upsert_template_action(
+            &data,
+            "user_1",
+            &UpsertTemplateInput {
+                template_id: Some(med_tpl_id.clone()),
+                name: "Metformin ER".into(),
+                kind: ReminderKind::Medication,
+                dosage: Some("1000mg".into()),
+                instructions: Some("With dinner".into()),
+                schedule: ScheduleTimes::Daily {
+                    times: vec!["19:00".into()],
+                },
+                timezone_policy: TimezonePolicy::FollowLocalClock,
+                tags: vec!["evening".into()],
+                pills_per_dose: Some(2.0),
+                refill_reminder_days: Some(10),
+                rxcui: Some("861004".into()),
+            },
+            AT + 20,
+        )
+        .unwrap();
+        execute_writes(&store, &[update_action], AT + 20).unwrap();
+        let data = Data::from_store(&store, "user_1").unwrap();
+        let updated = data.template(&med_tpl_id).unwrap();
+        assert_eq!(updated.name, "Metformin ER");
+        assert_eq!(updated.dosage.as_deref(), Some("1000mg"));
+        assert_eq!(updated.pills_per_dose, Some(2.0));
+        assert_eq!(updated.created_at, AT + 10);
+        assert_eq!(updated.updated_at, AT + 20);
+
+        // Task template rejects AsNeeded schedule; bad timezone rejected.
+        assert!(matches!(
+            upsert_template_action(
+                &data,
+                "user_1",
+                &UpsertTemplateInput {
+                    template_id: None,
+                    name: "Bad task".into(),
+                    kind: ReminderKind::Task,
+                    dosage: None,
+                    instructions: None,
+                    schedule: ScheduleTimes::AsNeeded {
+                        min_gap_minutes: 60,
+                        max_per_24h: None,
+                    },
+                    timezone_policy: TimezonePolicy::FollowLocalClock,
+                    tags: Vec::new(),
+                    pills_per_dose: None,
+                    refill_reminder_days: None,
+                    rxcui: None,
+                },
+                AT + 25,
+            ),
+            Err(Refusal::Rejected(_))
+        ));
+
+        // 4. Delete template removes it from projection; deleting missing returns NotFound.
+        let del_action = delete_template_action(&data, &med_tpl_id, AT + 30).unwrap();
+        execute_writes(&store, &[del_action], AT + 30).unwrap();
+        let data = Data::from_store(&store, "user_1").unwrap();
+        assert_eq!(data.templates.len(), 1);
+        assert!(data.template(&med_tpl_id).is_none());
+        assert_eq!(
+            delete_template_action(&data, &med_tpl_id, AT + 31),
+            Err(Refusal::NotFound)
         );
     }
 }

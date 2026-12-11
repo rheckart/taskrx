@@ -6,12 +6,12 @@ use serde::Serialize;
 use taskrx_core::batch::{batch_slots_with_spacing, batch_text};
 use taskrx_core::domain::{
     DEFAULT_PROFILE_ID, DEFAULT_PROFILE_NAME, InstanceStatus, PlanStepAction, ReminderAction,
-    ReminderKind, ReminderPhase, ScheduleTimes, TimezonePolicy, normalize_profile_id,
+    ReminderKind, ReminderPhase, ScheduleTimes, TimezonePolicy, is_appointment, normalize_profile_id,
     reminder_actions, reminder_phase_in_zone,
 };
 use taskrx_core::schedule::{effective_zone, scheduled_dose_units_at};
 use taskrx_core::tasks::plus_days_at_same_time;
-use taskrx_core::time::local_date;
+use taskrx_core::time::{local_date, resolve_zone};
 use taskrx_core::timeline::TimelineRow;
 use taskrx_desktop_service::data::Data;
 use taskrx_desktop_service::screens::backlog::{BacklogEntry, backlog, just_recorded};
@@ -24,7 +24,9 @@ use taskrx_desktop_service::screens::timing::{
 };
 use taskrx_desktop_service::screens::today::{AsNeeded, Row, Today};
 
-use crate::state::{Phase, RemindersFilter, Screen, UiState, row_key};
+use crate::state::{
+    Phase, RemindersFilter, Screen, UiState, format_tags_text, has_appointment_tag, row_key,
+};
 use crate::words;
 
 /// How far ahead of `now` a "due together" batch slot surfaces inline in the scheduled list.
@@ -63,6 +65,7 @@ pub struct Snapshot {
     pub profiles: ProfilesSnapshot,
     pub spacing_rules: SpacingRulesSnapshot,
     pub plans: PlansSnapshot,
+    pub templates: TemplatesSnapshot,
     pub badges: BadgesSnapshot,
     pub today: Option<TodaySnapshot>,
     pub catch_up: Option<CatchUpSnapshot>,
@@ -480,9 +483,35 @@ pub struct PlansSnapshot {
 }
 
 #[derive(Debug, Serialize)]
+pub struct TemplateItemSnapshot {
+    pub id: String,
+    pub name: String,
+    pub kind: &'static str,
+    pub kind_label: &'static str,
+    pub dosage: Option<String>,
+    pub instructions: Option<String>,
+    pub schedule_text: String,
+    pub timezone_policy: &'static str,
+    pub timezone_zone_id: Option<String>,
+    pub tags: Vec<String>,
+    pub is_appointment: bool,
+    pub pills_per_dose: Option<f64>,
+    pub refill_reminder_days: Option<i32>,
+    pub rxcui: Option<String>,
+    pub subtitle: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TemplatesSnapshot {
+    pub count: usize,
+    pub items: Vec<TemplateItemSnapshot>,
+}
+
+#[derive(Debug, Serialize)]
 pub struct AddSnapshot {
     pub profile_id: String,
     pub profile_name: String,
+    pub selected_template_id: Option<String>,
     pub phrase: String,
     pub has_reading: bool,
     pub understood: bool,
@@ -497,6 +526,12 @@ pub struct AddSnapshot {
     pub timezone_policy: &'static str,
     pub timezone_zone_id: String,
     pub timezone_valid: bool,
+    pub tags: Vec<String>,
+    pub tags_text: String,
+    pub is_appointment: bool,
+    pub pills_per_dose: String,
+    pub refill_reminder_days: String,
+    pub rxcui: String,
     pub saving: bool,
     pub waiting_word: Option<&'static str>,
     pub can_save: bool,
@@ -516,6 +551,9 @@ pub struct EditReminderSnapshot {
     pub timezone_policy: &'static str,
     pub timezone_zone_id: String,
     pub timezone_valid: bool,
+    pub tags: Vec<String>,
+    pub tags_text: String,
+    pub is_appointment: bool,
     pub can_save: bool,
     pub cannot_save_hint: Option<String>,
 }
@@ -540,6 +578,8 @@ pub struct ReminderItemSnapshot {
     pub timezone_policy: &'static str,
     pub timezone_zone_id: Option<String>,
     pub timezone_label: Option<String>,
+    pub tags: Vec<String>,
+    pub is_appointment: bool,
     pub phase: &'static str,
     pub phase_text: &'static str,
     pub paused: bool,
@@ -1525,6 +1565,69 @@ fn build_profiles(s: &UiState) -> ProfilesSnapshot {
     }
 }
 
+fn build_templates(s: &UiState) -> TemplatesSnapshot {
+    let Some(data) = s.data.as_ref() else {
+        return TemplatesSnapshot {
+            count: 0,
+            items: Vec::new(),
+        };
+    };
+    let items: Vec<TemplateItemSnapshot> = data
+        .templates
+        .iter()
+        .map(|t| {
+            let (timezone_policy, timezone_zone_id, eff_zone) = match &t.timezone_policy {
+                TimezonePolicy::FollowLocalClock => ("follow_local_clock", None, s.zone.clone()),
+                TimezonePolicy::FixedZone { zone_id } => {
+                    let trimmed = zone_id.trim();
+                    let z_str = (!trimmed.is_empty()).then(|| trimmed.to_string());
+                    let resolved = z_str
+                        .as_deref()
+                        .and_then(resolve_zone)
+                        .unwrap_or_else(|| s.zone.clone());
+                    ("fixed_zone", z_str, resolved)
+                }
+            };
+            let is_appt = t.kind == ReminderKind::Task && has_appointment_tag(&t.tags);
+            let kind_label = if t.kind == ReminderKind::Medication {
+                "Medication"
+            } else {
+                "Task"
+            };
+            let schedule_text = words::schedule(&t.schedule, &eff_zone);
+            let mut parts: Vec<String> = vec![kind_label.to_string()];
+            if is_appt {
+                parts.push("Appointment".to_string());
+            }
+            if let Some(d) = t.dosage.as_deref().filter(|d| !d.trim().is_empty()) {
+                parts.push(d.to_string());
+            }
+            parts.push(schedule_text.clone());
+            TemplateItemSnapshot {
+                id: t.id.clone(),
+                name: t.name.clone(),
+                kind: t.kind.wire(),
+                kind_label,
+                dosage: t.dosage.clone(),
+                instructions: t.instructions.clone(),
+                schedule_text,
+                timezone_policy,
+                timezone_zone_id,
+                tags: t.tags.clone(),
+                is_appointment: is_appt,
+                pills_per_dose: t.pills_per_dose,
+                refill_reminder_days: t.refill_reminder_days,
+                rxcui: t.rxcui.clone(),
+                subtitle: parts.join(" · "),
+            }
+        })
+        .collect();
+    TemplatesSnapshot {
+        count: items.len(),
+        items,
+    }
+}
+
 fn build_add(s: &UiState, now: i64) -> AddSnapshot {
     let a = &s.adding;
     let (profile_id, profile_name) = match s.data.as_ref() {
@@ -1562,6 +1665,10 @@ fn build_add(s: &UiState, now: i64) -> AddSnapshot {
             Some("Give it a name".to_string())
         } else if !timezone_valid {
             Some("Enter a valid IANA timezone, like America/New_York".to_string())
+        } else if let Err(msg) = a.parsed_pills_per_dose() {
+            Some(msg.to_string())
+        } else if let Err(msg) = a.parsed_refill_reminder_days() {
+            Some(msg.to_string())
         } else if !schedule.reading_valid {
             Some(schedule.reading_text.clone())
         } else {
@@ -1576,6 +1683,7 @@ fn build_add(s: &UiState, now: i64) -> AddSnapshot {
     AddSnapshot {
         profile_id,
         profile_name,
+        selected_template_id: a.selected_template_id.clone(),
         phrase: a.phrase.clone(),
         has_reading,
         understood,
@@ -1594,6 +1702,12 @@ fn build_add(s: &UiState, now: i64) -> AddSnapshot {
         },
         timezone_zone_id: a.timezone_zone_id.clone(),
         timezone_valid,
+        tags: a.tags.clone(),
+        tags_text: format_tags_text(&a.tags),
+        is_appointment: a.is_appointment(),
+        pills_per_dose: a.pills_per_dose.clone(),
+        refill_reminder_days: a.refill_reminder_days.clone(),
+        rxcui: a.rxcui.clone(),
         saving: false,
         waiting_word: None,
         can_save,
@@ -1640,6 +1754,9 @@ fn build_edit_reminder(s: &UiState, data: &Data, now: i64) -> Option<EditReminde
         },
         timezone_zone_id: edit.timezone_zone_id.clone(),
         timezone_valid,
+        tags: edit.tags.clone(),
+        tags_text: format_tags_text(&edit.tags),
+        is_appointment: edit.is_appointment(),
         can_save,
         cannot_save_hint,
     })
@@ -1659,6 +1776,9 @@ fn reminders_empty_text(
     match (tab, filter) {
         (ReminderKind::Task, RemindersFilter::Recurring) => {
             "No recurring tasks. Choose another filter above to see your other tasks.".to_string()
+        }
+        (ReminderKind::Task, RemindersFilter::Appointments) => {
+            "No appointments yet. Add a task and mark it as an appointment.".to_string()
         }
         (ReminderKind::Task, RemindersFilter::Backlog) => "No backlog tasks.".to_string(),
         (ReminderKind::Task, RemindersFilter::Once) => "No one-time tasks.".to_string(),
@@ -1696,16 +1816,12 @@ fn build_reminders(s: &UiState, data: &Data, profile_id: &str, now: i64) -> Remi
         .count();
     let kind_reminders: Vec<_> = active_all.into_iter().filter(|r| r.kind == tab).collect();
 
-    let count_for = |f: RemindersFilter| {
-        kind_reminders
-            .iter()
-            .filter(|r| f.matches(&r.schedule))
-            .count()
-    };
+    let count_for = |f: RemindersFilter| kind_reminders.iter().filter(|r| f.matches(r)).count();
 
     let candidate_filters: Vec<RemindersFilter> = match tab {
         ReminderKind::Task => vec![
             RemindersFilter::Recurring,
+            RemindersFilter::Appointments,
             RemindersFilter::Backlog,
             RemindersFilter::Once,
             RemindersFilter::All,
@@ -1740,23 +1856,23 @@ fn build_reminders(s: &UiState, data: &Data, profile_id: &str, now: i64) -> Remi
     let mut list: Vec<_> = kind_reminders
         .iter()
         .copied()
-        .filter(|r| current_filter.matches(&r.schedule))
+        .filter(|r| current_filter.matches(r))
         .collect();
-    if current_filter == RemindersFilter::Once {
+    if matches!(
+        current_filter,
+        RemindersFilter::Once | RemindersFilter::Appointments
+    ) {
         list.sort_by(|a, b| {
-            let at_a = match a.schedule {
-                ScheduleTimes::Once { at } => at,
-                _ => i64::MIN,
+            let rank = |s: &ScheduleTimes| match s {
+                ScheduleTimes::Once { at } if *at >= now => (0u8, *at),
+                ScheduleTimes::Once { at } => (2u8, i64::MAX - (*at).max(0)),
+                _ => (1u8, 0i64),
             };
-            let at_b = match b.schedule {
-                ScheduleTimes::Once { at } => at,
-                _ => i64::MIN,
-            };
-            let upcoming_a = at_a >= now;
-            let upcoming_b = at_b >= now;
-            upcoming_b
-                .cmp(&upcoming_a)
-                .then_with(|| if upcoming_a { at_a.cmp(&at_b) } else { at_b.cmp(&at_a) })
+            let (rank_a, key_a) = rank(&a.schedule);
+            let (rank_b, key_b) = rank(&b.schedule);
+            rank_a
+                .cmp(&rank_b)
+                .then_with(|| key_a.cmp(&key_b))
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
                 .then_with(|| a.id.cmp(&b.id))
         });
@@ -1819,6 +1935,8 @@ fn build_reminders(s: &UiState, data: &Data, profile_id: &str, now: i64) -> Remi
                 timezone_policy,
                 timezone_zone_id,
                 timezone_label,
+                tags: r.tags.clone(),
+                is_appointment: is_appointment(r),
                 phase: phase_wire,
                 phase_text,
                 paused,
@@ -2047,6 +2165,7 @@ impl Snapshot {
             profiles: build_profiles(s),
             spacing_rules: build_spacing_rules(s),
             plans: plans_snap,
+            templates: build_templates(s),
             badges,
             today: today_snap,
             catch_up: catch_up_snap,

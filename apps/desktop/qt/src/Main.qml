@@ -24,6 +24,7 @@ ApplicationWindow {
     readonly property var profiles: snap.profiles || ({})
     readonly property var spacingRules: snap.spacing_rules || ({})
     readonly property var plans: snap.plans || ({})
+    readonly property var templates: snap.templates || ({})
     readonly property bool multiProfile: !!(profiles.multi_profile)
     readonly property bool profilesOpen: !!(profiles.panel_open)
     readonly property bool spacingRulesOpen: !!(spacingRules.open)
@@ -398,6 +399,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             add: win.snap.add || ({})
                             profiles: win.profiles
+                            templates: win.templates
                             connected: bridge.connected
                         }
                     }

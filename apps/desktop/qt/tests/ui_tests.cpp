@@ -1426,6 +1426,114 @@ private slots:
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
+
+    void templatesAndAppointmentsWorkflowWithoutWarnings() {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        Bridge bridge;
+        QVERIFY(bridge.loadScene("reminders"));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("bridge", &bridge);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        window->resize(920, 960);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        // 1. Save a medication reminder as a template directly from RemindersView.
+        auto *saveTplBtn = findItem(window->contentItem(), "saveAsTemplateButton_r1");
+        QVERIFY(saveTplBtn);
+        QTRY_VERIFY(saveTplBtn->isVisible());
+        clickItem(window, saveTplBtn);
+        QTRY_COMPARE(bridge.state().value("templates").toMap().value("count").toInt(), 1);
+        const QString savedTplId = bridge.state()
+                                       .value("templates")
+                                       .toMap()
+                                       .value("items")
+                                       .toList()[0]
+                                       .toMap()
+                                       .value("id")
+                                       .toString();
+        QVERIFY(!savedTplId.isEmpty());
+
+        // 2. Switch to AddView -> From template card is visible; applying pre-fills form fields.
+        bridge.switchScreen("add");
+        auto *fromTemplateCard = findItem(window->contentItem(), "fromTemplateCard");
+        QVERIFY(fromTemplateCard);
+        QTRY_VERIFY(fromTemplateCard->isVisible());
+
+        auto *applyTplBtn = findItem(window->contentItem(), "applyTemplateButton_" + savedTplId);
+        QVERIFY(applyTplBtn);
+        clickItem(window, applyTplBtn);
+        auto *addNameInput = findItem(window->contentItem(), "addNameInput");
+        auto *addDosageInput = findItem(window->contentItem(), "addDosageInput");
+        QVERIFY(addNameInput && addDosageInput);
+        QTRY_COMPARE(addNameInput->property("text").toString(), QString("Lisinopril"));
+        QTRY_COMPARE(addDosageInput->property("text").toString(), QString("10 mg"));
+
+        // 3. Delete the unused template inline from AddView -> From template card hides.
+        auto *deleteTplBtn = findItem(window->contentItem(), "deleteTemplateButton_" + savedTplId);
+        QVERIFY(deleteTplBtn);
+        clickItem(window, deleteTplBtn);
+        QTRY_COMPARE(bridge.state().value("templates").toMap().value("count").toInt(), 0);
+        QTRY_VERIFY(!fromTemplateCard->isVisible());
+
+        // 4. Quick Appointment preset in AddView creates a Task tagged "appointment" (ADR 0001).
+        auto *apptPresetBtn = findItem(window->contentItem(), "appointmentPresetButton");
+        QVERIFY(apptPresetBtn && apptPresetBtn->isVisible());
+        clickItem(window, apptPresetBtn);
+        QTRY_COMPARE(bridge.state().value("add").toMap().value("kind").toString(), QString("task"));
+        QTRY_COMPARE(bridge.state().value("add").toMap().value("is_appointment").toBool(), true);
+        auto *addTagsInput = findItem(window->contentItem(), "addTagsInput");
+        QVERIFY(addTagsInput);
+        QTRY_COMPARE(addTagsInput->property("text").toString(), QString("appointment"));
+
+        bridge.dispatch({{"type", "set_add_field"}, {"field", "name"}, {"value", "Cardiology checkup"}});
+        bridge.dispatch({{"type", "set_add_field"}, {"field", "instructions"}, {"value", "Bring medication list"}});
+        bridge.dispatch({{"type", "save_add_as_template"}});
+        QTRY_COMPARE(bridge.state().value("templates").toMap().value("count").toInt(), 1);
+        QTRY_VERIFY(fromTemplateCard->isVisible());
+
+        auto *saveAddBtn = findItem(window->contentItem(), "saveAddButton");
+        QVERIFY(saveAddBtn);
+        QTRY_VERIFY(saveAddBtn->isVisible());
+        QCOMPARE(saveAddBtn->property("text").toString(), QString("Save appointment"));
+        clickItem(window, saveAddBtn);
+        QTRY_COMPARE(bridge.screen(), QString("today"));
+
+        // 5. RemindersView -> Tasks -> Appointments filter shows highlighted row with Appointment badge.
+        bridge.switchScreen("reminders");
+        auto *remTasksTab = findItem(window->contentItem(), "remindersTabTasks");
+        QVERIFY(remTasksTab);
+        clickItem(window, remTasksTab);
+        auto *apptFilterBtn = findItem(window->contentItem(), "remindersFilter_appointments");
+        QVERIFY(apptFilterBtn);
+        QTRY_VERIFY(apptFilterBtn->isVisible());
+        clickItem(window, apptFilterBtn);
+
+        QTRY_COMPARE(bridge.state().value("reminders").toMap().value("filter").toString(),
+                     QString("appointments"));
+        QTRY_COMPARE(findAllVisibleItems(window->contentItem(), "reminderCard").size(), 1);
+        QTRY_COMPARE(findAllVisibleItems(window->contentItem(), "appointmentBadge").size(), 1);
+        const QVariantList apptItems = bridge.state().value("reminders").toMap().value("items").toList();
+        QCOMPARE(apptItems.size(), 1);
+        QCOMPARE(apptItems[0].toMap().value("name").toString(), QString("Cardiology checkup"));
+        QCOMPARE(apptItems[0].toMap().value("kind").toString(), QString("task"));
+        QCOMPARE(apptItems[0].toMap().value("is_appointment").toBool(), true);
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
 };
 
 QTEST_MAIN(TaskRxUiTests)

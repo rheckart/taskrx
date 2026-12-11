@@ -11,7 +11,9 @@ use taskrx_desktop_service::screens::timing::{
 };
 use taskrx_desktop_service::writes::Answer;
 
-use crate::state::{PlanOffsetMode, RemindersFilter, Screen, UiState};
+use crate::state::{
+    PlanOffsetMode, RemindersFilter, Screen, UiState, parse_tags_text, with_appointment_tag,
+};
 use crate::words;
 
 #[derive(Debug, Deserialize)]
@@ -193,6 +195,10 @@ pub enum AddFieldWire {
     Name,
     Dosage,
     Instructions,
+    Tags,
+    PillsPerDose,
+    RefillReminderDays,
+    Rxcui,
 }
 
 #[derive(Debug, Deserialize)]
@@ -201,6 +207,7 @@ pub enum EditFieldWire {
     Name,
     Dosage,
     Instructions,
+    Tags,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -238,6 +245,7 @@ pub enum RemindersFilterWire {
     AsNeeded,
     Backlog,
     Once,
+    Appointments,
 }
 
 impl From<RemindersFilterWire> for RemindersFilter {
@@ -248,6 +256,7 @@ impl From<RemindersFilterWire> for RemindersFilter {
             RemindersFilterWire::AsNeeded => RemindersFilter::AsNeeded,
             RemindersFilterWire::Backlog => RemindersFilter::Backlog,
             RemindersFilterWire::Once => RemindersFilter::Once,
+            RemindersFilterWire::Appointments => RemindersFilter::Appointments,
         }
     }
 }
@@ -403,6 +412,23 @@ pub enum Action {
         #[serde(default)]
         zone_id: Option<String>,
     },
+    SetAddAppointment {
+        #[serde(default)]
+        enabled: Option<bool>,
+    },
+    ApplyTemplate {
+        template_id: String,
+    },
+    SaveAddAsTemplate {
+        #[serde(default)]
+        template_id: Option<String>,
+    },
+    SaveReminderAsTemplate {
+        reminder_id: String,
+    },
+    DeleteTemplate {
+        template_id: String,
+    },
     SaveAdd,
     ToggleEditReminder {
         reminder_id: String,
@@ -410,6 +436,10 @@ pub enum Action {
     SetEditField {
         field: EditFieldWire,
         value: String,
+    },
+    SetEditAppointment {
+        #[serde(default)]
+        enabled: Option<bool>,
     },
     SetEditScheduleKind {
         kind: TimingKindWire,
@@ -807,6 +837,10 @@ pub fn dispatch(s: &mut UiState, action: Action) {
             AddFieldWire::Name => s.adding.name = value,
             AddFieldWire::Dosage => s.adding.dosage = value,
             AddFieldWire::Instructions => s.adding.instructions = value,
+            AddFieldWire::Tags => s.set_add_tags_text(&value),
+            AddFieldWire::PillsPerDose => s.adding.pills_per_dose = value,
+            AddFieldWire::RefillReminderDays => s.adding.refill_reminder_days = value,
+            AddFieldWire::Rxcui => s.adding.rxcui = value,
         },
         Action::SetAddScheduleKind { kind } => {
             s.set_add_schedule_kind(kind.into());
@@ -822,6 +856,22 @@ pub fn dispatch(s: &mut UiState, action: Action) {
         Action::SetAddTimezonePolicy { mode, zone_id } => {
             s.set_add_timezone_policy(matches!(mode, TimezonePolicyModeWire::FixedZone), zone_id);
         }
+        Action::SetAddAppointment { enabled } => {
+            let next = enabled.unwrap_or(!s.adding.is_appointment());
+            s.set_add_appointment(next);
+        }
+        Action::ApplyTemplate { template_id } => {
+            s.apply_template(&template_id);
+        }
+        Action::SaveAddAsTemplate { template_id } => {
+            s.save_add_as_template(template_id);
+        }
+        Action::SaveReminderAsTemplate { reminder_id } => {
+            s.save_reminder_as_template(&reminder_id);
+        }
+        Action::DeleteTemplate { template_id } => {
+            s.delete_template(&template_id);
+        }
         Action::SaveAdd => {
             s.save_new();
         }
@@ -834,8 +884,24 @@ pub fn dispatch(s: &mut UiState, action: Action) {
                     EditFieldWire::Name => edit.name = value,
                     EditFieldWire::Dosage => edit.dosage = value,
                     EditFieldWire::Instructions => edit.instructions = value,
+                    EditFieldWire::Tags => {
+                        let parsed = parse_tags_text(&value);
+                        edit.tags = if edit.kind == ReminderKind::Medication {
+                            with_appointment_tag(&parsed, false)
+                        } else {
+                            parsed
+                        };
+                    }
                 }
             }
+        }
+        Action::SetEditAppointment { enabled } => {
+            let next = enabled.unwrap_or_else(|| {
+                !s.editing
+                    .as_ref()
+                    .is_some_and(|edit| edit.is_appointment())
+            });
+            s.set_edit_appointment(next);
         }
         Action::SetEditScheduleKind { kind } => {
             s.set_edit_schedule_kind(kind.into());

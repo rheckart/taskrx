@@ -7,11 +7,25 @@ ColumnLayout {
     id: root
     property var add: ({})
     property var profiles: ({})
+    property var templates: ({})
     property bool connected: false
 
     readonly property bool isTask: !!(root.add && root.add.kind === "task")
+    readonly property bool isAppointment: !!(root.add && root.add.is_appointment)
+    readonly property var templateItems: (root.templates && root.templates.items) ? root.templates.items : []
 
     spacing: 12
+
+    function normalizeTagsText(raw) {
+        const parts = (raw || "").split(",")
+        const seen = []
+        for (let i = 0; i < parts.length; ++i) {
+            const trimmed = parts[i].trim()
+            if (trimmed.length > 0 && seen.indexOf(trimmed) === -1)
+                seen.push(trimmed)
+        }
+        return seen.join(", ")
+    }
 
     function syncFields() {
         const a = root.add || ({})
@@ -23,12 +37,144 @@ ColumnLayout {
             dosageField.text = a.dosage || ""
         if (instructionsField.text !== (a.instructions || ""))
             instructionsField.text = a.instructions || ""
+        if (pillsPerDoseField.text !== (a.pills_per_dose || ""))
+            pillsPerDoseField.text = a.pills_per_dose || ""
+        if (refillDaysField.text !== (a.refill_reminder_days || ""))
+            refillDaysField.text = a.refill_reminder_days || ""
+        if (rxcuiField.text !== (a.rxcui || ""))
+            rxcuiField.text = a.rxcui || ""
+        if (root.normalizeTagsText(tagsField.text) !== (a.tags_text || ""))
+            tagsField.text = a.tags_text || ""
         if (tzZoneField.text !== (a.timezone_zone_id || ""))
             tzZoneField.text = a.timezone_zone_id || ""
     }
 
     Component.onCompleted: syncFields()
     onAddChanged: syncFields()
+
+    // From template selector (shown whenever saved templates exist)
+    CardRow {
+        id: fromTemplateCard
+        objectName: "fromTemplateCard"
+        visible: root.templateItems.length > 0
+        Layout.fillWidth: true
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+
+            Label {
+                text: "From template"
+                font.pixelSize: 14
+                font.bold: true
+                color: theme.foreground
+            }
+
+            Label {
+                Layout.fillWidth: true
+                text: "Pre-fill fields from a saved template or remove unused ones."
+                font.pixelSize: 12
+                color: theme.textSecondary
+                elide: Text.ElideRight
+            }
+        }
+
+        Repeater {
+            model: root.templateItems.length
+            delegate: Rectangle {
+                required property int index
+                readonly property var tmpl: (index < root.templateItems.length)
+                                            ? root.templateItems[index]
+                                            : ({})
+                readonly property bool isSelected: !!(root.add && root.add.selected_template_id && root.add.selected_template_id === tmpl.id)
+
+                objectName: "templateRow_" + (tmpl.id || "")
+                Layout.fillWidth: true
+                implicitHeight: tmplRow.implicitHeight + 14
+                radius: Math.min(8, theme.radius)
+                color: theme.background
+                border.width: 1
+                border.color: isSelected ? theme.accent : theme.border
+
+                RowLayout {
+                    id: tmplRow
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
+                    anchors.topMargin: 7
+                    anchors.bottomMargin: 7
+                    spacing: 8
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            Label {
+                                text: tmpl.name || ""
+                                font.pixelSize: 13
+                                font.bold: true
+                                color: theme.foreground
+                                elide: Text.ElideRight
+                                Layout.maximumWidth: 280
+                            }
+
+                            Rectangle {
+                                visible: !!tmpl.is_appointment
+                                radius: Math.min(6, theme.radius)
+                                color: theme.accent
+                                implicitWidth: tmplApptLabel.implicitWidth + 10
+                                implicitHeight: tmplApptLabel.implicitHeight + 4
+
+                                Label {
+                                    id: tmplApptLabel
+                                    anchors.centerIn: parent
+                                    text: "Appointment"
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                    color: theme.accentForeground
+                                }
+                            }
+
+                            Item { Layout.fillWidth: true }
+                        }
+
+                        Label {
+                            Layout.fillWidth: true
+                            text: tmpl.subtitle || ""
+                            font.pixelSize: 12
+                            color: theme.textSecondary
+                            elide: Text.ElideRight
+                        }
+                    }
+
+                    StyledButton {
+                        objectName: "applyTemplateButton_" + (tmpl.id || "")
+                        compact: true
+                        primary: isSelected
+                        text: isSelected ? "Applied" : "Use"
+                        onClicked: bridge.dispatch({
+                            type: "apply_template",
+                            template_id: tmpl.id
+                        })
+                    }
+
+                    StyledButton {
+                        objectName: "deleteTemplateButton_" + (tmpl.id || "")
+                        compact: true
+                        text: "Delete"
+                        onClicked: bridge.dispatch({
+                            type: "delete_template",
+                            template_id: tmpl.id
+                        })
+                    }
+                }
+            }
+        }
+    }
 
     // Optional quick-fill phrase bar
     CardRow {
@@ -149,6 +295,26 @@ ColumnLayout {
                         kind: "task"
                     })
                 }
+
+                StyledButton {
+                    objectName: "appointmentPresetButton"
+                    primary: root.isAppointment
+                    text: root.isAppointment ? "Appointment ✓" : "Appointment"
+                    onClicked: bridge.dispatch({
+                        type: "set_add_appointment",
+                        enabled: !root.isAppointment
+                    })
+                }
+            }
+
+            Label {
+                objectName: "appointmentPresetHint"
+                visible: root.isAppointment
+                Layout.fillWidth: true
+                text: "Saved as a Task tagged “appointment” — appears under Tasks → Appointments."
+                font.pixelSize: 12
+                color: theme.accent
+                wrapMode: Text.Wrap
             }
 
             Label {
@@ -191,6 +357,80 @@ ColumnLayout {
                         value: text
                     })
                 }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 4
+
+                        Label {
+                            text: "Pills per dose (optional)"
+                            font.pixelSize: 12
+                            color: theme.textSecondary
+                        }
+
+                        StyledTextField {
+                            id: pillsPerDoseField
+                            objectName: "addPillsPerDoseInput"
+                            Layout.fillWidth: true
+                            hint: "e.g. 1"
+                            onTextEdited: bridge.dispatch({
+                                type: "set_add_field",
+                                field: "pills_per_dose",
+                                value: text
+                            })
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 4
+
+                        Label {
+                            text: "Refill days (optional)"
+                            font.pixelSize: 12
+                            color: theme.textSecondary
+                        }
+
+                        StyledTextField {
+                            id: refillDaysField
+                            objectName: "addRefillDaysInput"
+                            Layout.fillWidth: true
+                            hint: "e.g. 7"
+                            onTextEdited: bridge.dispatch({
+                                type: "set_add_field",
+                                field: "refill_reminder_days",
+                                value: text
+                            })
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 4
+
+                        Label {
+                            text: "RxCUI (optional)"
+                            font.pixelSize: 12
+                            color: theme.textSecondary
+                        }
+
+                        StyledTextField {
+                            id: rxcuiField
+                            objectName: "addRxcuiInput"
+                            Layout.fillWidth: true
+                            hint: "e.g. 314076"
+                            onTextEdited: bridge.dispatch({
+                                type: "set_add_field",
+                                field: "rxcui",
+                                value: text
+                            })
+                        }
+                    }
+                }
             }
 
             Label {
@@ -207,6 +447,24 @@ ColumnLayout {
                 onTextEdited: bridge.dispatch({
                     type: "set_add_field",
                     field: "instructions",
+                    value: text
+                })
+            }
+
+            Label {
+                text: "Tags (optional, comma-separated)"
+                font.pixelSize: 12
+                color: theme.textSecondary
+            }
+
+            StyledTextField {
+                id: tagsField
+                objectName: "addTagsInput"
+                Layout.fillWidth: true
+                hint: root.isTask ? "e.g. appointment, clinic" : "e.g. morning, bp"
+                onTextEdited: bridge.dispatch({
+                    type: "set_add_field",
+                    field: "tags",
                     value: text
                 })
             }
@@ -319,10 +577,17 @@ ColumnLayout {
                 }
 
                 StyledButton {
+                    objectName: "saveAddAsTemplateButton"
+                    visible: !(root.add && root.add.saving) && !!(root.add && root.add.can_save)
+                    text: "Save as template"
+                    onClicked: bridge.dispatch({ type: "save_add_as_template" })
+                }
+
+                StyledButton {
                     objectName: "saveAddButton"
                     visible: !(root.add && root.add.saving) && !!(root.add && root.add.can_save)
                     primary: true
-                    text: root.isTask ? "Save task" : "Save medication"
+                    text: root.isAppointment ? "Save appointment" : (root.isTask ? "Save task" : "Save medication")
                     onClicked: bridge.dispatch({ type: "save_add" })
                 }
             }

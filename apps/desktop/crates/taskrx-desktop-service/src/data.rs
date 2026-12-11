@@ -6,10 +6,11 @@ use std::collections::{HashMap, HashSet};
 use jiff::tz::TimeZone;
 use taskrx_core::domain::{
     DEFAULT_PROFILE_NAME, Notice, NoticeResolution, Plan, Profile, Reminder, ReminderInstance,
-    SpacingRule, default_profile_id, normalize_profile_id,
+    ReminderKind, SpacingRule, default_profile_id, normalize_profile_id,
 };
 use taskrx_core::events::{EventStore, LegacySnapshot, MasterKey};
 pub use taskrx_core::refill::{SupplyNeed, project_supply_needed};
+use taskrx_core::template::Template;
 
 #[derive(Debug, Clone, Default)]
 pub struct Data {
@@ -24,11 +25,13 @@ pub struct Data {
     pub spacing_rules: Vec<SpacingRule>,
     /// User-authored anchored Plans (active and inactive) for `user_id` (ADR 0024).
     pub plans: Vec<Plan>,
+    /// Reusable Medication and Task templates for `user_id`.
+    pub templates: Vec<Template>,
     reminder_rxcuis: HashMap<String, String>,
 }
 
 impl Data {
-    /// Projects all Profiles, Reminders, Instances, Notices, Spacing Rules, Plans, and RxCUIs for `user_id` from `EventStore`.
+    /// Projects all Profiles, Reminders, Instances, Notices, Spacing Rules, Plans, Templates, and RxCUIs for `user_id` from `EventStore`.
     pub fn from_store(store: &EventStore, user_id: &str) -> Result<Data, String> {
         let profiles = store
             .list_profiles(user_id, true)
@@ -48,6 +51,9 @@ impl Data {
         let plans = store
             .list_plans(user_id, None, true)
             .map_err(|e| format!("plans: {e}"))?;
+        let templates = store
+            .list_templates(user_id, None)
+            .map_err(|e| format!("templates: {e}"))?;
 
         let mut reminder_rxcuis = HashMap::new();
         for reminder in &reminders {
@@ -66,6 +72,7 @@ impl Data {
             notices,
             spacing_rules,
             plans,
+            templates,
             reminder_rxcuis,
         })
     }
@@ -185,6 +192,21 @@ impl Data {
         self.plans_for_profile(profile_id)
             .into_iter()
             .filter(|p| p.active)
+            .collect()
+    }
+
+    pub fn template(&self, id: &str) -> Option<&Template> {
+        let trimmed = id.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        self.templates.iter().find(|t| t.id == trimmed)
+    }
+
+    pub fn templates_for_kind(&self, kind: Option<ReminderKind>) -> Vec<&Template> {
+        self.templates
+            .iter()
+            .filter(|t| kind.is_none_or(|k| t.kind == k))
             .collect()
     }
 
@@ -641,5 +663,73 @@ mod tests {
         assert!(data.plans_for_profile("self").is_empty());
         assert_eq!(data.plans_for_profile("mom").len(), 1);
         assert_eq!(data.active_plans_for_profile("mom")[0].name, "Clinic prep");
+    }
+
+    #[test]
+    fn templates_load_from_event_store_and_filter_by_kind() {
+        let store = EventStore::open_in_memory(MasterKey::generate(), "dev_test").unwrap();
+        let now = at("2026-11-18T08:00");
+        store
+            .upsert_template(
+                &Template {
+                    id: "tpl_med".into(),
+                    user_id: "u1".into(),
+                    name: "Lisinopril".into(),
+                    kind: ReminderKind::Medication,
+                    dosage: Some("10mg".into()),
+                    instructions: Some("With water".into()),
+                    schedule: ScheduleTimes::Daily {
+                        times: vec!["08:00".into()],
+                    },
+                    timezone_policy: TimezonePolicy::FixedZone {
+                        zone_id: "America/New_York".into(),
+                    },
+                    tags: vec!["bp".into()],
+                    pills_per_dose: Some(1.0),
+                    refill_reminder_days: Some(7),
+                    rxcui: Some("314076".into()),
+                    created_at: now,
+                    updated_at: now,
+                },
+                now,
+            )
+            .unwrap();
+        store
+            .upsert_template(
+                &Template {
+                    id: "tpl_appt".into(),
+                    user_id: "u1".into(),
+                    name: "Cardiology checkup".into(),
+                    kind: ReminderKind::Task,
+                    dosage: None,
+                    instructions: Some("Bring med list".into()),
+                    schedule: ScheduleTimes::Once {
+                        at: at("2026-12-01T10:00"),
+                    },
+                    timezone_policy: TimezonePolicy::FollowLocalClock,
+                    tags: vec!["appointment".into()],
+                    pills_per_dose: None,
+                    refill_reminder_days: None,
+                    rxcui: None,
+                    created_at: now + 1,
+                    updated_at: now + 1,
+                },
+                now + 1,
+            )
+            .unwrap();
+
+        let data = Data::from_store(&store, "u1").unwrap();
+        assert_eq!(data.templates.len(), 2);
+        assert_eq!(data.template("tpl_med").unwrap().rxcui.as_deref(), Some("314076"));
+        assert!(data.template(" ").is_none());
+        assert_eq!(data.templates_for_kind(Some(ReminderKind::Medication)).len(), 1);
+        assert_eq!(data.templates_for_kind(Some(ReminderKind::Task)).len(), 1);
+        assert_eq!(data.templates_for_kind(None).len(), 2);
+
+        store.delete_template("tpl_med", now + 2, now + 2).unwrap();
+        let after = Data::from_store(&store, "u1").unwrap();
+        assert_eq!(after.templates.len(), 1);
+        assert!(after.template("tpl_med").is_none());
+        assert_eq!(after.templates[0].id, "tpl_appt");
     }
 }

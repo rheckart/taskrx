@@ -9,9 +9,10 @@ use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
 use taskrx_core::batch::{BatchAction, batch_slots_with_spacing};
 use taskrx_core::domain::{
-    DEFAULT_PROFILE_ID, InstanceStatus, NoticeResolution, OccurrenceOverride, PlanStep,
-    PlanStepAction, PlanStepOffset, Priority, ReminderAction, ReminderKind, ScheduleTimes,
-    TimezonePolicy, default_profile_id, normalize_profile_id, parse_civil_date, with_override,
+    APPOINTMENT_TAG, DEFAULT_PROFILE_ID, InstanceStatus, NoticeResolution, OccurrenceOverride,
+    PlanStep, PlanStepAction, PlanStepOffset, Priority, Reminder, ReminderAction, ReminderKind,
+    ScheduleTimes, TimezonePolicy, default_profile_id, is_appointment, normalize_profile_id,
+    parse_civil_date, with_override,
 };
 use taskrx_core::events::{DomainEvent, MasterKey, PatchField};
 use taskrx_core::parser::{
@@ -23,6 +24,7 @@ use taskrx_core::sweep::GRACE_PERIOD_MS;
 use taskrx_core::tasks::{
     TaskRescheduleOutcome, TaskReschedulePlan, TaskRescheduleRefusal, plan_task_reschedule,
 };
+use taskrx_core::template::template_to_draft;
 use taskrx_core::time::{instant_at, local_date, resolve_zone};
 use taskrx_core::timeline::TimelineRow;
 use taskrx_desktop_service::connection::Event;
@@ -38,11 +40,11 @@ use taskrx_desktop_service::screens::timing::{
 use taskrx_desktop_service::screens::today::{Row, Today, TodayInput, today};
 use taskrx_desktop_service::writes::{
     Answer, Moment, NewReminder, Refusal, ReminderPatch, UpsertPlanInput, UpsertSpacingRuleInput,
-    WriteAction, answer_events, apply_plan_proposals_action, archive_profile_events,
-    delete_plan_events, delete_spacing_rule_events, notice_resolve_events, reminder_action_patch,
-    reminder_create_events, reminder_patch_events, shift_plan_anchor_events,
-    take_back_record_events, upsert_plan_events, upsert_profile_events,
-    upsert_spacing_rule_events,
+    UpsertTemplateInput, WriteAction, answer_events, apply_plan_proposals_action,
+    archive_profile_events, delete_plan_events, delete_spacing_rule_events, delete_template_action,
+    notice_resolve_events, reminder_action_patch, reminder_create_events, reminder_patch_events,
+    shift_plan_anchor_events, take_back_record_events, template_from_reminder_action,
+    upsert_plan_events, upsert_profile_events, upsert_spacing_rule_events, upsert_template_action,
 };
 
 use crate::host::Backend;
@@ -79,7 +81,7 @@ pub enum Screen {
     Reminders,
 }
 
-/// Schedule filter on the Reminders screen.
+/// Schedule / tag filter on the Reminders screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemindersFilter {
     All,
@@ -87,6 +89,7 @@ pub enum RemindersFilter {
     AsNeeded,
     Backlog,
     Once,
+    Appointments,
 }
 
 impl RemindersFilter {
@@ -97,6 +100,7 @@ impl RemindersFilter {
             Self::AsNeeded => "as_needed",
             Self::Backlog => "backlog",
             Self::Once => "once",
+            Self::Appointments => "appointments",
         }
     }
 
@@ -107,14 +111,15 @@ impl RemindersFilter {
             Self::AsNeeded => "As needed",
             Self::Backlog => "Backlog",
             Self::Once => "One-time",
+            Self::Appointments => "Appointments",
         }
     }
 
-    pub fn matches(self, schedule: &ScheduleTimes) -> bool {
+    pub fn matches(self, reminder: &Reminder) -> bool {
         match self {
             Self::All => true,
             Self::Recurring => matches!(
-                schedule,
+                reminder.schedule,
                 ScheduleTimes::Daily { .. }
                     | ScheduleTimes::Weekly { .. }
                     | ScheduleTimes::Monthly { .. }
@@ -122,17 +127,59 @@ impl RemindersFilter {
                     | ScheduleTimes::Cycle { .. }
                     | ScheduleTimes::Phased { .. }
             ),
-            Self::AsNeeded => matches!(schedule, ScheduleTimes::AsNeeded { .. }),
-            Self::Backlog => matches!(schedule, ScheduleTimes::None),
-            Self::Once => matches!(schedule, ScheduleTimes::Once { .. }),
+            Self::AsNeeded => matches!(reminder.schedule, ScheduleTimes::AsNeeded { .. }),
+            Self::Backlog => matches!(reminder.schedule, ScheduleTimes::None),
+            Self::Once => matches!(reminder.schedule, ScheduleTimes::Once { .. }),
+            Self::Appointments => is_appointment(reminder),
         }
     }
 }
 
-/// The Add screen: optional quick-fill phrase plus the always-editable form and schedule.
+pub fn parse_tags_text(raw: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for piece in raw.split(',') {
+        let trimmed = piece.trim();
+        if !trimmed.is_empty() && !out.iter().any(|existing: &String| existing == trimmed) {
+            out.push(trimmed.to_string());
+        }
+    }
+    out
+}
+
+pub fn format_tags_text(tags: &[String]) -> String {
+    tags.join(", ")
+}
+
+pub fn has_appointment_tag(tags: &[String]) -> bool {
+    tags.iter()
+        .any(|tag| tag.trim().eq_ignore_ascii_case(APPOINTMENT_TAG))
+}
+
+pub fn with_appointment_tag(tags: &[String], enabled: bool) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(tags.len() + 1);
+    for tag in tags {
+        let trimmed = tag.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !enabled && trimmed.eq_ignore_ascii_case(APPOINTMENT_TAG) {
+            continue;
+        }
+        if !out.iter().any(|existing| existing == trimmed) {
+            out.push(trimmed.to_string());
+        }
+    }
+    if enabled && !has_appointment_tag(&out) {
+        out.push(APPOINTMENT_TAG.to_string());
+    }
+    out
+}
+
+/// The Add screen: optional template / quick-fill phrase plus the always-editable form and schedule.
 #[derive(Debug)]
 pub struct Adding {
     pub profile_id: String,
+    pub selected_template_id: Option<String>,
     pub phrase: String,
     pub reading: Option<PhraseReading>,
     pub kind: ReminderKind,
@@ -142,12 +189,17 @@ pub struct Adding {
     pub schedule: TimingForm,
     pub timezone_fixed: bool,
     pub timezone_zone_id: String,
+    pub tags: Vec<String>,
+    pub pills_per_dose: String,
+    pub refill_reminder_days: String,
+    pub rxcui: String,
 }
 
 impl Adding {
     pub fn new_at(now: i64, zone: &TimeZone) -> Adding {
         Adding {
             profile_id: default_profile_id(),
+            selected_template_id: None,
             phrase: String::new(),
             reading: None,
             kind: ReminderKind::Medication,
@@ -157,7 +209,47 @@ impl Adding {
             schedule: form_for(TimingKind::Daily, now, zone),
             timezone_fixed: false,
             timezone_zone_id: String::new(),
+            tags: Vec::new(),
+            pills_per_dose: String::new(),
+            refill_reminder_days: String::new(),
+            rxcui: String::new(),
         }
+    }
+
+    pub fn is_appointment(&self) -> bool {
+        self.kind == ReminderKind::Task && has_appointment_tag(&self.tags)
+    }
+
+    pub fn parsed_pills_per_dose(&self) -> Result<Option<f64>, &'static str> {
+        if self.kind != ReminderKind::Medication {
+            return Ok(None);
+        }
+        let trimmed = self.pills_per_dose.trim();
+        if trimmed.is_empty() {
+            return Ok(None);
+        }
+        trimmed
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .map(Some)
+            .ok_or("Pills per dose must be a positive number, like 1 or 0.5")
+    }
+
+    pub fn parsed_refill_reminder_days(&self) -> Result<Option<i32>, &'static str> {
+        if self.kind != ReminderKind::Medication {
+            return Ok(None);
+        }
+        let trimmed = self.refill_reminder_days.trim();
+        if trimmed.is_empty() {
+            return Ok(None);
+        }
+        trimmed
+            .parse::<i32>()
+            .ok()
+            .filter(|&d| d >= 0)
+            .map(Some)
+            .ok_or("Refill reminder days must be a whole number 0 or greater")
     }
 
     pub fn resolved_timezone_policy(&self) -> Option<TimezonePolicy> {
@@ -192,9 +284,14 @@ pub struct EditingReminder {
     pub schedule: TimingForm,
     pub timezone_fixed: bool,
     pub timezone_zone_id: String,
+    pub tags: Vec<String>,
 }
 
 impl EditingReminder {
+    pub fn is_appointment(&self) -> bool {
+        self.kind == ReminderKind::Task && has_appointment_tag(&self.tags)
+    }
+
     pub fn resolved_timezone_policy(&self) -> Option<TimezonePolicy> {
         if !self.timezone_fixed {
             return Some(TimezonePolicy::FollowLocalClock);
@@ -1217,6 +1314,11 @@ impl UiState {
         if self.reminders_tab == ReminderKind::Task && filter == RemindersFilter::AsNeeded {
             return;
         }
+        if self.reminders_tab == ReminderKind::Medication
+            && filter == RemindersFilter::Appointments
+        {
+            return;
+        }
         let slot = match self.reminders_tab {
             ReminderKind::Medication => &mut self.reminders_med_filter,
             ReminderKind::Task => &mut self.reminders_task_filter,
@@ -1685,7 +1787,16 @@ impl UiState {
             schedule,
             timezone_fixed,
             timezone_zone_id,
+            tags: reminder.tags,
         });
+    }
+
+    pub fn set_edit_appointment(&mut self, enabled: bool) {
+        if let Some(edit) = self.editing.as_mut()
+            && edit.kind == ReminderKind::Task
+        {
+            edit.tags = with_appointment_tag(&edit.tags, enabled);
+        }
     }
 
     pub fn set_add_timezone_policy(&mut self, fixed: bool, zone_id: Option<String>) {
@@ -1795,6 +1906,11 @@ impl UiState {
             return;
         };
         let schedule = sanitize_schedule_for_kind(current.kind, schedule);
+        let new_tags = if edit.kind == ReminderKind::Medication {
+            with_appointment_tag(&edit.tags, false)
+        } else {
+            edit.tags.clone()
+        };
         let patch = ReminderPatch {
             name: (trimmed_name != current.name).then(|| trimmed_name.clone()),
             dosage: if edit.kind == ReminderKind::Medication {
@@ -1805,6 +1921,7 @@ impl UiState {
             instructions: patch_field(new_instructions, &current.instructions),
             schedule: (schedule != current.schedule).then_some(schedule),
             timezone_policy: (new_tz_policy != current.timezone_policy).then_some(new_tz_policy),
+            tags: (new_tags != current.tags).then_some(new_tags),
             ..ReminderPatch::default()
         };
 
@@ -1841,16 +1958,34 @@ impl UiState {
                 self.adding.name.clear();
                 self.adding.dosage.clear();
                 self.adding.instructions.clear();
+                self.adding.pills_per_dose.clear();
+                self.adding.refill_reminder_days.clear();
+                self.adding.rxcui.clear();
                 self.adding.schedule = form_for(TimingKind::Daily, self.now(), &self.zone);
             }
             return;
         }
         let now = self.now();
         let reading = read_phrase(&self.adding.phrase, now);
+        self.adding.selected_template_id = None;
         self.adding.kind = reading.draft.kind;
         self.adding.name = reading.draft.name.clone();
         self.adding.dosage = reading.draft.dosage.clone().unwrap_or_default();
         self.adding.instructions = reading.draft.instructions.clone().unwrap_or_default();
+        self.adding.pills_per_dose = reading
+            .draft
+            .pills_per_dose
+            .map(words::units)
+            .unwrap_or_default();
+        self.adding.refill_reminder_days = reading
+            .draft
+            .refill_reminder_days
+            .map(|d| d.to_string())
+            .unwrap_or_default();
+        self.adding.rxcui = reading.draft.rxcui.clone().unwrap_or_default();
+        if reading.draft.kind == ReminderKind::Medication {
+            self.adding.tags = with_appointment_tag(&self.adding.tags, false);
+        }
         self.adding.schedule = form_from_schedule(&reading.draft.schedule, now, &self.zone);
         self.adding.reading = Some(reading);
     }
@@ -1862,6 +1997,8 @@ impl UiState {
         {
             return None;
         }
+        let pills_per_dose = self.adding.parsed_pills_per_dose().ok()?;
+        let refill_reminder_days = self.adding.parsed_refill_reminder_days().ok()?;
         let schedule = sanitize_schedule_for_kind(
             self.adding.kind,
             read_form(&self.adding.schedule, now, &self.zone).ok()?,
@@ -1869,6 +2006,11 @@ impl UiState {
         let text = |s: &str| Some(s.to_string()).filter(|t| !t.trim().is_empty());
         let dosage = if self.adding.kind == ReminderKind::Medication {
             text(&self.adding.dosage)
+        } else {
+            None
+        };
+        let rxcui = if self.adding.kind == ReminderKind::Medication {
+            text(&self.adding.rxcui)
         } else {
             None
         };
@@ -1881,6 +2023,9 @@ impl UiState {
             draft.dosage = dosage;
             draft.instructions = instructions;
             draft.schedule = schedule;
+            draft.pills_per_dose = pills_per_dose;
+            draft.refill_reminder_days = refill_reminder_days;
+            draft.rxcui = rxcui;
             return Some(draft);
         }
         Some(ReminderDraft {
@@ -1891,9 +2036,9 @@ impl UiState {
             dosage,
             instructions,
             pills_remaining: None,
-            pills_per_dose: None,
-            refill_reminder_days: None,
-            rxcui: None,
+            pills_per_dose,
+            refill_reminder_days,
+            rxcui,
             unparsed_tokens: Vec::new(),
         })
     }
@@ -1902,6 +2047,9 @@ impl UiState {
         self.adding.kind = kind;
         if kind == ReminderKind::Task {
             self.adding.dosage.clear();
+            self.adding.pills_per_dose.clear();
+            self.adding.refill_reminder_days.clear();
+            self.adding.rxcui.clear();
             self.adding.schedule.cycle_dose_units.clear();
             for phase in &mut self.adding.schedule.phases {
                 phase.dose_units.clear();
@@ -1909,9 +2057,178 @@ impl UiState {
             if self.adding.schedule.kind == TimingKind::AsNeeded {
                 self.adding.schedule = form_for(TimingKind::None, self.now(), &self.zone);
             }
+        } else {
+            // ADR 0001: medications are never appointments.
+            self.adding.tags = with_appointment_tag(&self.adding.tags, false);
         }
         if let Some(reading) = self.adding.reading.as_mut() {
             reading.draft = with_kind(&reading.draft, kind);
+        }
+    }
+
+    pub fn set_add_appointment(&mut self, enabled: bool) {
+        if enabled {
+            let switch_to_once = self.adding.schedule.kind == TimingKind::Daily
+                && self.adding.name.trim().is_empty()
+                && self.adding.selected_template_id.is_none();
+            if self.adding.kind != ReminderKind::Task {
+                self.set_kind(ReminderKind::Task);
+            }
+            self.adding.tags = with_appointment_tag(&self.adding.tags, true);
+            if switch_to_once {
+                self.adding.schedule = form_for(TimingKind::Once, self.now(), &self.zone);
+            }
+        } else {
+            self.adding.tags = with_appointment_tag(&self.adding.tags, false);
+        }
+    }
+
+    pub fn set_add_tags_text(&mut self, raw: &str) {
+        let mut parsed = parse_tags_text(raw);
+        if self.adding.kind == ReminderKind::Medication {
+            parsed = with_appointment_tag(&parsed, false);
+        }
+        self.adding.tags = parsed;
+    }
+
+    pub fn apply_template(&mut self, template_id: &str) {
+        let Some(template) = self
+            .data
+            .as_ref()
+            .and_then(|d| d.template(template_id))
+            .cloned()
+        else {
+            self.say("That template wasn't found", true);
+            return;
+        };
+        let draft = template_to_draft(&template);
+        let now = self.now();
+        self.adding.selected_template_id = Some(template.id.clone());
+        self.adding.phrase.clear();
+        self.adding.reading = None;
+        self.adding.kind = draft.kind;
+        self.adding.name = draft.name;
+        self.adding.dosage = draft.dosage.unwrap_or_default();
+        self.adding.instructions = draft.instructions.unwrap_or_default();
+        self.adding.schedule = form_from_schedule(&draft.schedule, now, &self.zone);
+        match draft.timezone_policy {
+            TimezonePolicy::FollowLocalClock => {
+                self.adding.timezone_fixed = false;
+                self.adding.timezone_zone_id.clear();
+            }
+            TimezonePolicy::FixedZone { zone_id } => {
+                self.adding.timezone_fixed = true;
+                self.adding.timezone_zone_id = zone_id;
+            }
+        }
+        self.adding.tags = if draft.kind == ReminderKind::Medication {
+            with_appointment_tag(&draft.tags, false)
+        } else {
+            draft.tags
+        };
+        self.adding.pills_per_dose = draft
+            .pills_per_dose
+            .map(words::units)
+            .unwrap_or_default();
+        self.adding.refill_reminder_days = draft
+            .refill_reminder_days
+            .map(|d| d.to_string())
+            .unwrap_or_default();
+        self.adding.rxcui = draft.rxcui.unwrap_or_default();
+        self.say(format!("Filled from {}", template.name), false);
+    }
+
+    pub fn save_reminder_as_template(&mut self, reminder_id: &str) {
+        let Some(data) = self.data.as_ref() else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let Some(reminder_name) = data
+            .reminder(reminder_id.trim())
+            .map(|r| r.name.clone())
+        else {
+            self.say("That reminder wasn't found", true);
+            return;
+        };
+        match template_from_reminder_action(data, reminder_id, self.now()) {
+            Ok((_, action)) => {
+                let _ = self.execute_writes(
+                    vec![action],
+                    format!("Saved \"{reminder_name}\" as template"),
+                );
+            }
+            Err(refusal) => self.refuse(&refusal),
+        }
+    }
+
+    pub fn save_add_as_template(&mut self, template_id: Option<String>) {
+        if !self.can_save() {
+            if self.adding.resolved_timezone_policy().is_none() {
+                self.say("Enter a valid IANA timezone, like America/New_York", true);
+            } else if let Err(msg) = self.adding.parsed_pills_per_dose() {
+                self.say(msg, true);
+            } else if let Err(msg) = self.adding.parsed_refill_reminder_days() {
+                self.say(msg, true);
+            }
+            return;
+        }
+        let (Some(draft), Some(user), Some(data), Some(tz_policy)) = (
+            self.draft(),
+            self.user_id(),
+            self.data.as_ref(),
+            self.adding.resolved_timezone_policy(),
+        ) else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let tags = if draft.kind == ReminderKind::Medication {
+            with_appointment_tag(&self.adding.tags, false)
+        } else {
+            self.adding.tags.clone()
+        };
+        let name = draft.name.trim().to_string();
+        let input = UpsertTemplateInput {
+            template_id,
+            name: name.clone(),
+            kind: draft.kind,
+            dosage: draft.dosage,
+            instructions: draft.instructions,
+            schedule: draft.schedule,
+            timezone_policy: tz_policy,
+            tags,
+            pills_per_dose: draft.pills_per_dose,
+            refill_reminder_days: draft.refill_reminder_days,
+            rxcui: draft.rxcui,
+        };
+        match upsert_template_action(data, &user, &input, self.now()) {
+            Ok((id, action)) => {
+                if self.execute_writes(vec![action], format!("Saved \"{name}\" as template")) {
+                    self.adding.selected_template_id = Some(id);
+                }
+            }
+            Err(refusal) => self.refuse(&refusal),
+        }
+    }
+
+    pub fn delete_template(&mut self, template_id: &str) {
+        let Some(data) = self.data.as_ref() else {
+            self.say("Not signed in", true);
+            return;
+        };
+        let trimmed = template_id.trim();
+        let Some(name) = data.template(trimmed).map(|t| t.name.clone()) else {
+            self.say("That template wasn't found", true);
+            return;
+        };
+        match delete_template_action(data, trimmed, self.now()) {
+            Ok(action) => {
+                if self.execute_writes(vec![action], format!("Template \"{name}\" deleted"))
+                    && self.adding.selected_template_id.as_deref() == Some(trimmed)
+                {
+                    self.adding.selected_template_id = None;
+                }
+            }
+            Err(refusal) => self.refuse(&refusal),
         }
     }
 
@@ -1924,6 +2241,8 @@ impl UiState {
 
     pub fn can_save(&self) -> bool {
         self.adding.resolved_timezone_policy().is_some()
+            && self.adding.parsed_pills_per_dose().is_ok()
+            && self.adding.parsed_refill_reminder_days().is_ok()
             && self.draft().is_some_and(|d| is_savable_draft(&d))
     }
 
@@ -1931,6 +2250,10 @@ impl UiState {
         if !self.can_save() {
             if self.adding.resolved_timezone_policy().is_none() {
                 self.say("Enter a valid IANA timezone, like America/New_York", true);
+            } else if let Err(msg) = self.adding.parsed_pills_per_dose() {
+                self.say(msg, true);
+            } else if let Err(msg) = self.adding.parsed_refill_reminder_days() {
+                self.say(msg, true);
             }
             return;
         }
@@ -1946,8 +2269,16 @@ impl UiState {
         let mut new = NewReminder::from_draft(&draft);
         new.profile_id = data.resolve_active_profile_id(&self.adding.profile_id);
         new.timezone_policy = tz_policy;
+        new.tags = if new.kind == ReminderKind::Medication {
+            with_appointment_tag(&self.adding.tags, false)
+        } else {
+            self.adding.tags.clone()
+        };
         let done = match new.kind {
             ReminderKind::Medication => format!("{} added", new.name),
+            ReminderKind::Task if has_appointment_tag(&new.tags) => {
+                "Appointment added".to_string()
+            }
             ReminderKind::Task => "Task added".to_string(),
         };
         match reminder_create_events(&user, &new, self.now()) {
@@ -2807,6 +3138,7 @@ mod tests {
             schedule: form_for(TimingKind::Daily, NOW, &ui.zone),
             timezone_fixed: false,
             timezone_zone_id: String::new(),
+            tags: Vec::new(),
         });
 
         ui.on_event(Event::Data {
