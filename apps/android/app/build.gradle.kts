@@ -115,6 +115,10 @@ dependencies {
     implementation(libs.room.ktx)
     implementation(libs.androidx.work.runtime)
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.lifecycle)
+    implementation(libs.androidx.camera.view)
+    implementation(libs.mlkit.barcode.scanning)
     implementation(libs.jna) { artifact { type = "aar" } }
     ksp(libs.room.compiler)
 

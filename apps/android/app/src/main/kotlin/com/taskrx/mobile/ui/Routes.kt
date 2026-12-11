@@ -23,6 +23,7 @@ object Routes {
     const val ADHERENCE = "adherence"
     const val SUPPLIES = "refill"
     const val DRUG_SEARCH = "meds/search"
+    const val BARCODE_SCAN = "meds/scan"
     const val SYNC_PROBLEMS = "sync/problems"
     const val SETTINGS = "settings"
     const val NOTICES = "notices"
@@ -35,6 +36,7 @@ object Routes {
     const val ARG_NOTES = "notes"
     const val ARG_AT = "at"
     const val ARG_TEXT = "text"
+    const val ARG_DOSAGE = "dosage"
     const val ARG_RXCUI = "rxcui"
     const val ARG_EDIT_ID = "id"
 
@@ -44,8 +46,8 @@ object Routes {
     /** The task form, optionally pre-filled from shared or highlighted text. */
     const val NEW_TASK_PATTERN = "$NEW_TASK?$ARG_NAME={$ARG_NAME}&$ARG_NOTES={$ARG_NOTES}&$ARG_AT={$ARG_AT}"
 
-    /** The medication form, optionally started from a drug-search pick. */
-    const val NEW_MEDICATION_PATTERN = "$NEW_MEDICATION?$ARG_NAME={$ARG_NAME}&$ARG_RXCUI={$ARG_RXCUI}"
+    /** The medication form, optionally started from a drug-search pick or barcode scan. */
+    const val NEW_MEDICATION_PATTERN = "$NEW_MEDICATION?$ARG_NAME={$ARG_NAME}&$ARG_DOSAGE={$ARG_DOSAGE}&$ARG_RXCUI={$ARG_RXCUI}"
 
     const val EDIT_PATTERN = "reminders/{$ARG_EDIT_ID}/edit"
 
@@ -65,9 +67,16 @@ object Routes {
         return if (params.isEmpty()) NEW_TASK else "$NEW_TASK?${params.joinToString("&")}"
     }
 
-    /** The medication form with a picked drug filled in. */
-    fun newMedication(name: String, rxcui: String): String =
-        "$NEW_MEDICATION?$ARG_NAME=${Uri.encode(name)}&$ARG_RXCUI=${Uri.encode(rxcui)}"
+    /** The medication form with a picked or scanned drug filled in. */
+    fun newMedication(name: String = "", rxcui: String? = null, dosage: String? = null): String {
+        val params =
+            buildList {
+                if (name.isNotEmpty()) add("$ARG_NAME=${Uri.encode(name)}")
+                if (!dosage.isNullOrEmpty()) add("$ARG_DOSAGE=${Uri.encode(dosage)}")
+                if (!rxcui.isNullOrEmpty()) add("$ARG_RXCUI=${Uri.encode(rxcui)}")
+            }
+        return if (params.isEmpty()) NEW_MEDICATION else "$NEW_MEDICATION?${params.joinToString("&")}"
+    }
 
     const val ARG_REMINDER_ID = "reminderId"
     const val ARG_SCHEDULED_TIME = "scheduledTime"
@@ -96,6 +105,7 @@ object Routes {
             ADHERENCE -> "How it's going"
             SUPPLIES -> "Supplies"
             DRUG_SEARCH -> "Search RxNorm"
+            BARCODE_SCAN -> "Scan barcode"
             SYNC_PROBLEMS -> "Sync problems"
             SETTINGS -> "Settings"
             NOTICES -> "Notices"

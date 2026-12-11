@@ -123,6 +123,19 @@ class RemindersViewModel(
             "Resumed ${reminder.name}"
         }
 
+    /** Saves an existing reminder as a reusable template and confirms with a toast. */
+    fun saveAsTemplate(reminder: Reminder): Job =
+        viewModelScope.launch {
+            try {
+                val saved = app.templates.saveFromReminder(reminder)
+                app.toaster.show(ToastRequest("Saved template ${saved.name}", ToastKind.Success))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                app.toaster.show(ToastRequest(e.message ?: "Couldn't save template", ToastKind.Error))
+            }
+        }
+
     private fun change(failure: String, write: suspend () -> String): Job =
         viewModelScope.launch {
             try {

@@ -34,7 +34,10 @@ import com.taskrx.mobile.USER
 import com.taskrx.mobile.data.CreateReminderInstanceInput
 import com.taskrx.mobile.data.InstanceFilter
 import com.taskrx.mobile.notifications.TapHandler
+import com.taskrx.mobile.sync.NdcCandidate
 import com.taskrx.mobile.ui.notices.ShareIntake
+import com.taskrx.mobile.ui.scan.NdcLookupOutcome
+import com.taskrx.mobile.ui.scan.NdcLookupService
 import com.taskrx.mobile.ui.search.DrugMatch
 import com.taskrx.mobile.ui.search.DrugSearchService
 import com.taskrx.mobile.ui.search.OfflineDrugSearch
@@ -695,5 +698,78 @@ class AppShellTest {
         compose.onNodeWithTag("profile_chip_self").performClick()
         awaitText("Self Med")
         compose.onAllNodesWithText("Mom Med").assertCountEquals(0)
+    }
+
+    @Test
+    fun `scanning a barcode from New Medication lets person pick a candidate and prefills name, dosage, and RxCUI`() {
+        val c1 = NdcCandidate("861004", "Metformin 500 MG Tablet", "00093104801", "500 MG", "Oral Tablet")
+        val c2 = NdcCandidate("861007", "Metformin 850 MG Tablet", "00930104801", "850 MG", "Oral Tablet")
+        val keyStore = com.taskrx.mobile.data.MasterKeyStore.inMemory { "scan-dev" }
+        val store = com.taskrx.core.events.EventStore.openInMemory(keyStore.getOrCreateRecoveryKey(), keyStore.deviceId())
+        val container =
+            com.taskrx.mobile.AppContainer(
+                context = ApplicationProvider.getApplicationContext(),
+                initialEventStore = store,
+                keyStore = keyStore,
+                clock = { NOW },
+                ndcLookup = NdcLookupService { NdcLookupOutcome.Found(listOf(c1, c2)) },
+            )
+        container.notifications.currentUser.set(USER)
+        try {
+            compose.setContent { TaskRxApp(container, shareIntake = shareIntake) }
+            awaitText("Nothing due today")
+
+            addMenu("New medication")
+            awaitText("New Medication")
+            compose.onNodeWithTag("scan_barcode_button").performClick()
+            awaitText("Scan barcode")
+
+            compose.onNodeWithTag("manual_ndc_input").performScrollTo().performTextInput("0093104801")
+            compose.onNodeWithTag("manual_ndc_submit_button").performScrollTo().performClick()
+
+            awaitText("MULTIPLE MATCHES FOUND")
+            compose.onNodeWithTag("ndc_candidate_861007").performScrollTo().performClick()
+
+            awaitText("New Medication")
+            awaitText("Metformin 850 MG Tablet")
+            awaitText("850 MG")
+            compose.onNodeWithText("Save medication").performScrollTo().performClick()
+
+            awaitGone("Save medication")
+            runBlocking {
+                val saved = container.reminders.list(USER).single()
+                assertEquals("Metformin 850 MG Tablet", saved.name)
+                assertEquals("850 MG", saved.dosage)
+                assertEquals("861007", container.reminders.getRxcui(saved.id))
+            }
+        } finally {
+            store.close()
+        }
+    }
+
+    @Test
+    fun `saving a reminder as a template makes it available on Add screen`() {
+        seed()
+        show()
+        awaitText("Metformin")
+
+        openMenu("Reminders")
+        awaitText("Metformin")
+        compose.onNodeWithContentDescription("Save Metformin as template").performClick()
+        awaitText("Saved template Metformin")
+
+        compose.onNodeWithContentDescription("Back").performClick()
+        awaitText("Metformin")
+
+        addMenu("Add by typing")
+        awaitText("From template")
+        compose.onNodeWithText("Metformin").performClick()
+        awaitText("FROM TEMPLATE")
+        compose.onNodeWithText("Save medication").performScrollTo().performClick()
+
+        awaitGone("Save medication")
+        runBlocking {
+            assertEquals(2, fx.container.reminders.list(USER).count { it.name == "Metformin" })
+        }
     }
 }

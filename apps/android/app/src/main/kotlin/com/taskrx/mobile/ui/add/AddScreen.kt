@@ -44,6 +44,7 @@ import com.taskrx.mobile.ui.components.NumberField
 import com.taskrx.mobile.ui.components.PrimaryButton
 import com.taskrx.mobile.ui.forms.SchedulePicker
 import com.taskrx.mobile.ui.forms.ScheduleTypeChooser
+import com.taskrx.mobile.ui.forms.TemplatePickerRow
 import com.taskrx.mobile.ui.forms.TimezonePolicyPicker
 import com.taskrx.mobile.ui.forms.scheduleTypeOf
 
@@ -68,6 +69,7 @@ fun AddContent(
     now: () -> Long = System::currentTimeMillis,
     voiceAvailable: Boolean? = null,
     onLaunchVoice: (() -> Unit)? = null,
+    onScanBarcode: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val speechAvailable = voiceAvailable ?: remember(context) { VoiceIntake.isAvailable(context) }
@@ -93,7 +95,7 @@ fun AddContent(
     val draft = state.draft
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         if (draft == null) {
-            PhraseStep(state, vm, speechAvailable, launchVoice)
+            PhraseStep(state, vm, speechAvailable, launchVoice, onScanBarcode)
         } else {
             DraftStep(state, draft, vm, now)
         }
@@ -106,9 +108,24 @@ private fun PhraseStep(
     vm: AddViewModel,
     speechAvailable: Boolean,
     onLaunchVoice: () -> Unit,
+    onScanBarcode: (() -> Unit)?,
 ) {
+    TemplatePickerRow(
+        templates = state.templates,
+        onApply = vm::applyTemplate,
+        onDelete = vm::deleteTemplate,
+        modifier = Modifier.padding(bottom = 8.dp),
+    )
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         FieldLabel("What do you need to remember?", Modifier.weight(1f).padding(top = 0.dp))
+        if (onScanBarcode != null) {
+            TextButton(
+                onClick = onScanBarcode,
+                modifier = Modifier.testTag("add_scan_barcode_button"),
+            ) {
+                Text("Scan barcode")
+            }
+        }
         TextButton(
             onClick = onLaunchVoice,
             enabled = speechAvailable,
@@ -154,9 +171,21 @@ private fun DraftStep(state: AddState, draft: ReminderDraft, vm: AddViewModel, n
     val copy = copyFor(draft.kind)
 
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(TaskRxColors.PanelBlue).padding(12.dp)) {
-        Text(if (state.fromVoice) "YOU SAID" else "YOU TYPED", color = TaskRxColors.Secondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        Text(state.phrase.trim(), Modifier.padding(top = 4.dp, bottom = 8.dp), style = MaterialTheme.typography.bodyLarge)
-        TextButton(onClick = vm::editPhrase) { Text("Edit phrase") }
+        val header =
+            when {
+                state.selectedTemplateName != null -> "FROM TEMPLATE"
+                state.fromVoice -> "YOU SAID"
+                else -> "YOU TYPED"
+            }
+        Text(header, color = TaskRxColors.Secondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            state.selectedTemplateName ?: state.phrase.trim(),
+            Modifier.padding(top = 4.dp, bottom = 8.dp),
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        TextButton(onClick = vm::editPhrase) {
+            Text(if (state.selectedTemplateName != null) "Choose another" else "Edit phrase")
+        }
     }
 
     if (state.understood) {
@@ -246,6 +275,10 @@ private fun DraftStep(state: AddState, draft: ReminderDraft, vm: AddViewModel, n
             body = "Those words weren’t understood, so nothing above came from them. Add them to the name or the notes if they matter.",
             modifier = Modifier.padding(top = 20.dp),
         )
+    }
+
+    if (state.tags.isNotEmpty()) {
+        HintText("Tags: ${state.tags.joinToString(", ")}", Modifier.padding(top = 8.dp))
     }
 
     if (draft.kind == ReminderKind.Task) {

@@ -6,10 +6,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.mobile.ui.components.ChoiceRow
@@ -35,11 +36,26 @@ fun NewReminderContent(
     vm: NewReminderViewModel,
     modifier: Modifier = Modifier,
     now: () -> Long = System::currentTimeMillis,
+    onScanBarcode: (() -> Unit)? = null,
 ) {
     val isTask = state.kind == ReminderKind.Task
     val copy = copyFor(state.kind)
 
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        TemplatePickerRow(
+            templates = state.templates,
+            onApply = vm::applyTemplate,
+            onDelete = vm::deleteTemplate,
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
+        if (!isTask && onScanBarcode != null) {
+            OutlinedButton(
+                onClick = onScanBarcode,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).testTag("scan_barcode_button"),
+            ) {
+                Text("Scan barcode")
+            }
+        }
         if (state.profiles.size > 1) {
             FieldLabel("Profile", Modifier.padding(top = 0.dp))
             ChoiceRow(state.profiles.map { it.id to it.name }, state.profileId, vm::setProfileId, Modifier.padding(bottom = 12.dp))

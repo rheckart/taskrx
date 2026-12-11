@@ -27,6 +27,7 @@ import com.taskrx.mobile.data.RemindersRepository
 import com.taskrx.mobile.data.RoomToEventStoreMigrator
 import com.taskrx.mobile.data.SpacingRulesRepository
 import com.taskrx.mobile.data.SystemClock
+import com.taskrx.mobile.data.TemplatesRepository
 import com.taskrx.mobile.data.WatchSourcesRepository
 import com.taskrx.mobile.dose.DoseRecorder
 import com.taskrx.mobile.images.PillImageRepository
@@ -47,6 +48,9 @@ import com.taskrx.mobile.sync.RelayHttpClient
 import com.taskrx.mobile.sync.RelaySyncCoordinator
 import com.taskrx.mobile.sync.RelayTransport
 import com.taskrx.mobile.ui.components.Toaster
+import com.taskrx.mobile.ui.scan.NdcLookupService
+import com.taskrx.mobile.ui.scan.OfflineNdcLookup
+import com.taskrx.mobile.ui.scan.RelayNdcLookup
 import com.taskrx.mobile.ui.search.DrugSearchService
 import com.taskrx.mobile.ui.search.OfflineDrugSearch
 import com.taskrx.mobile.undo.UndoAnswers
@@ -73,6 +77,7 @@ class AppContainer(
     val clock: Clock = SystemClock,
     newId: IdGenerator = RandomUuid,
     drugSearch: DrugSearchService? = null,
+    ndcLookup: NdcLookupService? = null,
     pillImages: PillImageRepository? = null,
     val auth: AuthGateway = LocalOnlyAuth,
     remote: Remote? = null,
@@ -114,6 +119,7 @@ class AppContainer(
     val watchSources = WatchSourcesRepository(::eventStore, clock, newId, onLocalWrite)
     val spacingRules = SpacingRulesRepository(::eventStore, clock, newId, onLocalWrite)
     val plans = PlansRepository(::eventStore, clock, newId, onLocalWrite)
+    val templates = TemplatesRepository(::eventStore, clock, newId, onLocalWrite)
 
     val noticeIntake =
         NoticeIntake(
@@ -196,6 +202,17 @@ class AppContainer(
                 )
             }
             ?: OfflineDrugSearch
+
+    val ndcLookup: NdcLookupService =
+        ndcLookup
+            ?: remote?.let { r ->
+                RelayNdcLookup(
+                    relay = r.relay,
+                    tokenProvider = r.tokenProvider,
+                    online = { session.signedInUserId != null && r.connectivity.isConnected() },
+                )
+            }
+            ?: OfflineNdcLookup
 
     val pillImages: PillImageRepository =
         pillImages

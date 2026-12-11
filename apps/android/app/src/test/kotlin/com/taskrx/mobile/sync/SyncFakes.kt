@@ -21,6 +21,8 @@ class FakeRelayTransport : RelayTransport {
     var pullLimitOverride: Int? = null
     var mailboxConfig: Pair<String, List<String>>? = null
     var rxnormResults: List<DrugMatch> = emptyList()
+    var ndcResults: List<NdcCandidate> = emptyList()
+    var ndcHandler: ((List<String>) -> List<NdcCandidate>)? = null
     val rxnormImages = mutableMapOf<String, PillImagePayload>()
     var failStartAuth: Exception? = null
     var failVerifyAuth: Exception? = null
@@ -29,6 +31,7 @@ class FakeRelayTransport : RelayTransport {
     var failPull: Exception? = null
     var failMailbox: Exception? = null
     var failSearch: Exception? = null
+    var failLookupNdc: Exception? = null
     var failImage: Exception? = null
     var failStream: Exception? = null
     val sseDeltas = Channel<Pair<String, Long?>>(Channel.UNLIMITED)
@@ -120,6 +123,12 @@ class FakeRelayTransport : RelayTransport {
         calls += "getRxnormImage:$rxcui"
         failImage?.let { throw it }
         return rxnormImages[rxcui]
+    }
+
+    override suspend fun lookupNdc(token: String, ndcs: List<String>): List<NdcCandidate> {
+        calls += "lookupNdc:${ndcs.joinToString(",")}"
+        failLookupNdc?.let { throw it }
+        return ndcHandler?.invoke(ndcs) ?: ndcResults
     }
 
     override suspend fun streamDeltas(

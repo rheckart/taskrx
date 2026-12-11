@@ -221,4 +221,75 @@ class RelayHttpClientTest {
                 }
             assertEquals(502, err.statusCode)
         }
+
+    @Test
+    fun `lookupNdc queries up to 3 comma-separated NDCs with bearer auth and decodes optional strength and dosageForm`() =
+        runBlocking {
+            handlers["GET /v1/rxnorm/ndc"] = { _, query, auth, _ ->
+                assertEquals("Bearer tok-ndc", auth)
+                assertEquals("ndc=00093104801,00931048001,00931048010", query)
+                200 to
+                    """
+                    {
+                      "results": [
+                        {
+                          "rxcui": "861004",
+                          "name": "metformin hydrochloride 500 MG Oral Tablet",
+                          "ndc": "00093104801",
+                          "strength": "500 MG",
+                          "dosageForm": "Oral Tablet"
+                        },
+                        {
+                          "rxcui": "861007",
+                          "name": "metformin hydrochloride 850 MG Oral Tablet",
+                          "ndc": "00931048001"
+                        }
+                      ]
+                    }
+                    """.trimIndent()
+            }
+
+            val candidates =
+                client.lookupNdc(
+                    "tok-ndc",
+                    listOf("00093104801", "00931048001", "00931048010", "99999999999"),
+                )
+            assertEquals(
+                listOf(
+                    NdcCandidate(
+                        rxcui = "861004",
+                        name = "metformin hydrochloride 500 MG Oral Tablet",
+                        ndc = "00093104801",
+                        strength = "500 MG",
+                        dosageForm = "Oral Tablet",
+                    ),
+                    NdcCandidate(
+                        rxcui = "861007",
+                        name = "metformin hydrochloride 850 MG Oral Tablet",
+                        ndc = "00931048001",
+                        strength = null,
+                        dosageForm = null,
+                    ),
+                ),
+                candidates,
+            )
+
+            val countBeforeEmpty = seenRequests.size
+            assertEquals(emptyList(), client.lookupNdc("tok-ndc", listOf(" ", "")))
+            assertEquals(countBeforeEmpty, seenRequests.size, "empty NDC list must not hit the network")
+        }
+
+    @Test
+    fun `lookupNdc surfaces RelayHttpException on 400 or 401`() =
+        runBlocking {
+            handlers["GET /v1/rxnorm/ndc"] = { _, _, _, _ ->
+                401 to """{"error":"Unauthorized"}"""
+            }
+            val ex =
+                assertFailsWith<RelayHttpException> {
+                    client.lookupNdc("bad-tok", listOf("00093104801"))
+                }
+            assertEquals(401, ex.statusCode)
+            assertEquals("Unauthorized", ex.message)
+        }
 }

@@ -70,6 +70,14 @@ class PillImagePayload(
     override fun hashCode(): Int = 31 * bytes.contentHashCode() + contentType.hashCode()
 }
 
+data class NdcCandidate(
+    val rxcui: String,
+    val name: String,
+    val ndc: String,
+    val strength: String? = null,
+    val dosageForm: String? = null,
+)
+
 /**
  * Network transport seam for TaskRx Relay HTTP & SSE calls so tests can swap in a deterministic
  * fake alongside real `HttpURLConnection` loopback server tests.
@@ -92,6 +100,8 @@ interface RelayTransport {
     suspend fun getRxnormByRxcui(token: String, rxcui: String): DrugMatch?
 
     suspend fun getRxnormImage(token: String, rxcui: String): PillImagePayload? = null
+
+    suspend fun lookupNdc(token: String, ndcs: List<String>): List<NdcCandidate> = emptyList()
 
     suspend fun streamDeltas(
         token: String,
@@ -202,6 +212,16 @@ class RelayHttpClient(
         val obj = JSON.parseToJsonElement(raw).jsonObject
         val resultObj = obj["result"] as? JsonObject ?: return null
         return parseDrugMatch(resultObj)
+    }
+
+    override suspend fun lookupNdc(token: String, ndcs: List<String>): List<NdcCandidate> {
+        val cleaned = ndcs.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(3)
+        if (cleaned.isEmpty()) return emptyList()
+        val encoded = cleaned.joinToString(",") { URLEncoder.encode(it, Charsets.UTF_8.name()) }
+        val raw = requestJson(method = "GET", path = "/v1/rxnorm/ndc?ndc=$encoded", token = token, body = null)
+        val obj = JSON.parseToJsonElement(raw).jsonObject
+        val results = obj["results"] as? JsonArray ?: return emptyList()
+        return results.mapNotNull { elem -> parseNdcCandidate(elem as? JsonObject) }
     }
 
     override suspend fun getRxnormImage(token: String, rxcui: String): PillImagePayload? {
@@ -372,6 +392,22 @@ class RelayHttpClient(
         val rxcui = obj["rxcui"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
         val name = obj["name"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
         return DrugMatch(rxcui = rxcui, name = name)
+    }
+
+    private fun parseNdcCandidate(obj: JsonObject?): NdcCandidate? {
+        obj ?: return null
+        val rxcui = obj["rxcui"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
+        val name = obj["name"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
+        val ndc = obj["ndc"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
+        val strength = obj["strength"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        val dosageForm = obj["dosageForm"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        return NdcCandidate(
+            rxcui = rxcui,
+            name = name,
+            ndc = ndc,
+            strength = strength,
+            dosageForm = dosageForm,
+        )
     }
 
     private fun unwrapDeltaPayload(raw: String): Pair<String, Long?> {

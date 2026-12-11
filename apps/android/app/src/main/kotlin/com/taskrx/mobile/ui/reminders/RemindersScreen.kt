@@ -61,6 +61,8 @@ data class RemindersActions(
     val onResume: (Reminder) -> Unit,
     val onSearchDrug: () -> Unit,
     val onSpacingRules: () -> Unit = {},
+    val onSaveAsTemplate: ((Reminder) -> Unit)? = null,
+    val onScanBarcode: (() -> Unit)? = null,
 )
 
 /** Schedule filter for the Reminders list. Tasks default to [Recurring] so one-time tasks stay hidden. */
@@ -217,8 +219,12 @@ fun RemindersContent(
         ) {
             if (kind == ReminderKind.Medication) {
                 item(key = "search") {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = actions.onSearchDrug) { Text("+ Find a medication") }
+                        if (actions.onScanBarcode != null) {
+                            TextButton(onClick = actions.onScanBarcode) { Text("Scan barcode") }
+                        }
                         TextButton(onClick = actions.onSpacingRules) { Text("Spacing rules") }
                     }
                     HorizontalDivider(color = TaskRxColors.Divider)
@@ -258,6 +264,7 @@ fun RemindersContent(
                         onStop = { confirming = entry.reminder.id },
                         onPause = { pausing = entry.reminder.id },
                         onResume = { actions.onResume(entry.reminder) },
+                        onSaveAsTemplate = actions.onSaveAsTemplate?.let { save -> { save(entry.reminder) } },
                     )
                 }
             }
@@ -317,6 +324,7 @@ private fun ScheduleFilterChips(
     HorizontalDivider(color = TaskRxColors.Divider)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReminderRow(
     entry: ReminderEntry,
@@ -325,6 +333,7 @@ private fun ReminderRow(
     onStop: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
+    onSaveAsTemplate: (() -> Unit)? = null,
 ) {
     val reminder = entry.reminder
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -372,8 +381,14 @@ private fun ReminderRow(
             }
             Text(lastCompletedLine(entry), Modifier.padding(top = 4.dp), color = TaskRxColors.Accent, style = MaterialTheme.typography.bodySmall)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = onEdit, modifier = Modifier.semantics { contentDescription = "Edit ${reminder.name}" }) { Text("Edit") }
+            if (onSaveAsTemplate != null) {
+                TextButton(
+                    onClick = onSaveAsTemplate,
+                    modifier = Modifier.semantics { contentDescription = "Save ${reminder.name} as template" },
+                ) { Text("Save as template") }
+            }
             // What this row offers is `:core`'s lifecycle, not a Kind or Schedule test written
             // here: a Task and an as-needed medication are never offered Pause, and a paused
             // Reminder is offered Resume instead ("Cancel pause" before it starts).

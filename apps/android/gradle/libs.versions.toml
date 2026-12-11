@@ -18,6 +18,8 @@ navigation = "2.9.8"
 lifecycle = "2.9.4"
 # Pinned at 5.19.1: builds below 5.14 fail the 16 KB page-size check for UniFFI/JNA.
 jna = "5.19.1"
+camerax = "1.7.0"
+mlkitBarcode = "17.3.0"
 
 [libraries]
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
@@ -49,6 +51,10 @@ androidx-work-runtime = { module = "androidx.work:work-runtime", version.ref = "
 androidx-work-testing = { module = "androidx.work:work-testing", version.ref = "work" }
 
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
+androidx-camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camerax" }
+androidx-camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camerax" }
+androidx-camera-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }
+mlkit-barcode-scanning = { module = "com.google.mlkit:barcode-scanning", version.ref = "mlkitBarcode" }
 
 [plugins]
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }

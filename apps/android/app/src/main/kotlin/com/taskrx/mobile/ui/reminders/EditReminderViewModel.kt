@@ -226,4 +226,32 @@ class EditReminderViewModel(private val app: AppContainer) : ViewModel() {
                 app.toaster.show(ToastRequest("Couldn't save — will retry on next sync", ToastKind.Error))
             }
         }
+
+    /** Saves this reminder (with the current edited fields) as a reusable template. */
+    fun saveAsTemplate(): Job =
+        viewModelScope.launch {
+            val current = mutable.value as? EditState.Editing ?: return@launch
+            if (current.name.trim().isEmpty() || !isWellFormedSchedule(current.schedule) || !current.timezoneValid) {
+                app.toaster.show(ToastRequest("Enter a valid name and schedule before saving a template", ToastKind.Error))
+                return@launch
+            }
+            try {
+                val isMedication = current.reminder.kind == ReminderKind.Medication
+                val detail = current.detail.trim().ifEmpty { null }
+                val snapshot =
+                    current.reminder.copy(
+                        name = current.name.trim(),
+                        dosage = if (isMedication) detail else null,
+                        instructions = if (isMedication) current.reminder.instructions else detail,
+                        schedule = current.schedule,
+                        timezonePolicy = current.timezonePolicy,
+                    )
+                val saved = app.templates.saveFromReminder(snapshot)
+                app.toaster.show(ToastRequest("Saved template ${saved.name}", ToastKind.Success))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                app.toaster.show(ToastRequest(e.message ?: "Couldn't save template", ToastKind.Error))
+            }
+        }
 }

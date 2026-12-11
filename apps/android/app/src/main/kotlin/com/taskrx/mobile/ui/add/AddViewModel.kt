@@ -16,6 +16,9 @@ import com.taskrx.core.parser.readPhrase
 import com.taskrx.core.parser.withKind
 import com.taskrx.core.parser.withName
 import com.taskrx.core.schedule.isValidTimezone
+import com.taskrx.core.template.Template
+import com.taskrx.core.template.templateToDraft
+import com.taskrx.core.template.templateToReminderDraft
 import com.taskrx.mobile.AppContainer
 import com.taskrx.mobile.data.CreateReminderInput
 import com.taskrx.mobile.ui.components.ToastKind
@@ -109,6 +112,9 @@ data class AddState(
     val profiles: List<Profile> = emptyList(),
     val useFixedTimezone: Boolean = false,
     val fixedZoneId: String = ZoneId.systemDefault().id,
+    val templates: List<Template> = emptyList(),
+    val selectedTemplateName: String? = null,
+    val tags: List<String> = emptyList(),
 ) {
     val timezonePolicy: TimezonePolicy
         get() = if (useFixedTimezone) TimezonePolicy.FixedZone(fixedZoneId.trim()) else TimezonePolicy.FollowLocalClock
@@ -142,7 +148,49 @@ class AddViewModel(
 
     init {
         refreshProfiles()
+        refreshTemplates()
     }
+
+    fun refreshTemplates(): Job =
+        viewModelScope.launch {
+            val loaded = runCatching { app.templates.list(app.session.userId) }.getOrDefault(emptyList())
+            mutable.update { it.copy(templates = loaded) }
+        }
+
+    fun applyTemplate(template: Template) {
+        val templateDraft = templateToDraft(template)
+        val reminderDraft = templateToReminderDraft(template)
+        val policy = templateDraft.timezonePolicy
+        mutable.update {
+            it.copy(
+                phrase = templateDraft.name,
+                draft = reminderDraft,
+                understood = true,
+                fromVoice = false,
+                voiceMessage = null,
+                selectedTemplateName = template.name,
+                tags = templateDraft.tags,
+                useFixedTimezone = policy is TimezonePolicy.FixedZone,
+                fixedZoneId = (policy as? TimezonePolicy.FixedZone)?.zoneId ?: it.fixedZoneId,
+                supplyOpen = namesSupply(reminderDraft),
+                error = null,
+            )
+        }
+    }
+
+    fun deleteTemplate(template: Template): Job =
+        viewModelScope.launch {
+            try {
+                app.templates.delete(template.id)
+                val remaining = runCatching { app.templates.list(app.session.userId) }.getOrDefault(emptyList())
+                mutable.update { it.copy(templates = remaining) }
+                app.toaster.show(ToastRequest("Removed template ${template.name}", ToastKind.Success))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                app.toaster.show(ToastRequest(e.message ?: "Couldn't remove template", ToastKind.Error))
+            }
+        }
 
     fun refreshProfiles(activeProfileId: String = app.activeProfileId.value): Job =
         viewModelScope.launch {
@@ -164,7 +212,7 @@ class AddViewModel(
     fun setProfileId(profileId: String) = mutable.update { it.copy(profileId = normalizeProfileId(profileId)) }
 
     fun setPhrase(phrase: String) =
-        mutable.update { it.copy(phrase = phrase, fromVoice = false, voiceMessage = null) }
+        mutable.update { it.copy(phrase = phrase, fromVoice = false, voiceMessage = null, selectedTemplateName = null, tags = emptyList()) }
 
     fun usePhrase(example: String) = setPhrase(example)
 
@@ -186,6 +234,8 @@ class AddViewModel(
                 understood = reading.understood,
                 fromVoice = true,
                 voiceMessage = null,
+                selectedTemplateName = null,
+                tags = emptyList(),
                 supplyOpen = namesSupply(reading.draft),
                 error = null,
             )
@@ -210,6 +260,8 @@ class AddViewModel(
                 draft = reading.draft,
                 understood = reading.understood,
                 voiceMessage = null,
+                selectedTemplateName = null,
+                tags = emptyList(),
                 supplyOpen = namesSupply(reading.draft),
                 error = null,
             )
@@ -217,7 +269,7 @@ class AddViewModel(
     }
 
     /** Back to the phrase, with the phrase still in the box. */
-    fun editPhrase() = mutable.update { it.copy(draft = null) }
+    fun editPhrase() = mutable.update { it.copy(draft = null, selectedTemplateName = null) }
 
     private fun patch(change: (ReminderDraft) -> ReminderDraft) =
         mutable.update { state -> state.draft?.let { state.copy(draft = change(it)) } ?: state }
@@ -271,6 +323,7 @@ class AddViewModel(
                         rxcui = draft.rxcui,
                         dosage = draft.dosage?.trim(),
                         instructions = draft.instructions?.trim(),
+                        tags = current.tags.takeIf { it.isNotEmpty() },
                         pillsRemaining = draft.pillsRemaining,
                         pillsPerDose = draft.pillsPerDose,
                         refillReminderDays = draft.refillReminderDays,

@@ -85,6 +85,9 @@ import com.taskrx.mobile.ui.reminders.EditState
 import com.taskrx.mobile.ui.reminders.RemindersActions
 import com.taskrx.mobile.ui.reminders.RemindersContent
 import com.taskrx.mobile.ui.reminders.RemindersViewModel
+import com.taskrx.mobile.ui.scan.ScanContent
+import com.taskrx.mobile.ui.scan.ScanPrefill
+import com.taskrx.mobile.ui.scan.ScanViewModel
 import com.taskrx.mobile.ui.search.DrugSearchContent
 import com.taskrx.mobile.ui.settings.SettingsContent
 import com.taskrx.mobile.ui.settings.SettingsViewModel
@@ -510,10 +513,17 @@ private fun AppNavHost(
         composable(Routes.ADD) {
             val vm = viewModel<AddViewModel>(factory = viewModelFactory { initializer { AddViewModel(container) } })
             val state by vm.state.collectAsState()
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshTemplates() }
+            RefreshOnSync(syncVersion) { vm.refreshTemplates() }
             LaunchedEffect(activeProfileId, profileVersion) { vm.refreshProfiles(activeProfileId) }
             // To the day, for both Kinds. One with no time lands in the Backlog.
             LaunchedEffect(state.saved) { if (state.saved) backToToday() }
-            AddContent(state, vm, now = container.clock::invoke)
+            AddContent(
+                state,
+                vm,
+                now = container.clock::invoke,
+                onScanBarcode = { host.navigate(Routes.BARCODE_SCAN) },
+            )
         }
 
         composable(
@@ -531,6 +541,7 @@ private fun AppNavHost(
                 ::backToToday,
                 activeProfileId = activeProfileId,
                 profileVersion = profileVersion,
+                syncVersion = syncVersion,
                 initialName = entry.arguments?.getString(Routes.ARG_NAME).orEmpty(),
                 initialNotes = entry.arguments?.getString(Routes.ARG_NOTES).orEmpty(),
                 initialAt = entry.arguments?.getString(Routes.ARG_AT)?.toLongOrNull(),
@@ -541,6 +552,7 @@ private fun AppNavHost(
             arguments =
                 listOf(
                     navArgument(Routes.ARG_NAME) { type = NavType.StringType; nullable = true; defaultValue = null },
+                    navArgument(Routes.ARG_DOSAGE) { type = NavType.StringType; nullable = true; defaultValue = null },
                     navArgument(Routes.ARG_RXCUI) { type = NavType.StringType; nullable = true; defaultValue = null },
                 ),
         ) { entry ->
@@ -550,8 +562,12 @@ private fun AppNavHost(
                 ::backToToday,
                 activeProfileId = activeProfileId,
                 profileVersion = profileVersion,
+                syncVersion = syncVersion,
                 initialName = entry.arguments?.getString(Routes.ARG_NAME).orEmpty(),
                 rxcui = entry.arguments?.getString(Routes.ARG_RXCUI),
+                initialDosage = entry.arguments?.getString(Routes.ARG_DOSAGE).orEmpty(),
+                onScanBarcode = { host.navigate(Routes.BARCODE_SCAN) },
+                savedStateHandle = entry.savedStateHandle,
             )
         }
 
@@ -618,6 +634,8 @@ private fun AppNavHost(
                     onResume = vm::resume,
                     onSearchDrug = { host.navigate(Routes.DRUG_SEARCH) },
                     onSpacingRules = { host.navigate(Routes.SPACING_RULES) },
+                    onSaveAsTemplate = vm::saveAsTemplate,
+                    onScanBarcode = { host.navigate(Routes.BARCODE_SCAN) },
                 ),
                 now = container.clock::invoke,
             )
@@ -693,6 +711,42 @@ private fun AppNavHost(
                 state,
                 onQuery = { vm.setQuery(it) },
                 onPick = { host.navigate(Routes.newMedication(it.name, it.rxcui)) },
+            )
+        }
+
+        composable(Routes.BARCODE_SCAN) {
+            val vm = screenViewModel { ScanViewModel(container.ndcLookup) }
+            val state by vm.state.collectAsState()
+            fun deliverPrefill(prefill: ScanPrefill) {
+                val previous = host.previousBackStackEntry
+                if (previous?.destination?.route == Routes.NEW_MEDICATION_PATTERN) {
+                    previous.savedStateHandle[SCAN_PREFILL_NAME] = prefill.name
+                    previous.savedStateHandle[SCAN_PREFILL_DOSAGE] = prefill.dosage
+                    previous.savedStateHandle[SCAN_PREFILL_RXCUI] = prefill.rxcui
+                    previous.savedStateHandle[SCAN_PREFILL_SEQ] =
+                        (previous.savedStateHandle.get<Long>(SCAN_PREFILL_SEQ) ?: 0L) + 1L
+                    host.popBackStack()
+                } else {
+                    host.navigate(
+                        Routes.newMedication(
+                            name = prefill.name,
+                            rxcui = prefill.rxcui,
+                            dosage = prefill.dosage,
+                        ),
+                    ) {
+                        popUpTo(Routes.BARCODE_SCAN) { inclusive = true }
+                    }
+                }
+            }
+            ScanContent(
+                state = state,
+                onManualNdcChange = vm::setManualNdc,
+                onSubmitManualNdc = { vm.submitManualNdc() },
+                onCameraBarcode = { vm.onCameraBarcodeDetected(it) },
+                onFallbackNameChange = vm::setFallbackName,
+                onConfirmCandidate = { candidate -> deliverPrefill(vm.prefillFromCandidate(candidate)) },
+                onContinueManually = { deliverPrefill(vm.prefillFromFallback()) },
+                onScanAgain = vm::scanAgain,
             )
         }
 
@@ -785,6 +839,11 @@ private fun AppNavHost(
     }
 }
 
+private const val SCAN_PREFILL_NAME = "scan_prefill_name"
+private const val SCAN_PREFILL_DOSAGE = "scan_prefill_dosage"
+private const val SCAN_PREFILL_RXCUI = "scan_prefill_rxcui"
+private const val SCAN_PREFILL_SEQ = "scan_prefill_seq"
+
 @Composable
 private fun NewReminder(
     container: AppContainer,
@@ -792,16 +851,33 @@ private fun NewReminder(
     onSaved: () -> Unit,
     activeProfileId: String,
     profileVersion: Long,
+    syncVersion: Long = 0L,
     initialName: String = "",
     rxcui: String? = null,
     initialNotes: String = "",
     initialAt: Long? = null,
+    initialDosage: String = "",
+    onScanBarcode: (() -> Unit)? = null,
+    savedStateHandle: androidx.lifecycle.SavedStateHandle? = null,
 ) {
-    val vm = screenViewModel { NewReminderViewModel(container, kind, initialName, rxcui, initialNotes, initialAt) }
+    val vm = screenViewModel { NewReminderViewModel(container, kind, initialName, rxcui, initialNotes, initialAt, initialDosage) }
     val state by vm.state.collectAsState()
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshTemplates() }
+    RefreshOnSync(syncVersion) { vm.refreshTemplates() }
     LaunchedEffect(activeProfileId, profileVersion) { vm.refreshProfiles(activeProfileId) }
     LaunchedEffect(state.saved) { if (state.saved) onSaved() }
-    NewReminderContent(state, vm, now = container.clock::invoke)
+    if (savedStateHandle != null) {
+        val prefillSeq by savedStateHandle.getStateFlow(SCAN_PREFILL_SEQ, 0L).collectAsState()
+        LaunchedEffect(prefillSeq) {
+            if (prefillSeq > 0L) {
+                val name = savedStateHandle.remove<String>(SCAN_PREFILL_NAME).orEmpty()
+                val dosage = savedStateHandle.remove<String?>(SCAN_PREFILL_DOSAGE)
+                val scannedRxcui = savedStateHandle.remove<String?>(SCAN_PREFILL_RXCUI)
+                vm.applyScanPrefill(name = name, dosage = dosage, rxcui = scannedRxcui)
+            }
+        }
+    }
+    NewReminderContent(state, vm, now = container.clock::invoke, onScanBarcode = onScanBarcode)
 }
 
 
