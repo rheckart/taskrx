@@ -1,6 +1,6 @@
 # Built from this checkout: `bin/install` runs makepkg here.
 pkgname=taskrx-desktop
-pkgver=0.19.0
+pkgver=0.20.0
 pkgrel=1
 pkgdesc='TaskRx on the desktop: see the day and answer it; the phone does the reminding'
 arch=('x86_64' 'aarch64')
