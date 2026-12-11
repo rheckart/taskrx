@@ -1,21 +1,41 @@
 package com.taskrx.mobile.ui
 
+import android.app.AlarmManager
+import android.app.Application
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.Configuration
+import androidx.work.testing.SynchronousExecutor
+import androidx.work.testing.WorkManagerTestInitHelper
 import com.taskrx.core.domain.DEFAULT_PROFILE_ID
 import com.taskrx.core.domain.Profile
+import com.taskrx.core.domain.ReminderKind
+import com.taskrx.core.domain.onceTimes
+import com.taskrx.core.notifications.isNagNotificationId
+import com.taskrx.mobile.TaskRxApplication
+import com.taskrx.mobile.USER
+import com.taskrx.mobile.data.CreateReminderInput
+import com.taskrx.mobile.settings.AppSettings
 import com.taskrx.mobile.settings.ThemeMode
 import com.taskrx.mobile.ui.settings.SettingsContent
 import com.taskrx.mobile.ui.settings.snoozeLabel
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowAlarmManager
 
 @RunWith(RobolectricTestRunner::class)
 class SettingsScreenTest {
@@ -184,5 +204,78 @@ class SettingsScreenTest {
         compose.waitForIdle()
         assertEquals(DarkPalette, darkPaletteObserved)
         assertEquals(LightPalette, lightPaletteObserved)
+    }
+
+    @Test
+    fun `Medication reminders nag switch shows state and notifies callback`() {
+        val toggled = mutableListOf<Boolean>()
+        compose.setContent {
+            TaskRxTheme {
+                SettingsContent(
+                    15,
+                    onSnoozeMinutes = {},
+                    nagEnabled = true,
+                    onNagEnabled = { toggled += it },
+                )
+            }
+        }
+
+        val toggle = compose.onNodeWithText("Repeat unanswered medication reminders").performScrollTo()
+        toggle.assertExists()
+        toggle.assertIsOn()
+        toggle.performClick()
+
+        assertEquals(listOf(false), toggled)
+    }
+
+    @Test
+    fun `Medication reminders nag switch persists to AppSettings and reschedules alarms`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        WorkManagerTestInitHelper.initializeTestWorkManager(
+            app,
+            Configuration.Builder().setExecutor(SynchronousExecutor()).setTaskExecutor(SynchronousExecutor()).build(),
+        )
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        val container = (app as TaskRxApplication).container
+        val userId = container.session.userId
+        val due = container.clock() + 3_600_000L
+        runBlocking {
+            container.reminders.create(
+                CreateReminderInput(
+                    id = "med-toggle",
+                    userId = userId,
+                    kind = ReminderKind.Medication,
+                    name = "Metformin",
+                    schedule = onceTimes(due),
+                ),
+            )
+            container.notifications.scheduler.rescheduleAll(userId)
+        }
+        val alarms = shadowOf(app.getSystemService(AlarmManager::class.java))
+        fun alarmIds() = alarms.scheduledAlarms.map { shadowOf(it.operation!!).savedIntent.data!!.lastPathSegment!! }
+        assertTrue(alarmIds().any { isNagNotificationId(it) }, "nags armed before toggling off: ${alarmIds()}")
+
+        compose.setContent {
+            TaskRxTheme {
+                SettingsContent(15, onSnoozeMinutes = {})
+            }
+        }
+
+        val toggle = compose.onNodeWithText("Repeat unanswered medication reminders").performScrollTo()
+        toggle.assertIsOn()
+        toggle.performClick()
+        compose.waitForIdle()
+
+        toggle.assertIsOff()
+        assertFalse(AppSettings(app).isNagEnabled())
+        assertFalse(container.settings.nagEnabled.value)
+
+        // Wait briefly for the background reschedule launched by the toggle to cancel nag alarms.
+        val deadline = System.currentTimeMillis() + 3_000L
+        while (alarmIds().any { isNagNotificationId(it) } && System.currentTimeMillis() < deadline) {
+            Thread.sleep(20)
+        }
+        assertTrue(alarmIds().none { isNagNotificationId(it) }, "nag alarms should be cancelled: ${alarmIds()}")
+        assertEquals(listOf("med-toggle-$due"), alarmIds())
     }
 }

@@ -9,15 +9,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -30,6 +36,8 @@ import com.taskrx.core.domain.Profile
 import com.taskrx.core.domain.SourceKind
 import com.taskrx.core.domain.WatchedSource
 import com.taskrx.core.snooze.SNOOZE_CHOICES_MINUTES
+import com.taskrx.mobile.TaskRxApplication
+import com.taskrx.mobile.settings.AppSettings
 import com.taskrx.mobile.settings.ThemeMode
 import com.taskrx.mobile.ui.TaskRxColors
 import com.taskrx.mobile.ui.components.ChoiceRow
@@ -47,6 +55,8 @@ fun SettingsContent(
     snoozeMinutes: Int,
     onSnoozeMinutes: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    nagEnabled: Boolean? = null,
+    onNagEnabled: ((Boolean) -> Unit)? = null,
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     onThemeMode: (ThemeMode) -> Unit = {},
     watchedSources: List<WatchedSource> = emptyList(),
@@ -95,6 +105,22 @@ fun SettingsContent(
     onArchiveProfile: (Profile) -> Unit = {},
 ) {
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val localSettings = remember(context) { if (nagEnabled == null || onNagEnabled == null) AppSettings(context) else null }
+    val persistedNagEnabled = localSettings?.nagEnabled?.collectAsState()?.value ?: true
+    val effectiveNagEnabled = nagEnabled ?: persistedNagEnabled
+    val handleNagToggle: (Boolean) -> Unit = { enabled ->
+        if (onNagEnabled != null) {
+            onNagEnabled(enabled)
+        } else {
+            localSettings?.setNagEnabled(enabled)
+            val app = context.applicationContext as? TaskRxApplication
+            if (app != null) {
+                app.container.settings.setNagEnabled(enabled)
+                app.container.notifications.rescheduleInBackground(app.container.session.userId)
+            }
+        }
+    }
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         Text("Snooze length", fontWeight = FontWeight.SemiBold)
         Text(
@@ -114,6 +140,29 @@ fun SettingsContent(
                     Text(snoozeLabel(minutes), Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp))
                 }
             }
+        }
+
+        FieldLabel("Medication reminders", Modifier.padding(top = 32.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp)
+                .toggleable(
+                    value = effectiveNagEnabled,
+                    role = Role.Switch,
+                    onValueChange = handleNagToggle,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text("Repeat unanswered medication reminders", fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Follow up at +5, +15, and +30 min while unanswered. Tasks never repeat.",
+                    Modifier.padding(top = 4.dp),
+                    color = TaskRxColors.Secondary,
+                )
+            }
+            Switch(checked = effectiveNagEnabled, onCheckedChange = null)
         }
 
         FieldLabel("Theme", Modifier.padding(top = 32.dp))

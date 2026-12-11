@@ -20,6 +20,8 @@ import com.taskrx.core.notifications.NotificationSpec
 import com.taskrx.core.notifications.READY_ID_PREFIX
 import com.taskrx.core.notifications.Tier
 import com.taskrx.core.notifications.deliveryFor
+import com.taskrx.core.notifications.medicationNotificationId
+import com.taskrx.core.notifications.parseNagNotificationId
 import com.taskrx.mobile.MainActivity
 
 /**
@@ -47,17 +49,33 @@ object NotificationPoster {
         val profileId = normalizeProfileId(spec.profileId)
         val batchGroup = normalizeBatchGroup(spec.batchGroup)
         val (profileName, bareName) = splitProfilePrefix(spec.title)
+        val parsedNag = parseNagNotificationId(spec.id)
+        val isNag = parsedNag != null
+        // Nags replace the base dose card in the shade rather than stacking duplicate notifications,
+        // keeping batch counts accurate and letting dismiss() clear the card automatically.
+        val notifyTag =
+            if (isNag) {
+                medicationNotificationId(spec.reminderId, spec.scheduledTime)
+            } else {
+                spec.id
+            }
+        val contentText =
+            if (isNag && !spec.body.startsWith("Reminder ")) {
+                "Reminder ${parsedNag.index}: ${spec.body}"
+            } else {
+                spec.body
+            }
         val builder =
             NotificationCompat.Builder(context, delivery.channelId)
                 .setSmallIcon(android.R.drawable.ic_popup_reminder)
                 .setContentTitle(spec.title)
-                .setContentText(spec.body)
+                .setContentText(contentText)
                 .setPriority(
                     if (delivery.importance == ChannelImportance.High) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT,
                 )
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setAutoCancel(true)
-                .setContentIntent(tapIntent(context, spec))
+                .setContentIntent(tapIntent(context, spec, notifyTag))
                 // Read back off the shade to find the other doses due at this moment in the same batch group: no database read.
                 .addExtras(
                     Bundle().apply {
@@ -85,11 +103,11 @@ object NotificationPoster {
                     scheduledTime = spec.scheduledTime,
                     batchGroup = batchGroup,
                     reminderIds = arrayListOf(spec.reminderId),
-                    scope = "$scope/${Uri.encode(spec.id)}",
+                    scope = "$scope/${Uri.encode(notifyTag)}",
                 ),
             )
         }
-        manager.notify(spec.id, 0, builder.build())
+        manager.notify(notifyTag, 0, builder.build())
         if (spec.tier == Tier.Medication) {
             // `notify` is queued, so the shade may not list this dose yet; name it here rather than lean on that.
             val showing = doseEntries(manager, profileId, spec.scheduledTime, batchGroup)
@@ -188,7 +206,7 @@ object NotificationPoster {
             val (parsedPrefix, bareName) =
                 if (explicitProfileName != null) explicitProfileName to rawName else splitProfilePrefix(rawName)
             DoseShadeEntry(id, bareName, parsedPrefix)
-        }
+        }.distinctBy { it.reminderId }
     }
 
     /**
@@ -416,11 +434,11 @@ object NotificationPoster {
      * task, carrying `reminderId` and `scheduledTime` as strings exactly as the Expo
      * payload did.
      */
-    private fun tapIntent(context: Context, spec: NotificationSpec): PendingIntent {
+    private fun tapIntent(context: Context, spec: NotificationSpec, notifyTag: String = spec.id): PendingIntent {
         val intent =
             Intent(context, MainActivity::class.java)
                 .setAction(TapHandler.ACTION_TAP)
-                .setData(Uri.parse("taskrx://tap/${Uri.encode(spec.id)}"))
+                .setData(Uri.parse("taskrx://tap/${Uri.encode(notifyTag)}"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 .putExtra(TapHandler.EXTRA_REMINDER_ID, spec.reminderId)
                 .putExtra(TapHandler.EXTRA_SCHEDULED_TIME, spec.scheduledTime.toString())

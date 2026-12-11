@@ -47,6 +47,14 @@ class AppSettings(context: Context) {
     /** Appearance override for this device (`SYSTEM`, `LIGHT`, or `DARK`). */
     val themeMode: StateFlow<ThemeMode> = theme
 
+    private val nag = MutableStateFlow(prefs.getBoolean(NAG_ENABLED_KEY, DEFAULT_NAG_ENABLED))
+
+    /** Whether unanswered medication reminders repeat at +5, +15, and +30 minutes. */
+    val nagEnabled: StateFlow<Boolean> = nag
+
+    /** Reads the persisted nag preference fresh so separate [AppSettings] instances stay in sync. */
+    fun isNagEnabled(): Boolean = prefs.getBoolean(NAG_ENABLED_KEY, DEFAULT_NAG_ENABLED)
+
     fun setSnoozeMinutes(minutes: Int) {
         require(minutes in SNOOZE_CHOICES_MINUTES) { "$minutes is not an offered snooze length" }
         // commit(), not apply(): the next process start reads this file, and a snooze pressed
@@ -66,9 +74,16 @@ class AppSettings(context: Context) {
         theme.value = mode
     }
 
+    fun setNagEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(NAG_ENABLED_KEY, enabled).commit()
+        nag.value = enabled
+    }
+
     private companion object {
         const val SNOOZE_KEY = "snooze_minutes"
         const val ACTIVE_PROFILE_KEY = "active_profile_id"
         const val THEME_MODE_KEY = "theme_mode"
+        const val NAG_ENABLED_KEY = "nag_enabled"
+        const val DEFAULT_NAG_ENABLED = true
     }
 }

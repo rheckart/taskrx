@@ -15,6 +15,7 @@ import com.taskrx.mobile.data.ProfilesRepository
 import com.taskrx.mobile.data.ReminderInstancesRepository
 import com.taskrx.mobile.data.RemindersRepository
 import com.taskrx.mobile.data.SpacingRulesRepository
+import com.taskrx.mobile.settings.AppSettings
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -39,8 +40,10 @@ class NotificationsModule(
     private val post: (NotificationSpec) -> Unit = { NotificationPoster.post(context, it) },
     private val profiles: ProfilesRepository? = null,
     private val spacingRules: SpacingRulesRepository? = null,
+    nagEnabled: (() -> Boolean)? = null,
 ) {
     private val prefs = NotificationPrefs(context)
+    private val settings = AppSettings(context)
     val currentUser = CurrentUser(prefs)
     val snoozes = SnoozeStore(prefs)
     val taps = TapHandler()
@@ -63,6 +66,7 @@ class NotificationsModule(
             clock = clock,
             profiles = profiles,
             spacingRules = spacingRules,
+            nagEnabled = nagEnabled ?: settings::isNagEnabled,
         )
 
     fun createChannels() = Channels.ensure(context)
@@ -85,6 +89,7 @@ class NotificationsModule(
                     isMomentAnswered(instances.allForOccurrence(userId, reminderId, time).map { it.status })
                 }
             for ((time, moment) in settled.groupBy { it.second }) dismissPosted(time, moment.map { it.first })
+            for ((reminderId, time) in settled) scheduler.cancelNagsForOccurrence(reminderId, time)
         }
 
     /**
@@ -121,6 +126,10 @@ class NotificationsModule(
      * the next foreground does not repair.
      */
     suspend fun rescheduleAfterWrite(userId: String) = logged("reschedule after write") { scheduler.rescheduleAll(userId) }
+
+    /** Re-arms on the module's scope after a Settings toggle, so navigating away does not cancel it. */
+    fun rescheduleInBackground(userId: String): Job =
+        scope.launch { logged("reschedule") { scheduler.rescheduleAll(userId) } }
 
     /**
      * A system broadcast says the armed state may be stale. After a boot, doses that came due

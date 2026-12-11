@@ -2,22 +2,34 @@ package com.taskrx.mobile.notifications
 
 import com.taskrx.core.asneeded.takings
 import com.taskrx.core.domain.AsNeededTimes
+import com.taskrx.core.domain.DEFAULT_PROFILE_ID
+import com.taskrx.core.domain.DEFAULT_PROFILE_NAME
 import com.taskrx.core.domain.InstanceStatus
 import com.taskrx.core.domain.Profile
 import com.taskrx.core.domain.Reminder
+import com.taskrx.core.domain.ReminderInstance
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.SpacingRule
 import com.taskrx.core.domain.isAnswerable
 import com.taskrx.core.domain.isMomentAnswered
+import com.taskrx.core.domain.normalizeProfileId
+import com.taskrx.core.notifications.NagPolicy
+import com.taskrx.core.notifications.NotificationSpec
 import com.taskrx.core.notifications.RearmCause
 import com.taskrx.core.notifications.ReschedulePlan
 import com.taskrx.core.notifications.Tier
 import com.taskrx.core.notifications.belongsToReminder
+import com.taskrx.core.notifications.defaultNagPolicy
 import com.taskrx.core.notifications.desiredNotificationsWithSpacing
+import com.taskrx.core.notifications.dueWhileAwayWithSpacing
+import com.taskrx.core.notifications.expandHorizonNags
+import com.taskrx.core.notifications.isNagForOccurrence
 import com.taskrx.core.notifications.planReschedule
 import com.taskrx.core.notifications.snoozeSpecWithSpacing
 import com.taskrx.core.notifications.snoozesToRearm
 import com.taskrx.core.notifications.tiersToRearm
+import com.taskrx.core.notifications.withHorizonNags
+import com.taskrx.core.sweep.GRACE_PERIOD_MS
 import com.taskrx.mobile.data.Clock
 import com.taskrx.mobile.data.InstanceFilter
 import com.taskrx.mobile.data.ProfilesRepository
@@ -51,6 +63,8 @@ class NotificationScheduler(
     private val zone: () -> ZoneId = { ZoneId.systemDefault() },
     private val profiles: ProfilesRepository? = null,
     private val spacingRules: SpacingRulesRepository? = null,
+    private val nagEnabled: () -> Boolean = { false },
+    private val nagPolicy: () -> NagPolicy = ::defaultNagPolicy,
 ) {
     private val lock = Mutex()
 
@@ -115,14 +129,18 @@ class NotificationScheduler(
 
         // A moment the person already completed or skipped (taken early, say) must not ring,
         // and a future task snoozed to a later time rings at its snooze instead of twice.
+        val windowSince = (now - GRACE_PERIOD_MS).coerceAtLeast(0L)
+        val recentAndFuture = instances.list(InstanceFilter(userId = userId, since = windowSince))
         val answered =
-            instances.list(InstanceFilter(userId = userId, since = now))
+            recentAndFuture
                 .filter {
-                    !isAnswerable(it.status) ||
-                        (it.reminderKind == ReminderKind.Task && it.status == InstanceStatus.Snoozed && (it.snoozedUntil ?: 0L) > now)
+                    it.scheduledTime >= now && (
+                        !isAnswerable(it.status) ||
+                            (it.reminderKind == ReminderKind.Task && it.status == InstanceStatus.Snoozed && (it.snoozedUntil ?: 0L) > now)
+                    )
                 }
                 .mapTo(HashSet()) { it.reminderId to it.scheduledTime }
-        val desired =
+        val baseDesired =
             desiredNotificationsWithSpacing(
                 reminders = list,
                 profiles = profileList,
@@ -132,6 +150,23 @@ class NotificationScheduler(
                 answered = answered,
                 takings = takingsOf(userId, list, now),
             )
+        val desired =
+            if (nagEnabled()) {
+                val statuses = nagStatusesByOccurrence(recentAndFuture)
+                val policy = nagPolicy()
+                val createdById = list.associate { it.id to it.createdAt }
+                val recentInGrace =
+                    dueWhileAwayWithSpacing(list, spacingList, now, emptySet(), zone())
+                        .filter { spec ->
+                            val createdAt = createdById[spec.reminderId] ?: Long.MAX_VALUE
+                            createdAt < spec.scheduledTime
+                        }
+                        .map { prefixProfileTitle(it, profileList) }
+                withHorizonNags(baseDesired, now, statuses, policy) +
+                    expandHorizonNags(recentInGrace, now, statuses, policy)
+            } else {
+                baseDesired
+            }
         val armed = medication.armed() + tasks.armed()
         val plan = planReschedule(desired, armed, exactAllowed(), rearm)
 
@@ -174,6 +209,36 @@ class NotificationScheduler(
         }
     }
 
+    private fun nagStatusesByOccurrence(rows: List<ReminderInstance>): Map<Pair<String, Long>, InstanceStatus> {
+        val result = HashMap<Pair<String, Long>, InstanceStatus>()
+        for (row in rows) {
+            val key = row.reminderId to row.scheduledTime
+            val existing = result[key]
+            if (existing == null || nagStatusPriority(row.status) > nagStatusPriority(existing)) {
+                result[key] = row.status
+            }
+        }
+        return result
+    }
+
+    private fun nagStatusPriority(status: InstanceStatus): Int =
+        when (status) {
+            InstanceStatus.Completed -> 4
+            InstanceStatus.Skipped -> 3
+            InstanceStatus.Missed -> 2
+            InstanceStatus.Snoozed -> 1
+            InstanceStatus.Pending -> 0
+        }
+
+    private fun prefixProfileTitle(spec: NotificationSpec, profiles: List<Profile>): NotificationSpec {
+        if (profiles.count { it.active } <= 1) return spec
+        val pid = normalizeProfileId(spec.profileId)
+        val label =
+            profiles.firstOrNull { it.id == pid }?.name?.trim()?.ifEmpty { null }
+                ?: if (pid == DEFAULT_PROFILE_ID) DEFAULT_PROFILE_NAME else null
+        return if (label != null) spec.copy(title = "[$label] ${spec.title}") else spec
+    }
+
     /**
      * When each as-needed medication's doses were taken, for the prompt that says it can be taken
      * again. Empty (and unread) when there is no such medication. Two days back, by the Instance's
@@ -203,10 +268,21 @@ class NotificationScheduler(
             for (prior in snoozes.removeForOccurrence(reminderId, scheduledTime)) {
                 gateway(prior.tier).cancel(prior.id)
             }
+            cancelNagsLocked(reminderId, scheduledTime)
             snoozes.put(spec)
             gateway(spec.tier).arm(spec)
         }
         return true
+    }
+
+    /** Cancels all armed nag alarms for one Occurrence (`nag-{reminderId}-{scheduledTime}-*`). */
+    suspend fun cancelNagsForOccurrence(reminderId: String, scheduledTime: Long) =
+        lock.withLock { cancelNagsLocked(reminderId, scheduledTime) }
+
+    private suspend fun cancelNagsLocked(reminderId: String, scheduledTime: Long) {
+        for (entry in medication.armed().filter { isNagForOccurrence(it.id, reminderId, scheduledTime) }) {
+            medication.cancel(entry.id)
+        }
     }
 
     /**
@@ -220,7 +296,7 @@ class NotificationScheduler(
             for (spec in snoozes.removeForOccurrence(reminderId, scheduledTime)) gateway(spec.tier).cancel(spec.id)
         }
 
-    /** Cancels everything armed for [reminderId] in all three id namespaces. */
+    /** Cancels everything armed for [reminderId] in all id namespaces (dose, task, snooze, ready, nag). */
     suspend fun cancelForReminder(reminderId: String) =
         lock.withLock {
             val armed = medication.armed() + tasks.armed()

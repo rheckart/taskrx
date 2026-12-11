@@ -88,6 +88,7 @@ class NotifFixture(val fx: Fixture) {
     val workManager: WorkManager = WorkManager.getInstance(context)
     val medication = RecordingGateway(AlarmClockGateway(context, api, ledger))
     val tasks = RecordingGateway(WorkRequestGateway(workManager) { fx.now })
+    var nagEnabled: Boolean = false
 
     val scheduler =
         NotificationScheduler(
@@ -101,6 +102,7 @@ class NotifFixture(val fx: Fixture) {
             zone = { java.time.ZoneOffset.UTC },
             profiles = fx.container.profiles,
             spacingRules = fx.container.spacingRules,
+            nagEnabled = { nagEnabled },
         )
 
     fun resetRecordings() {

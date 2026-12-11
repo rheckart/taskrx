@@ -78,4 +78,23 @@ class AppSettingsTest {
             .commit()
         assertEquals(ThemeMode.SYSTEM, AppSettings(context).themeMode.value)
     }
+
+    @Test
+    fun `nagEnabled defaults to true, persists across restarts, and reads fresh across instances`() {
+        val first = AppSettings(context)
+        val second = AppSettings(context)
+
+        assertEquals(true, first.nagEnabled.value)
+        assertEquals(true, second.isNagEnabled())
+
+        first.setNagEnabled(false)
+        assertEquals(false, first.nagEnabled.value)
+        assertEquals(false, second.isNagEnabled())
+        assertEquals(false, AppSettings(context).nagEnabled.value)
+
+        first.setNagEnabled(true)
+        assertEquals(true, first.nagEnabled.value)
+        assertEquals(true, second.isNagEnabled())
+        assertEquals(true, AppSettings(context).nagEnabled.value)
+    }
 }

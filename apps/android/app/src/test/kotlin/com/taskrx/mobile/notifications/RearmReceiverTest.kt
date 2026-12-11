@@ -9,8 +9,10 @@ import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.onceTimes
+import com.taskrx.core.notifications.isNagNotificationId
 import com.taskrx.mobile.TaskRxApplication
 import com.taskrx.mobile.USER
+import com.taskrx.mobile.settings.AppSettings
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -51,6 +53,9 @@ class RearmReceiverTest {
 
     private fun broadcast(action: String) = runBlocking { RearmReceiver().handle(app, action)?.join() }
 
+    private fun alarmIds(): List<String> =
+        alarms.scheduledAlarms.map { shadowOf(it.operation!!).savedIntent.data!!.lastPathSegment!! }
+
     @Test
     fun `a boot arms the doses from the store with nothing else running`() {
         seed()
@@ -58,22 +63,35 @@ class RearmReceiverTest {
 
         broadcast(Intent.ACTION_BOOT_COMPLETED)
 
-        assertEquals(1, alarms.scheduledAlarms.size)
-        assertNotNull(alarms.scheduledAlarms.single().alarmClockInfo)
+        assertEquals(4, alarms.scheduledAlarms.size, "1 base dose + 3 nags armed by default")
+        assertEquals(1, alarmIds().count { !isNagNotificationId(it) })
+        assertEquals(3, alarmIds().count { isNagNotificationId(it) })
+        assertTrue(alarms.scheduledAlarms.all { it.alarmClockInfo != null })
     }
 
     @Test
     fun `an app update arms them too`() {
         seed()
         broadcast(Intent.ACTION_MY_PACKAGE_REPLACED)
-        assertEquals(1, alarms.scheduledAlarms.size)
+        assertEquals(4, alarms.scheduledAlarms.size)
     }
 
     @Test
     fun `a time change arms them too`() {
         seed()
         broadcast(Intent.ACTION_TIME_CHANGED)
+        assertEquals(4, alarms.scheduledAlarms.size)
+    }
+
+    @Test
+    fun `a boot arms only the base dose when nag is disabled in settings`() {
+        seed()
+        AppSettings(app).setNagEnabled(false)
+
+        broadcast(Intent.ACTION_BOOT_COMPLETED)
+
         assertEquals(1, alarms.scheduledAlarms.size)
+        assertTrue(alarmIds().none { isNagNotificationId(it) })
     }
 
     @Test
@@ -107,7 +125,7 @@ class RearmReceiverTest {
 
         container.notifications.currentUser.set(USER)
         runBlocking { container.notifications.onForeground()?.join() }
-        assertEquals(1, alarms.scheduledAlarms.size)
+        assertEquals(4, alarms.scheduledAlarms.size)
         assertNotNull(container.notifications.permissions.state.value)
     }
 }

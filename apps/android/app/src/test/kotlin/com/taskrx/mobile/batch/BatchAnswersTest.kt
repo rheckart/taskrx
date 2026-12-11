@@ -1,5 +1,9 @@
 package com.taskrx.mobile.batch
 
+import android.app.AlarmManager
+import android.app.Application
+import android.app.NotificationManager
+import androidx.test.core.app.ApplicationProvider
 import com.taskrx.core.batch.BatchAction
 import com.taskrx.core.domain.InstanceStatus
 import com.taskrx.core.domain.PhaseRule
@@ -7,6 +11,10 @@ import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.cycleTimes
 import com.taskrx.core.domain.dailyTimes
 import com.taskrx.core.domain.phasedTimes
+import com.taskrx.core.notifications.NotificationSpec
+import com.taskrx.core.notifications.Tier
+import com.taskrx.core.notifications.isNagForOccurrence
+import com.taskrx.core.notifications.nagSpec
 import com.taskrx.mobile.DAY
 import com.taskrx.mobile.Fixture
 import com.taskrx.mobile.HOUR
@@ -14,6 +22,7 @@ import com.taskrx.mobile.USER
 import com.taskrx.mobile.data.Change
 import com.taskrx.mobile.data.InstanceFilter
 import com.taskrx.mobile.data.UpdateReminderPatch
+import com.taskrx.mobile.notifications.NotificationPoster
 import com.taskrx.mobile.ui.withUi
 import java.time.Instant
 import kotlin.test.Test
@@ -22,6 +31,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 
 private val MIDNIGHT = Instant.parse("2026-08-06T00:00:00Z").toEpochMilli()
 private val NINE = MIDNIGHT + 9 * HOUR
@@ -268,6 +278,40 @@ class BatchAnswersTest {
             assertEquals(17.5, container.reminders.get("taper")!!.pillsRemaining)
             assertEquals(8.5, container.reminders.get("cyc")!!.pillsRemaining)
             assertEquals(8.0, container.reminders.get("fallback")!!.pillsRemaining)
+        }
+
+    @Test
+    fun `answering via Take, Skip, or Snooze cancels armed nag alarms and dismisses replaced nag card`() =
+        withUi(NINE + 2 * 60_000) {
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            val manager = app.getSystemService(NotificationManager::class.java)
+            val alarmShadow = shadowOf(app.getSystemService(AlarmManager::class.java))
+            fun alarmIds() = alarmShadow.scheduledAlarms.map { shadowOf(it.operation!!).savedIntent.data!!.lastPathSegment!! }
+
+            for (id in listOf("a", "b", "c")) {
+                reminder(id, ReminderKind.Medication, dailyTimes(listOf("09:00")), createdAt = MIDNIGHT - 10 * DAY)
+            }
+            container.notifications.scheduler.rescheduleAll(USER)
+            for (id in listOf("a", "b", "c")) {
+                assertEquals(3, alarmIds().count { isNagForOccurrence(it, id, NINE) }, "3 nags armed for $id")
+                val base = NotificationSpec("$id-$NINE", Tier.Medication, NINE, "Reminder $id", "Time to take", id, NINE)
+                NotificationPoster.post(app, base)
+                NotificationPoster.post(app, nagSpec(base, NINE + 5 * 60_000, index = 1, total = 3))
+            }
+
+            container.batch.answer(BatchAction.Take, NINE, listOf("a"))
+            assertTrue(alarmIds().none { isNagForOccurrence(it, "a", NINE) })
+            assertTrue(manager.activeNotifications.none { it.tag == "a-$NINE" })
+            assertEquals(3, alarmIds().count { isNagForOccurrence(it, "b", NINE) })
+
+            container.batch.answer(BatchAction.Skip, NINE, listOf("b"))
+            assertTrue(alarmIds().none { isNagForOccurrence(it, "b", NINE) })
+            assertTrue(manager.activeNotifications.none { it.tag == "b-$NINE" })
+            assertEquals(3, alarmIds().count { isNagForOccurrence(it, "c", NINE) })
+
+            container.batch.answer(BatchAction.Snooze, NINE, listOf("c"))
+            assertTrue(alarmIds().none { isNagForOccurrence(it, "c", NINE) })
+            assertTrue(manager.activeNotifications.none { it.tag == "c-$NINE" })
         }
 
     private fun Fixture.batch(
