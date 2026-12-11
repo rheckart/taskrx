@@ -8,11 +8,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.ScheduleTimes
 import com.taskrx.core.schedule.isValidTimezone
-import com.taskrx.mobile.ui.add.copyFor
+import com.taskrx.mobile.R
+import com.taskrx.mobile.ui.add.copyResFor
 import com.taskrx.mobile.ui.components.ChoiceRow
 import com.taskrx.mobile.ui.components.ErrorText
 import com.taskrx.mobile.ui.components.FieldLabel
@@ -40,29 +42,29 @@ fun ReminderFields(
     onFixedZoneId: ((String) -> Unit)? = null,
 ) {
     val isTask = kind == ReminderKind.Task
-    val copy = copyFor(kind)
+    val copy = copyResFor(kind)
 
     Column(modifier.fillMaxWidth()) {
-        FieldLabel(if (isTask) "What do you need to do?" else "Name", Modifier.padding(top = 0.dp))
+        FieldLabel(stringResource(if (isTask) R.string.form_task_name_label else R.string.form_med_name_label), Modifier.padding(top = 0.dp))
         OutlinedTextField(
             value = name,
             onValueChange = onName,
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             singleLine = true,
-            placeholder = { Text(copy.namePlaceholder) },
+            placeholder = { Text(stringResource(copy.namePlaceholderRes)) },
         )
 
-        FieldLabel(if (isTask) "Notes (optional)" else "Dosage (optional)")
+        FieldLabel(stringResource(if (isTask) R.string.form_task_notes_label else R.string.form_med_dosage_label))
         OutlinedTextField(
             value = detail,
             onValueChange = onDetail,
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             singleLine = !isTask,
             maxLines = if (isTask) 6 else 1,
-            placeholder = { Text(if (isTask) "e.g. ask about the repeat prescription" else "e.g. 500mg") },
+            placeholder = { Text(stringResource(if (isTask) R.string.form_task_notes_placeholder else R.string.form_med_dosage_placeholder)) },
         )
 
-        FieldLabel("Schedule type")
+        FieldLabel(stringResource(R.string.form_schedule_type_label))
         ScheduleTypeChooser(scheduleTypeOf(schedule), onSchedule, now, offerAsNeeded = !isTask)
         SchedulePicker(schedule, onSchedule, now = now, offerDoseUnits = !isTask)
 
@@ -86,9 +88,13 @@ fun TimezonePolicyPicker(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxWidth()) {
-        FieldLabel("Timezone")
+        FieldLabel(stringResource(R.string.form_timezone_label))
         ChoiceRow(
-            options = listOf(false to "Follow local clock", true to "Fixed timezone"),
+            options =
+                listOf(
+                    false to stringResource(R.string.form_timezone_follow_local),
+                    true to stringResource(R.string.form_timezone_fixed),
+                ),
             value = useFixedTimezone,
             onChange = onUseFixedTimezone,
             modifier = Modifier.testTag("timezone_policy_choices"),
@@ -99,16 +105,16 @@ fun TimezonePolicyPicker(
                 onValueChange = onFixedZoneId,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("fixed_timezone_input"),
                 singleLine = true,
-                placeholder = { Text("e.g. America/New_York") },
+                placeholder = { Text(stringResource(R.string.form_timezone_placeholder)) },
             )
             val trimmed = fixedZoneId.trim()
             if (trimmed.isEmpty() || !isValidTimezone(trimmed)) {
-                ErrorText("Enter a valid IANA timezone (e.g. America/New_York, Europe/London, UTC)")
+                ErrorText(stringResource(R.string.form_timezone_invalid))
             } else {
-                HintText("Calendar times stay pinned to $trimmed even when you travel.")
+                HintText(stringResource(R.string.form_timezone_fixed_hint, trimmed))
             }
         } else {
-            HintText("Calendar times follow whichever timezone your phone is currently in.")
+            HintText(stringResource(R.string.form_timezone_local_hint))
         }
     }
 }

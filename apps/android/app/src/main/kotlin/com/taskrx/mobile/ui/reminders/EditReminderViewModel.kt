@@ -15,6 +15,7 @@ import com.taskrx.core.domain.parseNoticeTerms
 import com.taskrx.core.domain.withoutOverride
 import com.taskrx.core.schedule.isValidTimezone
 import com.taskrx.mobile.AppContainer
+import com.taskrx.mobile.R
 import com.taskrx.mobile.data.Change
 import com.taskrx.mobile.data.UpdateReminderPatch
 import com.taskrx.mobile.images.LabelImage
@@ -146,11 +147,11 @@ class EditReminderViewModel(private val app: AppContainer) : ViewModel() {
                     )
                 app.notifications.rescheduleAfterWrite(app.session.userId)
                 edit { it.copy(reminder = updated) }
-                app.toaster.show(ToastRequest("Move removed", ToastKind.Success))
+                app.toaster.show(ToastRequest(app.appContext.getString(R.string.reminders_toast_move_removed), ToastKind.Success))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                app.toaster.show(ToastRequest("Couldn't remove that move", ToastKind.Error))
+                app.toaster.show(ToastRequest(app.appContext.getString(R.string.reminders_toast_could_not_remove_move), ToastKind.Error))
             }
         }
 
@@ -170,11 +171,11 @@ class EditReminderViewModel(private val app: AppContainer) : ViewModel() {
                         UpdateReminderPatch(noticeRules = current.reminder.noticeRules + rule),
                     )
                 edit { it.copy(reminder = updated) }
-                app.toaster.show(ToastRequest("Notices rule added", ToastKind.Success))
+                app.toaster.show(ToastRequest(app.appContext.getString(R.string.reminders_toast_notice_rule_added), ToastKind.Success))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                app.toaster.show(ToastRequest("Couldn't add that rule", ToastKind.Error))
+                app.toaster.show(ToastRequest(app.appContext.getString(R.string.reminders_toast_could_not_add_rule), ToastKind.Error))
             }
         }
 
@@ -190,11 +191,11 @@ class EditReminderViewModel(private val app: AppContainer) : ViewModel() {
                         UpdateReminderPatch(noticeRules = remaining),
                     )
                 edit { it.copy(reminder = updated) }
-                app.toaster.show(ToastRequest("Rule removed", ToastKind.Success))
+                app.toaster.show(ToastRequest(app.appContext.getString(R.string.reminders_toast_rule_removed), ToastKind.Success))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                app.toaster.show(ToastRequest("Couldn't remove that rule", ToastKind.Error))
+                app.toaster.show(ToastRequest(app.appContext.getString(R.string.reminders_toast_could_not_remove_rule), ToastKind.Error))
             }
         }
 
@@ -217,13 +218,13 @@ class EditReminderViewModel(private val app: AppContainer) : ViewModel() {
                     ),
                 )
                 app.notifications.rescheduleAfterWrite(app.session.userId)
-                app.toaster.show(ToastRequest("Saved", ToastKind.Success))
+                app.toaster.show(ToastRequest(app.appContext.getString(R.string.reminders_toast_saved), ToastKind.Success))
                 edit { it.copy(saving = false, saved = true) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                edit { it.copy(saving = false, error = e.message ?: "Save failed") }
-                app.toaster.show(ToastRequest("Couldn't save — will retry on next sync", ToastKind.Error))
+                edit { it.copy(saving = false, error = e.message ?: app.appContext.getString(R.string.common_save_failed)) }
+                app.toaster.show(ToastRequest(app.appContext.getString(R.string.common_could_not_save_retry), ToastKind.Error))
             }
         }
 
@@ -232,7 +233,7 @@ class EditReminderViewModel(private val app: AppContainer) : ViewModel() {
         viewModelScope.launch {
             val current = mutable.value as? EditState.Editing ?: return@launch
             if (current.name.trim().isEmpty() || !isWellFormedSchedule(current.schedule) || !current.timezoneValid) {
-                app.toaster.show(ToastRequest("Enter a valid name and schedule before saving a template", ToastKind.Error))
+                app.toaster.show(ToastRequest(app.appContext.getString(R.string.reminders_toast_template_invalid), ToastKind.Error))
                 return@launch
             }
             try {
@@ -247,11 +248,11 @@ class EditReminderViewModel(private val app: AppContainer) : ViewModel() {
                         timezonePolicy = current.timezonePolicy,
                     )
                 val saved = app.templates.saveFromReminder(snapshot)
-                app.toaster.show(ToastRequest("Saved template ${saved.name}", ToastKind.Success))
+                app.toaster.show(ToastRequest(app.appContext.getString(R.string.common_saved_template, saved.name), ToastKind.Success))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                app.toaster.show(ToastRequest(e.message ?: "Couldn't save template", ToastKind.Error))
+                app.toaster.show(ToastRequest(e.message ?: app.appContext.getString(R.string.common_could_not_save_template), ToastKind.Error))
             }
         }
 }

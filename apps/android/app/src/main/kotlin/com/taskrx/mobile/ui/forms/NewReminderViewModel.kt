@@ -14,8 +14,9 @@ import com.taskrx.core.schedule.isValidTimezone
 import com.taskrx.core.template.Template
 import com.taskrx.core.template.templateToDraft
 import com.taskrx.mobile.AppContainer
+import com.taskrx.mobile.R
 import com.taskrx.mobile.data.CreateReminderInput
-import com.taskrx.mobile.ui.add.copyFor
+import com.taskrx.mobile.ui.add.copyResFor
 import com.taskrx.mobile.ui.components.ToastKind
 import com.taskrx.mobile.ui.components.ToastRequest
 import java.time.ZoneId
@@ -155,11 +156,11 @@ class NewReminderViewModel(
                 app.templates.delete(template.id)
                 val remaining = runCatching { app.templates.list(app.session.userId, mutable.value.kind) }.getOrDefault(emptyList())
                 mutable.update { it.copy(templates = remaining) }
-                app.toaster.show(ToastRequest("Removed template ${template.name}", ToastKind.Success))
+                app.toaster.show(ToastRequest(app.appContext.getString(R.string.common_removed_template, template.name), ToastKind.Success))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                app.toaster.show(ToastRequest(e.message ?: "Couldn't remove template", ToastKind.Error))
+                app.toaster.show(ToastRequest(e.message ?: app.appContext.getString(R.string.common_could_not_remove_template), ToastKind.Error))
             }
         }
 
@@ -221,13 +222,13 @@ class NewReminderViewModel(
                     ),
                 )
                 app.notifications.rescheduleAfterWrite(userId)
-                app.toaster.show(ToastRequest(copyFor(current.kind).savedToast, ToastKind.Success))
+                app.toaster.show(ToastRequest(app.appContext.getString(copyResFor(current.kind).savedToastRes), ToastKind.Success))
                 mutable.update { it.copy(saving = false, saved = true) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                mutable.update { it.copy(saving = false, error = e.message ?: "Save failed") }
-                app.toaster.show(ToastRequest("Couldn't save — will retry on next sync", ToastKind.Error))
+                mutable.update { it.copy(saving = false, error = e.message ?: app.appContext.getString(R.string.common_save_failed)) }
+                app.toaster.show(ToastRequest(app.appContext.getString(R.string.common_could_not_save_retry), ToastKind.Error))
             }
         }
 }

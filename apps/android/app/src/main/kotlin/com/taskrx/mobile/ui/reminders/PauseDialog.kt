@@ -17,10 +17,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.taskrx.core.domain.Reminder
+import com.taskrx.mobile.R
 import com.taskrx.mobile.format.formatDay
 import com.taskrx.mobile.ui.components.ErrorText
 import com.taskrx.mobile.ui.components.FieldLabel
@@ -44,27 +46,32 @@ fun PauseDialog(reminder: Reminder, now: Long, onConfirm: (PauseChoice) -> Unit,
     var picking by rememberSaveable { mutableStateOf(Picking.None) }
     val choice = resolvePause(start, resume, now)
 
+    val pauseFromLabel = stringResource(R.string.reminders_pause_from_label)
+    val startAgainLabel = stringResource(R.string.reminders_pause_start_again_label)
+    val pauseNowLabel = stringResource(R.string.reminders_pause_now)
+    val whenResumedLabel = stringResource(R.string.reminders_pause_when_resumed)
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Pause ${reminder.name}?") },
+        title = { Text(stringResource(R.string.reminders_pause_dialog_title, reminder.name)) },
         text = {
             Column {
-                Text("It won't remind you while it is paused, and nothing is counted as missed. What you have recorded is kept.")
-                FieldLabel("Pause from", Modifier.padding(top = 16.dp))
-                DayButton("Pause from", start?.let(::dayText) ?: "Now") { picking = Picking.Start }
-                FieldLabel("Start again on", Modifier.padding(top = 12.dp))
-                DayButton("Start again on", resume?.let(::dayText) ?: "When I resume it") { picking = Picking.Resume }
+                Text(stringResource(R.string.reminders_pause_dialog_body))
+                FieldLabel(pauseFromLabel, Modifier.padding(top = 16.dp))
+                DayButton(pauseFromLabel, start?.let(::dayText) ?: pauseNowLabel) { picking = Picking.Start }
+                FieldLabel(startAgainLabel, Modifier.padding(top = 12.dp))
+                DayButton(startAgainLabel, resume?.let(::dayText) ?: whenResumedLabel) { picking = Picking.Resume }
                 if (choice == null) {
-                    ErrorText("Start again after the day it is paused from.")
+                    ErrorText(stringResource(R.string.reminders_pause_date_error))
                 } else {
-                    HintText("Reminders come back on the morning of the day you pick.")
+                    HintText(stringResource(R.string.reminders_pause_hint))
                 }
             }
         },
         confirmButton = {
-            TextButton(enabled = choice != null, onClick = { choice?.let(onConfirm) }) { Text("Pause") }
+            TextButton(enabled = choice != null, onClick = { choice?.let(onConfirm) }) { Text(stringResource(R.string.reminders_pause_confirm)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
     )
 
     if (picking != Picking.None) {
@@ -79,14 +86,14 @@ fun PauseDialog(reminder: Reminder, now: Long, onConfirm: (PauseChoice) -> Unit,
                         if (picking == Picking.Start) start = state.selectedDateMillis else resume = state.selectedDateMillis
                         picking = Picking.None
                     },
-                ) { Text("OK") }
+                ) { Text(stringResource(R.string.common_ok)) }
             },
             dismissButton = {
                 TextButton(onClick = {
                     // Clearing is how "now" and "when I resume it" are chosen again.
                     if (picking == Picking.Start) start = null else resume = null
                     picking = Picking.None
-                }) { Text(if (picking == Picking.Start) "Use now" else "No date") }
+                }) { Text(stringResource(if (picking == Picking.Start) R.string.reminders_pause_use_now else R.string.reminders_pause_no_date)) }
             },
         ) { DatePicker(state) }
     }
@@ -94,9 +101,10 @@ fun PauseDialog(reminder: Reminder, now: Long, onConfirm: (PauseChoice) -> Unit,
 
 @Composable
 private fun DayButton(label: String, shown: String, onClick: () -> Unit) {
+    val cd = stringResource(R.string.reminders_pause_day_button_cd, label, shown)
     OutlinedButton(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).semantics { contentDescription = "$label, $shown" },
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).semantics { contentDescription = cd },
     ) { Text(shown) }
 }
 

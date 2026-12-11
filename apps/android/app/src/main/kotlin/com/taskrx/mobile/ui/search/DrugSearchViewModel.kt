@@ -41,6 +41,7 @@ class DrugSearchViewModel(
     private val service: DrugSearchService,
     initialQuery: String = "",
     private val debounceMs: Long = DRUG_SEARCH_DEBOUNCE_MS,
+    private val defaultError: String = "Search failed",
 ) : ViewModel() {
     private val mutable = MutableStateFlow(DrugSearchState(query = initialQuery))
     val state: StateFlow<DrugSearchState> = mutable
@@ -70,7 +71,7 @@ class DrugSearchViewModel(
                     } catch (_: DrugSearchUnavailable) {
                         SearchStatus.Unavailable
                     } catch (e: Exception) {
-                        SearchStatus.Failed(e.message ?: "Search failed")
+                        SearchStatus.Failed(e.message ?: defaultError)
                     }
                 // A service that ignores cancellation can still return after a newer query
                 // started; this is what stops its answer being written.

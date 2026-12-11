@@ -9,6 +9,7 @@ import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.time.atClockTimeOnDayOf
 import com.taskrx.mobile.AppContainer
+import com.taskrx.mobile.R
 import com.taskrx.mobile.asneeded.AsNeededEntry
 import com.taskrx.mobile.data.InstanceFilter
 import com.taskrx.mobile.dose.RecordResult
@@ -89,7 +90,7 @@ class AddDoseViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                mutable.update { it.copy(error = e.message ?: "Unknown error") }
+                mutable.update { it.copy(error = e.message ?: app.appContext.getString(R.string.common_unknown_error)) }
             } finally {
                 mutable.update { it.copy(loading = false, refreshing = false) }
             }
@@ -101,25 +102,25 @@ class AddDoseViewModel(
             val now = app.clock()
             val at = atClockTimeOnDayOf(now, hour, minute, zone())
             if (at > now) {
-                toast(ToastRequest("That time hasn't happened yet", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.common_time_not_happened), ToastKind.Error))
                 return@launch
             }
             if (unitsConsumed != null && (!unitsConsumed.isFinite() || unitsConsumed <= 0.0)) {
-                toast(ToastRequest("Enter a dose greater than 0", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.common_dose_gt_zero), ToastKind.Error))
                 return@launch
             }
             try {
                 if (app.doses.record(medication, at, unitsConsumed) == RecordResult.AlreadyRecorded) {
-                    toast(ToastRequest("Already recorded at that time", ToastKind.Error))
+                    toast(ToastRequest(app.appContext.getString(R.string.dose_toast_already_recorded), ToastKind.Error))
                     return@launch
                 }
-                toast(ToastRequest("Recorded as taken", ToastKind.Success))
+                toast(ToastRequest(app.appContext.getString(R.string.dose_toast_recorded_as_taken), ToastKind.Success))
                 mutable.update { it.copy(saved = true) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 log("recording a dose failed", e)
-                toast(ToastRequest("Couldn't record it", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.common_could_not_record), ToastKind.Error))
             }
         }
 }

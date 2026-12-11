@@ -9,6 +9,7 @@ import com.taskrx.core.domain.ReminderInstance
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.schedule.scheduledDoseUnitsAt
 import com.taskrx.mobile.AppContainer
+import com.taskrx.mobile.R
 import com.taskrx.mobile.data.CreateReminderInstanceInput
 import com.taskrx.core.snooze.rescheduleInstant
 import com.taskrx.core.time.takenAtOrNull
@@ -99,7 +100,7 @@ class AnswerViewModel(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    AnswerState.Failed(e.message ?: "Failed to load reminder")
+                    AnswerState.Failed(e.message ?: app.appContext.getString(R.string.answer_load_failed_fallback))
                 }
             val loaded = mutable.value as? AnswerState.Loaded ?: return@launch
             if (loaded.reminder.kind == ReminderKind.Medication) {
@@ -122,7 +123,7 @@ class AnswerViewModel(
     private suspend fun open(reminderId: String, scheduledTime: Long): AnswerState {
         val userId = app.session.userId
         val reminder =
-            app.reminders.get(reminderId) ?: return AnswerState.Failed("This reminder no longer exists.")
+            app.reminders.get(reminderId) ?: return AnswerState.Failed(app.appContext.getString(R.string.answer_not_found))
 
         // One lookup, not two: the unanswered Instance for this exact pairing is the row
         // the buttons act on. Minting it here rather than at alarm time keeps the table a
@@ -172,15 +173,15 @@ class AnswerViewModel(
         if (stated) {
             val loaded = mutable.value as? AnswerState.Loaded
             if (loaded != null && takenAtOrNull(loaded.scheduledTime, hour, minute, app.clock(), zone()) == null) {
-                toast(ToastRequest("That time hasn't happened yet", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.common_time_not_happened), ToastKind.Error))
                 return Job().also { it.complete() }
             }
         }
         if (unitsConsumed != null && (!unitsConsumed.isFinite() || unitsConsumed <= 0.0)) {
-            toast(ToastRequest("Enter a dose greater than 0", ToastKind.Error))
+            toast(ToastRequest(app.appContext.getString(R.string.common_dose_gt_zero), ToastKind.Error))
             return Job().also { it.complete() }
         }
-        return answer(Action.Completing, failure = "Couldn't record it — will retry on next sync") { loaded ->
+        return answer(Action.Completing, failure = app.appContext.getString(R.string.answer_record_failed_retry)) { loaded ->
             val now = app.clock()
             val at = if (stated) takenAtOrNull(loaded.scheduledTime, hour, minute, now, zone()) ?: now else now
             val units =
@@ -196,7 +197,7 @@ class AnswerViewModel(
     }
 
     fun skip(): Job =
-        answer(Action.Skipping, failure = "Couldn't record skip — will retry on next sync") { loaded ->
+        answer(Action.Skipping, failure = app.appContext.getString(R.string.answer_skip_failed_retry)) { loaded ->
             val updated = app.instances.markSkipped(loaded.instance.id)
             toast(ToastRequest(wordsFor(loaded.reminder.kind).skipped, ToastKind.Success))
             app.clock() to updated
@@ -210,7 +211,11 @@ class AnswerViewModel(
      */
     fun snooze(): Job {
         val minutes = app.settings.snoozeMinutes.value
-        return putOff(Action.Snoozing, "Couldn't snooze reminder", { it + minutes * 60_000L }) { "Reminder snoozed $minutes minutes" }
+        return putOff(
+            Action.Snoozing,
+            app.appContext.getString(R.string.answer_snooze_failed),
+            { it + minutes * 60_000L },
+        ) { app.appContext.getString(R.string.answer_snoozed_toast, minutes) }
     }
 
     /**
@@ -221,10 +226,14 @@ class AnswerViewModel(
     fun rescheduleTo(hour: Int, minute: Int): Job {
         val at = rescheduleInstant(app.clock(), hour, minute)
         if (at == null) {
-            toast(ToastRequest("Pick a time later today", ToastKind.Error))
+            toast(ToastRequest(app.appContext.getString(R.string.answer_pick_time_later_today), ToastKind.Error))
             return Job().also { it.complete() }
         }
-        return putOff(Action.Snoozing, "Couldn't reschedule reminder", { at }) { "Reminder set for ${formatTime(at)}" }
+        return putOff(
+            Action.Snoozing,
+            app.appContext.getString(R.string.answer_reschedule_failed),
+            { at },
+        ) { app.appContext.getString(R.string.answer_set_for_toast, formatTime(at)) }
     }
 
     /**
@@ -232,10 +241,14 @@ class AnswerViewModel(
      */
     fun rescheduleToInstant(at: Long): Job {
         if (at <= app.clock()) {
-            toast(ToastRequest("Pick a moment in the future", ToastKind.Error))
+            toast(ToastRequest(app.appContext.getString(R.string.answer_pick_future_moment), ToastKind.Error))
             return Job().also { it.complete() }
         }
-        return putOff(Action.Snoozing, "Couldn't reschedule reminder", { at }) { "Reminder set for ${formatDayTime(at)}" }
+        return putOff(
+            Action.Snoozing,
+            app.appContext.getString(R.string.answer_reschedule_failed),
+            { at },
+        ) { app.appContext.getString(R.string.answer_set_for_toast, formatDayTime(at)) }
     }
 
     /**
@@ -262,8 +275,8 @@ class AnswerViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                mutable.update { (it as AnswerState.Loaded).copy(action = Action.Done, error = e.message ?: "Failed to take it back") }
-                toast(ToastRequest("Couldn't take that back", ToastKind.Error))
+                mutable.update { (it as AnswerState.Loaded).copy(action = Action.Done, error = e.message ?: app.appContext.getString(R.string.answer_undo_failed_fallback)) }
+                toast(ToastRequest(app.appContext.getString(R.string.common_could_not_undo), ToastKind.Error))
             }
         }
 
@@ -272,7 +285,7 @@ class AnswerViewModel(
             val snoozeUntil = until(app.clock())
             val updated = app.instances.markSnoozed(loaded.instance.id, snoozeUntil)
             val armed = armSnooze(loaded.reminder.id, loaded.scheduledTime, snoozeUntil)
-            toast(ToastRequest(if (armed) armedMessage() else "Put off for now", ToastKind.Info))
+            toast(ToastRequest(if (armed) armedMessage() else app.appContext.getString(R.string.common_put_off_for_now), ToastKind.Info))
             app.clock() to updated
         }
 
@@ -295,7 +308,7 @@ class AnswerViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                mutable.update { (it as AnswerState.Loaded).copy(action = Action.Idle, error = e.message ?: "Failed to record it") }
+                mutable.update { (it as AnswerState.Loaded).copy(action = Action.Idle, error = e.message ?: app.appContext.getString(R.string.answer_record_failed_fallback)) }
                 toast(ToastRequest(failure, ToastKind.Error))
             }
         }

@@ -47,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -58,7 +59,9 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
+import com.taskrx.core.barcode.NdcErrorKind
 import com.taskrx.core.barcode.NdcNormalization
+import com.taskrx.mobile.R
 import com.taskrx.mobile.sync.NdcCandidate
 import com.taskrx.mobile.ui.TaskRxColors
 import com.taskrx.mobile.ui.components.ErrorText
@@ -110,8 +113,8 @@ fun ScanContent(
     ) {
         if (!cameraAvailable) {
             InfoBanner(
-                title = "Camera not available",
-                body = "This device does not report a camera. Enter the NDC printed on the medication bottle below.",
+                title = stringResource(R.string.scan_camera_unavailable_title),
+                body = stringResource(R.string.scan_camera_unavailable_body),
                 modifier = Modifier.testTag("camera_unavailable_banner"),
             )
         } else if (!permissionGranted) {
@@ -124,22 +127,20 @@ fun ScanContent(
                     .testTag("camera_permission_card"),
             ) {
                 Text(
-                    "Scan medication barcode",
+                    stringResource(R.string.scan_permission_title),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    if (permissionDenied) {
-                        "Camera permission was denied. You can allow camera access to scan bottle barcodes, or type the NDC below."
-                    } else {
-                        "Allow camera access to scan the barcode on your medication bottle. Nothing is saved until you confirm."
-                    },
+                    stringResource(
+                        if (permissionDenied) R.string.scan_permission_denied_body else R.string.scan_permission_rationale_body,
+                    ),
                     Modifier.padding(top = 6.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = TaskRxColors.Secondary,
                 )
                 PrimaryButton(
-                    label = "Allow camera",
+                    label = stringResource(R.string.scan_allow_camera),
                     onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
                     modifier = Modifier.padding(top = 12.dp).testTag("request_camera_permission_button"),
                 )
@@ -164,11 +165,9 @@ fun ScanContent(
                 }
             }
             HintText(
-                if (state.cameraScanningActive) {
-                    "Point the camera at the barcode on the medication bottle."
-                } else {
-                    "Camera paused while showing results below."
-                },
+                stringResource(
+                    if (state.cameraScanningActive) R.string.scan_camera_hint_active else R.string.scan_camera_hint_paused,
+                ),
                 Modifier.padding(top = 6.dp),
             )
         }
@@ -178,6 +177,13 @@ fun ScanContent(
         when (val status = state.status) {
             ScanStatus.Ready -> Unit
             is ScanStatus.ParseError -> {
+                val parseErrorText =
+                    when (status.kind) {
+                        NdcErrorKind.Empty -> stringResource(R.string.scan_parse_error_empty)
+                        NdcErrorKind.InvalidCheckDigit -> stringResource(R.string.scan_parse_error_check_digit)
+                        NdcErrorKind.NotUsNdcPrefix -> stringResource(R.string.scan_parse_error_non_us_prefix)
+                        NdcErrorKind.InvalidFormat -> status.message.ifBlank { stringResource(R.string.scan_parse_error_invalid_format) }
+                    }
                 Column(
                     Modifier
                         .fillMaxWidth()
@@ -187,13 +193,13 @@ fun ScanContent(
                         .testTag("scan_parse_error"),
                 ) {
                     Text(
-                        "Could not read NDC",
+                        stringResource(R.string.scan_parse_error_title),
                         color = TaskRxColors.Error,
                         fontWeight = FontWeight.Bold,
                     )
-                    ErrorText(status.message)
+                    ErrorText(parseErrorText)
                     TextButton(onClick = onScanAgain, modifier = Modifier.padding(top = 4.dp)) {
-                        Text("Scan again")
+                        Text(stringResource(R.string.scan_again))
                     }
                 }
             }
@@ -210,9 +216,9 @@ fun ScanContent(
                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(12.dp))
                     Column {
-                        Text("Looking up medication…", fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.scan_looking_up), fontWeight = FontWeight.SemiBold)
                         Text(
-                            "NDC ${displayNdcLabel(status.normalization)}",
+                            stringResource(R.string.scan_ndc_label, displayNdcLabel(status.normalization)),
                             style = MaterialTheme.typography.bodySmall,
                             color = TaskRxColors.Secondary,
                         )
@@ -229,25 +235,25 @@ fun ScanContent(
                         .testTag("scan_single_match"),
                 ) {
                     Text(
-                        "MATCH FOUND",
+                        stringResource(R.string.scan_match_found),
                         color = TaskRxColors.SuccessText,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        "NDC ${displayNdcLabel(status.normalization)}",
+                        stringResource(R.string.scan_ndc_label, displayNdcLabel(status.normalization)),
                         Modifier.padding(top = 2.dp, bottom = 8.dp),
                         style = MaterialTheme.typography.bodySmall,
                         color = TaskRxColors.Secondary,
                     )
                     CandidateDetails(status.candidate)
                     PrimaryButton(
-                        label = "Use this medication",
+                        label = stringResource(R.string.scan_use_medication),
                         onClick = { onConfirmCandidate(status.candidate) },
                         modifier = Modifier.padding(top = 12.dp).testTag("scan_apply_single_match"),
                     )
                     TextButton(onClick = onScanAgain, modifier = Modifier.padding(top = 4.dp)) {
-                        Text("Scan again")
+                        Text(stringResource(R.string.scan_again))
                     }
                 }
             }
@@ -261,19 +267,20 @@ fun ScanContent(
                         .testTag("scan_multiple_matches"),
                 ) {
                     Text(
-                        "MULTIPLE MATCHES FOUND",
+                        stringResource(R.string.scan_multiple_matches),
                         color = TaskRxColors.WarnText,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        "Choose the exact medication on your bottle (NDC ${displayNdcLabel(status.normalization)}).",
+                        stringResource(R.string.scan_multiple_matches_body, displayNdcLabel(status.normalization)),
                         Modifier.padding(top = 4.dp, bottom = 10.dp),
                         style = MaterialTheme.typography.bodySmall,
                         color = TaskRxColors.WarnText,
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         for (candidate in status.candidates) {
+                            val selectCd = stringResource(R.string.scan_select_candidate_cd, candidate.name)
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 color = MaterialTheme.colorScheme.surface,
@@ -284,7 +291,7 @@ fun ScanContent(
                                         .testTag("ndc_candidate_${candidate.rxcui}")
                                         .clickable(role = Role.Button) { onConfirmCandidate(candidate) }
                                         .semantics(mergeDescendants = true) {
-                                            contentDescription = "Select ${candidate.name}"
+                                            contentDescription = selectCd
                                         },
                             ) {
                                 Box(Modifier.padding(12.dp)) {
@@ -294,14 +301,14 @@ fun ScanContent(
                         }
                     }
                     TextButton(onClick = onScanAgain, modifier = Modifier.padding(top = 6.dp)) {
-                        Text("Scan again")
+                        Text(stringResource(R.string.scan_again))
                     }
                 }
             }
             is ScanStatus.NoMatches -> {
                 FallbackPanel(
-                    title = "No RxNorm match found",
-                    body = "No medication matched this NDC. Enter the medication name below to continue without losing your work.",
+                    title = stringResource(R.string.scan_no_matches_title),
+                    body = stringResource(R.string.scan_no_matches_body),
                     normalization = status.normalization,
                     fallbackName = state.fallbackName,
                     onFallbackNameChange = onFallbackNameChange,
@@ -312,8 +319,8 @@ fun ScanContent(
             }
             is ScanStatus.Offline -> {
                 FallbackPanel(
-                    title = "Offline — lookup unavailable",
-                    body = "We normalized the barcode, but RxNorm lookup needs a connection and sign-in. Enter the medication name below to continue manually.",
+                    title = stringResource(R.string.scan_offline_title),
+                    body = stringResource(R.string.scan_offline_body),
                     normalization = status.normalization,
                     fallbackName = state.fallbackName,
                     onFallbackNameChange = onFallbackNameChange,
@@ -324,8 +331,8 @@ fun ScanContent(
             }
             is ScanStatus.LookupFailed -> {
                 FallbackPanel(
-                    title = "Lookup failed",
-                    body = "${status.message}. You can retry the scan or enter the medication name below.",
+                    title = stringResource(R.string.scan_lookup_failed_title),
+                    body = stringResource(R.string.scan_lookup_failed_body, status.message),
                     normalization = status.normalization,
                     fallbackName = state.fallbackName,
                     onFallbackNameChange = onFallbackNameChange,
@@ -338,18 +345,18 @@ fun ScanContent(
 
         HorizontalDivider(Modifier.padding(vertical = 16.dp), color = TaskRxColors.Divider)
 
-        FieldLabel("Manual NDC entry", Modifier.padding(top = 0.dp))
-        HintText("Type a 10- or 11-digit NDC (with or without dashes) or barcode digits if the camera can\u2019t read the label.")
+        FieldLabel(stringResource(R.string.scan_manual_ndc_label), Modifier.padding(top = 0.dp))
+        HintText(stringResource(R.string.scan_manual_ndc_hint))
         OutlinedTextField(
             value = state.manualNdc,
             onValueChange = onManualNdcChange,
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("manual_ndc_input"),
             singleLine = true,
-            label = { Text("NDC or barcode") },
-            placeholder = { Text("e.g. 00093-1048-01") },
+            label = { Text(stringResource(R.string.scan_ndc_field_label)) },
+            placeholder = { Text(stringResource(R.string.scan_ndc_field_placeholder)) },
         )
         PrimaryButton(
-            label = "Look up NDC",
+            label = stringResource(R.string.scan_lookup_button),
             onClick = onSubmitManualNdc,
             modifier = Modifier.padding(top = 12.dp).testTag("manual_ndc_submit_button"),
             enabled = state.canSubmitManual,
@@ -376,7 +383,7 @@ private fun CandidateDetails(candidate: NdcCandidate) {
             )
         }
         Text(
-            "NDC ${formatCandidateNdc(candidate.ndc)} · RxCUI ${candidate.rxcui}",
+            stringResource(R.string.scan_candidate_meta, formatCandidateNdc(candidate.ndc), candidate.rxcui),
             Modifier.padding(top = 2.dp),
             style = MaterialTheme.typography.bodySmall,
             color = TaskRxColors.Secondary,
@@ -405,7 +412,7 @@ private fun FallbackPanel(
     ) {
         Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
         Text(
-            "Normalized NDC: ${displayNdcLabel(normalization)}",
+            stringResource(R.string.scan_normalized_ndc, displayNdcLabel(normalization)),
             Modifier.padding(top = 4.dp),
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
@@ -421,16 +428,16 @@ private fun FallbackPanel(
             onValueChange = onFallbackNameChange,
             modifier = Modifier.fillMaxWidth().padding(top = 10.dp).testTag("scan_fallback_name_input"),
             singleLine = true,
-            label = { Text("Medication name (optional)") },
-            placeholder = { Text("e.g. Metformin") },
+            label = { Text(stringResource(R.string.scan_fallback_name_label)) },
+            placeholder = { Text(stringResource(R.string.scan_fallback_name_placeholder)) },
         )
         PrimaryButton(
-            label = "Continue to medication form",
+            label = stringResource(R.string.scan_fallback_continue),
             onClick = onContinueManually,
             modifier = Modifier.padding(top = 12.dp).testTag("scan_fallback_continue_button"),
         )
         TextButton(onClick = onScanAgain, modifier = Modifier.padding(top = 4.dp)) {
-            Text("Scan again")
+            Text(stringResource(R.string.scan_again))
         }
     }
 }
@@ -517,7 +524,7 @@ private fun CameraBarcodePreview(
                     provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
                     bindError = null
                 }.onFailure { err ->
-                    bindError = err.message ?: "Camera unavailable"
+                    bindError = err.message ?: context.getString(R.string.scan_camera_error_fallback)
                 }
             }
 
@@ -533,7 +540,7 @@ private fun CameraBarcodePreview(
     if (bindError != null) {
         Box(modifier.padding(16.dp), contentAlignment = Alignment.Center) {
             Text(
-                "Could not start camera preview ($bindError). Use manual NDC entry below.",
+                stringResource(R.string.scan_camera_preview_error, bindError ?: ""),
                 style = MaterialTheme.typography.bodySmall,
                 color = TaskRxColors.Secondary,
             )

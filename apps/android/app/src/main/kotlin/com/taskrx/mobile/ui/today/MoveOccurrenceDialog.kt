@@ -1,5 +1,6 @@
 package com.taskrx.mobile.ui.today
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -22,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -33,6 +35,7 @@ import com.taskrx.core.tasks.TaskRescheduleRefusal
 import com.taskrx.core.tasks.planTaskReschedule
 import com.taskrx.core.tasks.plusDaysAtSameTime
 import com.taskrx.core.tasks.tomorrowAtSameTime
+import com.taskrx.mobile.R
 import com.taskrx.mobile.format.formatDay
 import com.taskrx.mobile.format.formatFullDayTime
 import com.taskrx.mobile.format.formatTime
@@ -89,17 +92,21 @@ fun MoveOccurrenceDialog(
     val outcome = planTaskReschedule(draft.reminder, source, target, now, draft.instances)
     val refusal = (outcome as? TaskRescheduleOutcome.Refused)?.reason
 
+    val presetInMinutes = stringResource(R.string.today_preset_in_minutes, snoozeMinutes)
+    val presetInOneHour = stringResource(R.string.today_preset_in_one_hour)
+    val presetTomorrow = stringResource(R.string.today_preset_tomorrow)
+    val presetPlusOneDay = stringResource(R.string.today_preset_plus_one_day)
     val presets =
         buildList {
-            add("In $snoozeMinutes min" to snoozeUntil(now, snoozeMinutes))
+            add(presetInMinutes to snoozeUntil(now, snoozeMinutes))
             if (snoozeMinutes != 60) {
-                add("In 1 hour" to snoozeUntil(now, 60))
+                add(presetInOneHour to snoozeUntil(now, 60))
             }
             val tomorrow = tomorrowAtSameTime(currentMoment, now)
             if (planTaskReschedule(draft.reminder, source, tomorrow, now, draft.instances) is TaskRescheduleOutcome.Allowed) {
-                add("Tomorrow" to tomorrow)
+                add(presetTomorrow to tomorrow)
             } else {
-                add("+1 day" to plusDaysAtSameTime(currentMoment, 1))
+                add(presetPlusOneDay to plusDaysAtSameTime(currentMoment, 1))
             }
         }.filter { (_, instant) ->
             planTaskReschedule(draft.reminder, source, instant, now, draft.instances) is TaskRescheduleOutcome.Allowed
@@ -107,11 +114,11 @@ fun MoveOccurrenceDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Reschedule ${draft.row.name}") },
+        title = { Text(stringResource(R.string.today_reschedule_dialog_title, draft.row.name)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Only this occurrence. The schedule stays as it is.")
-                HintText("Now: ${formatFullDayTime(currentMoment)}", Modifier.padding(top = 8.dp))
+                Text(stringResource(R.string.today_reschedule_dialog_body))
+                HintText(stringResource(R.string.today_reschedule_now, formatFullDayTime(currentMoment)), Modifier.padding(top = 8.dp))
                 if (presets.isNotEmpty()) {
                     FlowRow(
                         Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -125,17 +132,17 @@ fun MoveOccurrenceDialog(
                         }
                     }
                 }
-                FieldLabel("Pick a day and time", Modifier.padding(top = 8.dp))
-                DayButton("Reschedule to day", formatDay(day, ZoneOffset.UTC)) { picking = Picking.Day }
-                DayButton("Reschedule to time", formatTime(target)) { pickingTime = true }
-                HintText("Reschedules to ${formatFullDayTime(target)}")
-                refusal?.let { ErrorText(reasonFor(it), Modifier.padding(top = 8.dp)) }
+                FieldLabel(stringResource(R.string.today_reschedule_pick_day_time), Modifier.padding(top = 8.dp))
+                DayButton(stringResource(R.string.today_reschedule_to_day_label), formatDay(day, ZoneOffset.UTC)) { picking = Picking.Day }
+                DayButton(stringResource(R.string.today_reschedule_to_time_label), formatTime(target)) { pickingTime = true }
+                HintText(stringResource(R.string.today_reschedule_to_preview, formatFullDayTime(target)))
+                refusal?.let { ErrorText(stringResource(reasonResFor(it)), Modifier.padding(top = 8.dp)) }
             }
         },
         confirmButton = {
-            TextButton(enabled = refusal == null, onClick = { onConfirm(target) }) { Text("Reschedule") }
+            TextButton(enabled = refusal == null, onClick = { onConfirm(target) }) { Text(stringResource(R.string.today_reschedule_confirm)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
     )
 
     if (picking == Picking.Day) {
@@ -149,9 +156,9 @@ fun MoveOccurrenceDialog(
                         state.selectedDateMillis?.let { day = it }
                         picking = Picking.None
                     },
-                ) { Text("OK") }
+                ) { Text(stringResource(R.string.common_ok)) }
             },
-            dismissButton = { TextButton(onClick = { picking = Picking.None }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { picking = Picking.None }) { Text(stringResource(R.string.common_cancel)) } },
         ) { DatePicker(state) }
     }
 
@@ -164,26 +171,28 @@ fun MoveOccurrenceDialog(
                 time = h to m
                 pickingTime = false
             },
-            title = "Reschedule to",
+            title = stringResource(R.string.today_reschedule_time_dialog_title),
         )
     }
 }
 
 /** The sentence the person can act on. Each is a different thing to do about it. */
-private fun reasonFor(refusal: TaskRescheduleRefusal): String =
+@StringRes
+private fun reasonResFor(refusal: TaskRescheduleRefusal): Int =
     when (refusal) {
-        TaskRescheduleRefusal.NotATask -> "Only a task can be rescheduled: a medication schedule is a clinical instruction."
-        TaskRescheduleRefusal.AlreadyAnswered -> "This one has already been answered, and an answer is not rewritten."
-        TaskRescheduleRefusal.Unchanged -> "Pick a moment different from the one it is on."
-        TaskRescheduleRefusal.InThePast -> "That moment has already passed."
-        TaskRescheduleRefusal.NotAfter -> "Pick a moment after the one it is on."
-        TaskRescheduleRefusal.InAPause -> "It falls inside a pause, which comes first."
+        TaskRescheduleRefusal.NotATask -> R.string.today_reschedule_refusal_not_a_task
+        TaskRescheduleRefusal.AlreadyAnswered -> R.string.today_reschedule_refusal_already_answered
+        TaskRescheduleRefusal.Unchanged -> R.string.today_reschedule_refusal_unchanged
+        TaskRescheduleRefusal.InThePast -> R.string.today_reschedule_refusal_in_the_past
+        TaskRescheduleRefusal.NotAfter -> R.string.today_reschedule_refusal_not_after
+        TaskRescheduleRefusal.InAPause -> R.string.today_reschedule_refusal_in_a_pause
     }
 
 @Composable
 private fun DayButton(label: String, shown: String, onClick: () -> Unit) {
+    val cd = stringResource(R.string.today_day_button_cd, label, shown)
     OutlinedButton(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).semantics { contentDescription = "$label, $shown" },
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).semantics { contentDescription = cd },
     ) { Text(shown) }
 }

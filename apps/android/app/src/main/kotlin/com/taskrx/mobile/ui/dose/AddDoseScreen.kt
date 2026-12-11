@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -27,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.taskrx.core.asneeded.asNeededStatus
 import com.taskrx.core.domain.Reminder
+import com.taskrx.mobile.R
 import com.taskrx.mobile.format.asNeededLines
 import com.taskrx.mobile.format.formatSupplyCount
 import com.taskrx.mobile.format.formatTime
@@ -57,12 +59,16 @@ fun AddDoseContent(
         refreshing = state.refreshing,
         onRefresh = onRefresh,
         skeletonRows = 5,
-        loadingDescription = "Loading your medications",
+        loadingDescription = stringResource(R.string.dose_loading_cd),
         modifier = modifier,
     ) {
         if (state.medications.isEmpty()) {
             item {
-                EmptyState("No medications yet", "Add a medication first, then you can record a dose of it here.", Modifier.fillParentMaxSize())
+                EmptyState(
+                    stringResource(R.string.dose_empty_title),
+                    stringResource(R.string.dose_empty_body),
+                    Modifier.fillParentMaxSize(),
+                )
             }
         } else {
             items(state.medications, key = { it.id }) { medication ->
@@ -70,10 +76,12 @@ fun AddDoseContent(
                 // taken and when the next is allowed. A scheduled one just says its dosage.
                 val spacing = state.asNeeded.firstOrNull { it.reminder.id == medication.id }
                 val at = now()
-                Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Record a dose") { picked = medication }) {
+                val recordClickLabel = stringResource(R.string.dose_record_click_label)
+                val stoppedBadge = stringResource(R.string.dose_stopped_badge)
+                Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = recordClickLabel) { picked = medication }) {
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                         Text(medication.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-                        val detail = listOfNotNull(medication.dosage, if (medication.active) null else "Stopped").joinToString(" · ")
+                        val detail = listOfNotNull(medication.dosage, if (medication.active) null else stoppedBadge).joinToString(" · ")
                         if (detail.isNotEmpty()) Text(detail, color = TaskRxColors.Secondary)
                         if (spacing != null) {
                             val lines = asNeededLines(spacing.schedule, asNeededStatus(spacing.schedule, spacing.takings, at), at)
@@ -125,27 +133,28 @@ internal fun RecordDialog(
             trimmedUnits.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
         }
     val unitsError = trimmedUnits.isNotEmpty() && parsedUnits == null
+    val defaultPlaceholder = stringResource(R.string.common_default)
     val taken = formatTime(start.toLocalDate().atTime(hour, minute).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
     AlertDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
         modifier = Modifier.padding(horizontal = 24.dp).widthIn(min = 280.dp, max = 420.dp),
-        title = { Text("Record ${medication.name}") },
+        title = { Text(stringResource(R.string.dose_record_dialog_title, medication.name)) },
         text = {
             Column(Modifier.fillMaxWidth()) {
-                Text("Taken today at $taken")
+                Text(stringResource(R.string.dose_taken_today_at, taken))
                 OutlinedTextField(
                     value = unitsText,
                     onValueChange = { unitsText = it },
-                    label = { Text("Units taken") },
-                    placeholder = { Text(defaultUnits?.let(::formatSupplyCount) ?: "Default") },
+                    label = { Text(stringResource(R.string.common_units_taken)) },
+                    placeholder = { Text(defaultUnits?.let(::formatSupplyCount) ?: defaultPlaceholder) },
                     singleLine = true,
                     isError = unitsError,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                 )
                 if (unitsError) {
-                    ErrorText("Enter a positive number, or leave blank for default.")
+                    ErrorText(stringResource(R.string.common_units_taken_error))
                 }
             }
         },
@@ -153,12 +162,12 @@ internal fun RecordDialog(
             TextButton(
                 onClick = { onRecord(hour, minute, parsedUnits) },
                 enabled = !unitsError,
-            ) { Text("Record") }
+            ) { Text(stringResource(R.string.dose_record_confirm)) }
         },
         dismissButton = {
             Column {
-                TextButton(onClick = { changing = true }) { Text("Change time") }
-                TextButton(onClick = onDismiss) { Text("Cancel") }
+                TextButton(onClick = { changing = true }) { Text(stringResource(R.string.dose_change_time)) }
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) }
             }
         },
     )

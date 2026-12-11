@@ -14,10 +14,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.taskrx.mobile.R
 import com.taskrx.mobile.ui.TaskRxColors
 import com.taskrx.mobile.ui.components.Centered
 
@@ -35,26 +37,26 @@ fun DrugSearchContent(
             onValueChange = onQuery,
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             singleLine = true,
-            label = { Text("Drug name") },
-            placeholder = { Text("Search RxNorm (e.g. metformin)") },
+            label = { Text(stringResource(R.string.search_drug_name_label)) },
+            placeholder = { Text(stringResource(R.string.search_placeholder)) },
         )
         when (val status = state.status) {
-            SearchStatus.Idle -> Hint("Type a drug name to search RxNorm.")
+            SearchStatus.Idle -> Hint(stringResource(R.string.search_idle_hint))
             SearchStatus.Searching -> Centered { CircularProgressIndicator() }
             SearchStatus.Unavailable ->
                 Centered {
-                    Text("Drug search is not available offline", fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                    Text(stringResource(R.string.search_offline_title), fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                     Text(
-                        "It looks names up on a server. You can still add a medication by typing its name.",
+                        stringResource(R.string.search_offline_body),
                         Modifier.padding(top = 8.dp),
                         color = TaskRxColors.Secondary,
                         textAlign = TextAlign.Center,
                     )
                 }
-            is SearchStatus.Failed -> Centered { Text("Search failed: ${status.message}", color = TaskRxColors.Error, textAlign = TextAlign.Center) }
+            is SearchStatus.Failed -> Centered { Text(stringResource(R.string.search_failed_fmt, status.message), color = TaskRxColors.Error, textAlign = TextAlign.Center) }
             is SearchStatus.Done ->
                 if (status.results.isEmpty()) {
-                    Hint("No matches for “${state.query.trim()}”.")
+                    Hint(stringResource(R.string.search_no_matches, state.query.trim()))
                 } else {
                     LazyColumn(Modifier.fillMaxSize()) {
                         items(status.results, key = { it.rxcui }) { match ->
@@ -65,7 +67,7 @@ fun DrugSearchContent(
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
                             ) {
                                 Text(match.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                                Text("RxCUI ${match.rxcui}", color = TaskRxColors.Secondary, style = MaterialTheme.typography.bodySmall)
+                                Text(stringResource(R.string.search_rxcui, match.rxcui), color = TaskRxColors.Secondary, style = MaterialTheme.typography.bodySmall)
                             }
                             HorizontalDivider(color = TaskRxColors.Divider)
                         }

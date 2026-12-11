@@ -1,5 +1,6 @@
 package com.taskrx.mobile.ui.reminders
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -43,6 +45,7 @@ import com.taskrx.core.domain.ReminderPhase
 import com.taskrx.core.domain.ScheduleTimes
 import com.taskrx.core.domain.TimezonePolicy
 import com.taskrx.core.domain.WeeklyTimes
+import com.taskrx.mobile.R
 import com.taskrx.mobile.format.describeSchedule
 import com.taskrx.mobile.format.formatDayTime
 import com.taskrx.mobile.format.kindLabel
@@ -51,7 +54,7 @@ import com.taskrx.mobile.ui.TaskRxColors
 import com.taskrx.mobile.ui.components.EmptyState
 import com.taskrx.mobile.ui.components.KindTabs
 import com.taskrx.mobile.ui.components.ListScaffold
-import com.taskrx.mobile.ui.components.tabWord
+import com.taskrx.mobile.ui.components.tabWordRes
 
 data class RemindersActions(
     val onRefresh: () -> Unit,
@@ -66,12 +69,12 @@ data class RemindersActions(
 )
 
 /** Schedule filter for the Reminders list. Tasks default to [Recurring] so one-time tasks stay hidden. */
-enum class ReminderScheduleFilter(val wire: String, val label: String) {
-    All("all", "All"),
-    Recurring("recurring", "Recurring"),
-    AsNeeded("as_needed", "As needed"),
-    Backlog("backlog", "Backlog"),
-    Once("once", "One-time"),
+enum class ReminderScheduleFilter(val wire: String, @StringRes val labelRes: Int) {
+    All("all", R.string.reminders_filter_all),
+    Recurring("recurring", R.string.reminders_filter_recurring),
+    AsNeeded("as_needed", R.string.reminders_filter_as_needed),
+    Backlog("backlog", R.string.reminders_filter_backlog),
+    Once("once", R.string.reminders_filter_once),
     ;
 
     fun matches(schedule: ScheduleTimes): Boolean =
@@ -151,25 +154,36 @@ private fun sortEntries(
         entries.sortedWith(compareBy<ReminderEntry>({ it.reminder.name.lowercase() }, { it.reminder.id }))
     }
 
+@Composable
 private fun filteredEmptyCopy(kind: ReminderKind, filter: ReminderScheduleFilter): Pair<String, String> =
     when (kind to filter) {
         ReminderKind.Task to ReminderScheduleFilter.Recurring ->
-            "No recurring tasks" to "Choose another filter above to see your other tasks."
+            stringResource(R.string.reminders_empty_recurring_tasks_title) to stringResource(R.string.reminders_empty_recurring_tasks_body)
         ReminderKind.Task to ReminderScheduleFilter.Backlog ->
-            "No backlog tasks" to "Tasks without a set time appear here."
+            stringResource(R.string.reminders_empty_backlog_tasks_title) to stringResource(R.string.reminders_empty_backlog_tasks_body)
         ReminderKind.Task to ReminderScheduleFilter.Once ->
-            "No one-time tasks" to "Single-occurrence tasks appear here."
+            stringResource(R.string.reminders_empty_once_tasks_title) to stringResource(R.string.reminders_empty_once_tasks_body)
         ReminderKind.Medication to ReminderScheduleFilter.Recurring ->
-            "No recurring medications" to "Choose another filter above to see your other medications."
+            stringResource(R.string.reminders_empty_recurring_meds_title) to stringResource(R.string.reminders_empty_recurring_meds_body)
         ReminderKind.Medication to ReminderScheduleFilter.AsNeeded ->
-            "No as-needed medications" to "Medications taken as needed appear here."
+            stringResource(R.string.reminders_empty_as_needed_meds_title) to stringResource(R.string.reminders_empty_as_needed_meds_body)
         ReminderKind.Medication to ReminderScheduleFilter.Backlog ->
-            "No backlog medications" to "Medications without a set time appear here."
+            stringResource(R.string.reminders_empty_backlog_meds_title) to stringResource(R.string.reminders_empty_backlog_meds_body)
         ReminderKind.Medication to ReminderScheduleFilter.Once ->
-            "No one-time medications" to "Single-occurrence medications appear here."
+            stringResource(R.string.reminders_empty_once_meds_title) to stringResource(R.string.reminders_empty_once_meds_body)
         else ->
-            "No ${tabWord(kind).lowercase()} yet" to "Tap + on the Today screen to add your first."
+            stringResource(R.string.reminders_empty_kind_title, stringResource(tabWordRes(kind)).lowercase()) to
+                stringResource(R.string.reminders_empty_kind_body)
     }
+
+@Composable
+private fun lastCompletedLabel(entry: ReminderEntry): String {
+    val whenText = entry.lastCompleted?.completedAt?.let { formatDayTime(it) } ?: stringResource(R.string.reminders_last_never)
+    return stringResource(
+        if (entry.reminder.kind == ReminderKind.Medication) R.string.reminders_last_taken else R.string.reminders_last_done,
+        whenText,
+    )
+}
 
 /** "Last taken: Never" / "Last done: Aug 4, 09:00": the Kind's word, ADR 0001. */
 fun lastCompletedLine(entry: ReminderEntry): String {
@@ -214,18 +228,18 @@ fun RemindersContent(
             refreshing = state.refreshing,
             onRefresh = actions.onRefresh,
             skeletonRows = 6,
-            loadingDescription = "Loading your reminders",
+            loadingDescription = stringResource(R.string.reminders_loading_cd),
             modifier = Modifier.weight(1f),
         ) {
             if (kind == ReminderKind.Medication) {
                 item(key = "search") {
                     @OptIn(ExperimentalLayoutApi::class)
                     FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = actions.onSearchDrug) { Text("+ Find a medication") }
+                        TextButton(onClick = actions.onSearchDrug) { Text(stringResource(R.string.reminders_find_medication)) }
                         if (actions.onScanBarcode != null) {
-                            TextButton(onClick = actions.onScanBarcode) { Text("Scan barcode") }
+                            TextButton(onClick = actions.onScanBarcode) { Text(stringResource(R.string.common_scan_barcode)) }
                         }
-                        TextButton(onClick = actions.onSpacingRules) { Text("Spacing rules") }
+                        TextButton(onClick = actions.onSpacingRules) { Text(stringResource(R.string.reminders_spacing_rules)) }
                     }
                     HorizontalDivider(color = TaskRxColors.Divider)
                 }
@@ -249,7 +263,8 @@ fun RemindersContent(
                 item {
                     val (title, body) =
                         if (kindEntries.isEmpty()) {
-                            "No ${tabWord(kind).lowercase()} yet" to "Tap + on the Today screen to add your first."
+                            stringResource(R.string.reminders_empty_kind_title, stringResource(tabWordRes(kind)).lowercase()) to
+                                stringResource(R.string.reminders_empty_kind_body)
                         } else {
                             filteredEmptyCopy(kind, filter)
                         }
@@ -286,15 +301,15 @@ fun RemindersContent(
     if (pending != null) {
         AlertDialog(
             onDismissRequest = { confirming = null },
-            title = { Text("Stop ${pending.name}?") },
-            text = { Text("It will stop reminding you. What you have already recorded is kept.") },
+            title = { Text(stringResource(R.string.reminders_stop_dialog_title, pending.name)) },
+            text = { Text(stringResource(R.string.reminders_stop_dialog_body)) },
             confirmButton = {
                 TextButton(onClick = {
                     confirming = null
                     actions.onStop(pending)
-                }) { Text("Stop", color = TaskRxColors.Error) }
+                }) { Text(stringResource(R.string.reminders_stop_confirm), color = TaskRxColors.Error) }
             },
-            dismissButton = { TextButton(onClick = { confirming = null }) { Text("Keep it") } },
+            dismissButton = { TextButton(onClick = { confirming = null }) { Text(stringResource(R.string.reminders_keep_it)) } },
         )
     }
 }
@@ -313,7 +328,8 @@ private fun ScheduleFilterChips(
     ) {
         for (option in filters) {
             val count = countOf(option)
-            val text = if (count > 0) "${option.label} ($count)" else option.label
+            val label = stringResource(option.labelRes)
+            val text = if (count > 0) stringResource(R.string.reminders_filter_count, label, count) else label
             FilterChip(
                 selected = option == selected,
                 onClick = { onSelect(option) },
@@ -336,25 +352,33 @@ private fun ReminderRow(
     onSaveAsTemplate: (() -> Unit)? = null,
 ) {
     val reminder = entry.reminder
+    val kindWord = kindLabel(reminder.kind)
+    val scheduleText = describeSchedule(reminder.schedule)
+    val editActionLabel = stringResource(R.string.reminders_edit_action)
+    val rowCd = stringResource(R.string.reminders_row_cd, kindWord, reminder.name, scheduleText)
+    val editCd = stringResource(R.string.reminders_edit_cd, reminder.name)
+    val saveAsTemplateCd = stringResource(R.string.reminders_save_as_template_cd, reminder.name)
+    val pauseCd = stringResource(R.string.reminders_pause_cd, reminder.name)
+    val stopCd = stringResource(R.string.reminders_stop_cd, reminder.name)
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .clickable(onClickLabel = "Edit", onClick = onEdit)
+                .clickable(onClickLabel = editActionLabel, onClick = onEdit)
                 .semantics(mergeDescendants = true) {
-                    contentDescription = "${kindLabel(reminder.kind)}: ${reminder.name}, ${describeSchedule(reminder.schedule)}"
+                    contentDescription = rowCd
                 },
         ) {
             Text(reminder.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
             reminder.dosage?.let { Text(it, Modifier.padding(top = 2.dp), color = TaskRxColors.Secondary) }
             Text(
-                "${kindLabel(reminder.kind)} · ${describeSchedule(reminder.schedule)}",
+                stringResource(R.string.reminders_kind_schedule, kindWord, scheduleText),
                 Modifier.padding(top = 4.dp),
                 color = TaskRxColors.BodyText,
             )
             (reminder.timezonePolicy as? TimezonePolicy.FixedZone)?.let { fixed ->
                 Text(
-                    "Fixed timezone · ${fixed.zoneId}",
+                    stringResource(R.string.reminders_fixed_timezone, fixed.zoneId),
                     Modifier
                         .padding(top = 4.dp)
                         .clip(RoundedCornerShape(6.dp))
@@ -368,7 +392,7 @@ private fun ReminderRow(
             entry.pause?.let { Text(pauseLine(it, now), Modifier.padding(top = 4.dp), fontWeight = FontWeight.SemiBold, color = TaskRxColors.Secondary) }
             if (entry.phase == ReminderPhase.CourseCompleted) {
                 Text(
-                    "Course completed",
+                    stringResource(R.string.reminders_course_completed),
                     Modifier
                         .padding(top = 4.dp)
                         .clip(RoundedCornerShape(6.dp))
@@ -379,15 +403,15 @@ private fun ReminderRow(
                     fontWeight = FontWeight.Bold,
                 )
             }
-            Text(lastCompletedLine(entry), Modifier.padding(top = 4.dp), color = TaskRxColors.Accent, style = MaterialTheme.typography.bodySmall)
+            Text(lastCompletedLabel(entry), Modifier.padding(top = 4.dp), color = TaskRxColors.Accent, style = MaterialTheme.typography.bodySmall)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = onEdit, modifier = Modifier.semantics { contentDescription = "Edit ${reminder.name}" }) { Text("Edit") }
+            TextButton(onClick = onEdit, modifier = Modifier.semantics { contentDescription = editCd }) { Text(editActionLabel) }
             if (onSaveAsTemplate != null) {
                 TextButton(
                     onClick = onSaveAsTemplate,
-                    modifier = Modifier.semantics { contentDescription = "Save ${reminder.name} as template" },
-                ) { Text("Save as template") }
+                    modifier = Modifier.semantics { contentDescription = saveAsTemplateCd },
+                ) { Text(stringResource(R.string.reminders_save_as_template)) }
             }
             // What this row offers is `:core`'s lifecycle, not a Kind or Schedule test written
             // here: a Task and an as-needed medication are never offered Pause, and a paused
@@ -395,14 +419,15 @@ private fun ReminderRow(
             val actions = entry.actions
             if (ReminderAction.Resume in actions) {
                 val window = entry.pause
-                val word = if (window != null && window.from > now) "Cancel pause" else "Resume"
-                TextButton(onClick = onResume, modifier = Modifier.semantics { contentDescription = "$word ${reminder.name}" }) { Text(word) }
+                val word = stringResource(if (window != null && window.from > now) R.string.reminders_cancel_pause else R.string.reminders_resume)
+                val resumeCd = stringResource(R.string.reminders_action_on_name_cd, word, reminder.name)
+                TextButton(onClick = onResume, modifier = Modifier.semantics { contentDescription = resumeCd }) { Text(word) }
             } else if (ReminderAction.Pause in actions) {
-                TextButton(onClick = onPause, modifier = Modifier.semantics { contentDescription = "Pause ${reminder.name}" }) { Text("Pause") }
+                TextButton(onClick = onPause, modifier = Modifier.semantics { contentDescription = pauseCd }) { Text(stringResource(R.string.reminders_pause)) }
             }
             if (ReminderAction.Stop in actions) {
-                TextButton(onClick = onStop, modifier = Modifier.semantics { contentDescription = "Stop ${reminder.name}" }) {
-                    Text("Stop", color = TaskRxColors.Error)
+                TextButton(onClick = onStop, modifier = Modifier.semantics { contentDescription = stopCd }) {
+                    Text(stringResource(R.string.reminders_stop_confirm), color = TaskRxColors.Error)
                 }
             }
         }

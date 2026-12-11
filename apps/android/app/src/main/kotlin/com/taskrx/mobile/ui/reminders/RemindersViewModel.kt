@@ -10,6 +10,7 @@ import com.taskrx.core.domain.ReminderPhase
 import com.taskrx.core.domain.reminderActions
 import com.taskrx.core.domain.reminderPhaseInZone
 import com.taskrx.mobile.AppContainer
+import com.taskrx.mobile.R
 import com.taskrx.mobile.ui.components.ToastKind
 import com.taskrx.mobile.ui.components.ToastRequest
 import java.time.ZoneId
@@ -87,7 +88,7 @@ class RemindersViewModel(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            mutable.update { it.copy(error = e.message ?: "Unknown error") }
+            mutable.update { it.copy(error = e.message ?: app.appContext.getString(R.string.common_unknown_error)) }
         } finally {
             mutable.update { it.copy(loading = false, refreshing = false) }
         }
@@ -98,29 +99,29 @@ class RemindersViewModel(
             try {
                 app.reminders.softDelete(reminder.id)
                 app.notifications.rescheduleAfterWrite(app.session.userId)
-                app.toaster.show(ToastRequest("Stopped ${reminder.name}", ToastKind.Success))
+                app.toaster.show(ToastRequest(app.appContext.getString(R.string.reminders_toast_stopped, reminder.name), ToastKind.Success))
                 loads.withLock { load() }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                app.toaster.show(ToastRequest(e.message ?: "Couldn't stop it", ToastKind.Error))
+                app.toaster.show(ToastRequest(e.message ?: app.appContext.getString(R.string.reminders_toast_could_not_stop), ToastKind.Error))
             }
         }
 
     fun pause(reminder: Reminder, choice: PauseChoice): Job =
-        change("Couldn't pause it") {
+        change(app.appContext.getString(R.string.reminders_toast_could_not_pause)) {
             app.reminders.pause(reminder.id, choice.from, choice.until)
             // A snooze already armed sits outside the Horizon the reschedule below reconciles,
             // so it would ring once more inside the pause. One for a pause that starts later stays.
             if (choice.from <= app.clock()) app.notifications.scheduler.cancelForReminder(reminder.id)
-            "Paused ${reminder.name}"
+            app.appContext.getString(R.string.reminders_toast_paused, reminder.name)
         }
 
     /** Ends a running pause, or cancels one that has not started. */
     fun resume(reminder: Reminder): Job =
-        change("Couldn't resume it") {
+        change(app.appContext.getString(R.string.reminders_toast_could_not_resume)) {
             app.reminders.resume(reminder.id)
-            "Resumed ${reminder.name}"
+            app.appContext.getString(R.string.reminders_toast_resumed, reminder.name)
         }
 
     /** Saves an existing reminder as a reusable template and confirms with a toast. */
@@ -128,11 +129,11 @@ class RemindersViewModel(
         viewModelScope.launch {
             try {
                 val saved = app.templates.saveFromReminder(reminder)
-                app.toaster.show(ToastRequest("Saved template ${saved.name}", ToastKind.Success))
+                app.toaster.show(ToastRequest(app.appContext.getString(R.string.common_saved_template, saved.name), ToastKind.Success))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                app.toaster.show(ToastRequest(e.message ?: "Couldn't save template", ToastKind.Error))
+                app.toaster.show(ToastRequest(e.message ?: app.appContext.getString(R.string.common_could_not_save_template), ToastKind.Error))
             }
         }
 

@@ -1,5 +1,6 @@
 package com.taskrx.mobile.ui.forms
 
+import androidx.annotation.StringRes
 import com.taskrx.core.parser.DEFAULT_AS_NEEDED_GAP_MINUTES
 import com.taskrx.core.domain.AsNeededTimes
 import com.taskrx.core.domain.CycleTimes
@@ -21,6 +22,7 @@ import com.taskrx.core.domain.noneTimes
 import com.taskrx.core.domain.onceTimes
 import com.taskrx.core.domain.phasedTimes
 import com.taskrx.core.domain.weeklyTimes
+import com.taskrx.mobile.R
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -39,18 +41,18 @@ import java.util.Locale
  */
 
 /** The variants the picker edits, in the order a person is likely to want them. */
-enum class ScheduleType(val label: String) {
-    Daily("Daily"),
-    Weekly("Weekly"),
-    Monthly("Monthly"),
-    Interval("Interval"),
-    Cycle("Cycle"),
-    Phased("Phased"),
-    Once("Once"),
-    None("No time"),
+enum class ScheduleType(@StringRes val labelRes: Int) {
+    Daily(R.string.form_schedule_daily),
+    Weekly(R.string.form_schedule_weekly),
+    Monthly(R.string.form_schedule_monthly),
+    Interval(R.string.form_schedule_interval),
+    Cycle(R.string.form_schedule_cycle),
+    Phased(R.string.form_schedule_phased),
+    Once(R.string.form_schedule_once),
+    None(R.string.form_schedule_none),
 
     /** A medication only: no times, a rule about how soon the next dose is allowed. */
-    AsNeeded("As needed"),
+    AsNeeded(R.string.form_schedule_as_needed),
 }
 
 fun scheduleTypeOf(schedule: ScheduleTimes): ScheduleType =
@@ -96,7 +98,16 @@ fun defaultSchedule(
     }
 
 /** Sunday first; the index is the domain's weekday number. */
-val WEEKDAY_LABELS: List<String> = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+val WEEKDAY_LABEL_RES: List<Int> =
+    listOf(
+        R.string.form_weekday_sun,
+        R.string.form_weekday_mon,
+        R.string.form_weekday_tue,
+        R.string.form_weekday_wed,
+        R.string.form_weekday_thu,
+        R.string.form_weekday_fri,
+        R.string.form_weekday_sat,
+    )
 
 /**
  * [dates] with [date] switched on or off, in ascending order.
@@ -118,7 +129,7 @@ fun toggleMonthDay(dates: List<Int>, date: Int): List<Int> {
 fun toggleDay(days: List<Int>, day: Int): List<Int> {
     val selected = days.toMutableSet()
     if (!selected.add(day)) selected.remove(day)
-    return WEEKDAY_LABELS.indices.filter { it in selected }
+    return WEEKDAY_LABEL_RES.indices.filter { it in selected }
 }
 
 private val TIME_PATTERN = Regex("""^([01]\d|2[0-3]):([0-5]\d)$""")
@@ -138,10 +149,10 @@ fun hourMinuteToTimeInput(hour: Int, minute: Int): String = String.format(Locale
  * JSON the server stores), so a day is 24 of them and a week 168: the unit is how a person
  * says it, and [hours] is how it is kept.
  */
-enum class IntervalUnit(val label: String, val hours: Int) {
-    Hours("Hours", 1),
-    Days("Days", 24),
-    Weeks("Weeks", 7 * 24),
+enum class IntervalUnit(@StringRes val labelRes: Int, val hours: Int) {
+    Hours(R.string.form_unit_hours, 1),
+    Days(R.string.form_unit_days, 24),
+    Weeks(R.string.form_unit_weeks, 7 * 24),
 }
 
 /** The largest unit that counts [hours] exactly, so 336 reads back as 2 weeks and 36 as 36 hours. */
@@ -160,9 +171,9 @@ fun parseIntervalHours(text: String): Int {
 }
 
 /** What the least time between as-needed doses is counted in on the form. The schedule keeps minutes. */
-enum class GapUnit(val label: String, val minutes: Int) {
-    Minutes("Minutes", 1),
-    Hours("Hours", 60),
+enum class GapUnit(@StringRes val labelRes: Int, val minutes: Int) {
+    Minutes(R.string.form_unit_minutes, 1),
+    Hours(R.string.form_unit_hours, 60),
 }
 
 /** Hours when [minutes] is a whole number of them, so 240 reads back as 4 hours and 90 as 90 minutes. */

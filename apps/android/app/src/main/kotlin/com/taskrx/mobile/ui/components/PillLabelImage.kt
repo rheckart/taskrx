@@ -17,8 +17,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.taskrx.mobile.R
 import com.taskrx.mobile.images.LabelImage
 import com.taskrx.mobile.ui.TaskRxColors
 
@@ -51,7 +53,7 @@ fun PillLabelImage(
     ) {
         Image(
             bitmap = bitmap,
-            contentDescription = "Manufacturer label image for $medicationName",
+            contentDescription = stringResource(R.string.common_pill_label_image_cd, medicationName),
             contentScale = ContentScale.Fit,
             modifier =
                 Modifier
@@ -61,7 +63,7 @@ fun PillLabelImage(
                     .testTag("pill_label_image"),
         )
         Text(
-            "Manufacturer label",
+            stringResource(R.string.common_pill_label_caption),
             Modifier.padding(top = 6.dp),
             color = TaskRxColors.Secondary,
             fontSize = 12.sp,

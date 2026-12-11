@@ -15,10 +15,12 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.padding
+import com.taskrx.mobile.R
 import com.taskrx.mobile.ui.TaskRxColors
 
 /**
@@ -46,8 +48,8 @@ fun ListScaffold(
         loading -> SkeletonList(skeletonRows, loadingDescription, modifier)
         error != null ->
             Centered(modifier) {
-                Text("Failed to load: $error", color = TaskRxColors.Error, textAlign = TextAlign.Center)
-                TextButton(onClick = onRefresh) { Text("Try again") }
+                Text(stringResource(R.string.common_failed_to_load, error), color = TaskRxColors.Error, textAlign = TextAlign.Center)
+                TextButton(onClick = onRefresh) { Text(stringResource(R.string.common_try_again)) }
             }
         else ->
             PullToRefreshBox(isRefreshing = refreshing, onRefresh = onRefresh, modifier = modifier.fillMaxSize()) {

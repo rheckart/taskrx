@@ -11,15 +11,16 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.taskrx.core.domain.ReminderKind
+import com.taskrx.mobile.R
 import com.taskrx.mobile.ui.components.ChoiceRow
 import com.taskrx.mobile.ui.components.ErrorText
 import com.taskrx.mobile.ui.components.FieldLabel
 import com.taskrx.mobile.ui.components.HintText
 import com.taskrx.mobile.ui.components.PrimaryButton
-import com.taskrx.mobile.ui.add.TASK_DELIVERY_NOTE
-import com.taskrx.mobile.ui.add.copyFor
+import com.taskrx.mobile.ui.add.copyResFor
 
 /**
  * The manual new-reminder form for either Kind. Mirrors archive/expo-rn:apps/mobile `meds/new.tsx` and
@@ -39,7 +40,7 @@ fun NewReminderContent(
     onScanBarcode: (() -> Unit)? = null,
 ) {
     val isTask = state.kind == ReminderKind.Task
-    val copy = copyFor(state.kind)
+    val copy = copyResFor(state.kind)
 
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         TemplatePickerRow(
@@ -53,11 +54,11 @@ fun NewReminderContent(
                 onClick = onScanBarcode,
                 modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).testTag("scan_barcode_button"),
             ) {
-                Text("Scan barcode")
+                Text(stringResource(R.string.common_scan_barcode))
             }
         }
         if (state.profiles.size > 1) {
-            FieldLabel("Profile", Modifier.padding(top = 0.dp))
+            FieldLabel(stringResource(R.string.common_profile), Modifier.padding(top = 0.dp))
             ChoiceRow(state.profiles.map { it.id to it.name }, state.profileId, vm::setProfileId, Modifier.padding(bottom = 12.dp))
         }
         ReminderFields(
@@ -76,11 +77,11 @@ fun NewReminderContent(
         )
 
         if (isTask) {
-            HintText(TASK_DELIVERY_NOTE, Modifier.padding(top = 20.dp))
+            HintText(stringResource(R.string.add_task_delivery_note), Modifier.padding(top = 20.dp))
         }
 
-        state.error?.let { ErrorText("Save failed: $it", Modifier.padding(top = 16.dp)) }
+        state.error?.let { ErrorText(stringResource(R.string.common_save_failed_fmt, it), Modifier.padding(top = 16.dp)) }
 
-        PrimaryButton(copy.saveButton, vm::save, Modifier.padding(top = 24.dp), enabled = state.canSave, busy = state.saving)
+        PrimaryButton(stringResource(copy.saveButtonRes), vm::save, Modifier.padding(top = 24.dp), enabled = state.canSave, busy = state.saving)
     }
 }

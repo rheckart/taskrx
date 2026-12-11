@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +49,7 @@ import com.taskrx.core.domain.Profile
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.notices.readSharedMoment
 import com.taskrx.mobile.AppContainer
+import com.taskrx.mobile.R
 import com.taskrx.mobile.settings.ThemeMode
 import com.taskrx.mobile.auth.AuthGateway
 import com.taskrx.mobile.auth.AuthStatus
@@ -235,8 +237,9 @@ private fun AppShell(
         Scaffold(
             modifier = modifier,
             topBar = {
+                val backCd = stringResource(R.string.nav_back_cd)
                 TopAppBar(
-                    title = { Text(Routes.titleOf(backStack?.destination?.route)) },
+                    title = { Text(stringResource(Routes.titleResOf(backStack?.destination?.route))) },
                     actions = {
                         if (signedIn) {
                             container.sync?.let { sync ->
@@ -245,7 +248,9 @@ private fun AppShell(
                             }
                             if (backStack?.destination?.route == Routes.TODAY) {
                                 val scope = rememberCoroutineScope()
-                                TextButton(onClick = { scope.launch { container.auth.signOut() } }) { Text("Sign out") }
+                                TextButton(onClick = { scope.launch { container.auth.signOut() } }) {
+                                    Text(stringResource(R.string.nav_sign_out))
+                                }
                             }
                         }
                     },
@@ -253,7 +258,7 @@ private fun AppShell(
                         if (canGoBack) {
                             TextButton(
                                 onClick = { navController.popBackStack() },
-                                modifier = Modifier.semantics { contentDescription = "Back" },
+                                modifier = Modifier.semantics { contentDescription = backCd },
                             ) { Text("←", fontSize = 32.sp) }
                         }
                     },
@@ -705,7 +710,13 @@ private fun AppNavHost(
         }
 
         composable(Routes.DRUG_SEARCH) {
-            val vm = screenViewModel { DrugSearchViewModel(container.drugSearch) }
+            val vm =
+                screenViewModel {
+                    DrugSearchViewModel(
+                        container.drugSearch,
+                        defaultError = container.appContext.getString(R.string.search_failed_fallback),
+                    )
+                }
             val state by vm.state.collectAsState()
             DrugSearchContent(
                 state,

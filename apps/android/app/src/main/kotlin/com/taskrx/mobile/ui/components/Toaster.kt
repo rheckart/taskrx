@@ -1,5 +1,6 @@
 package com.taskrx.mobile.ui.components
 
+import com.taskrx.mobile.R
 import com.taskrx.mobile.ui.TaskRxColors
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -17,6 +18,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
@@ -83,7 +85,7 @@ fun ToastHost(toaster: Toaster, modifier: Modifier = Modifier) {
                 Modifier
                     .fillMaxWidth()
                     .semantics { liveRegion = LiveRegionMode.Polite }
-                    .clickable(onClickLabel = "Dismiss") { toaster.dismiss() },
+                    .clickable(onClickLabel = stringResource(R.string.common_dismiss)) { toaster.dismiss() },
         ) {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 // The glyph is decoration; the message says it all.

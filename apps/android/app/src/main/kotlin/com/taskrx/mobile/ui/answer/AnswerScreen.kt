@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -43,6 +44,7 @@ import com.taskrx.core.schedule.scheduledDoseUnitsAt
 import com.taskrx.core.snooze.canPickATimeToday
 import com.taskrx.core.tasks.tomorrowAtSameTime
 import com.taskrx.core.undo.undoWillBeMissed
+import com.taskrx.mobile.R
 import com.taskrx.mobile.format.formatSupplyCount
 import com.taskrx.mobile.format.undoPastGrace
 import com.taskrx.mobile.ui.forms.TimeDialog
@@ -82,18 +84,20 @@ fun AnswerContent(
     onRescheduleToInstant: (Long) -> Unit = {},
 ) {
     when (state) {
-        AnswerState.Loading ->
+        AnswerState.Loading -> {
+            val loadingCd = stringResource(R.string.common_loading)
             Column(modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                CircularProgressIndicator(Modifier.semantics { contentDescription = "Loading" })
+                CircularProgressIndicator(Modifier.semantics { contentDescription = loadingCd })
             }
+        }
         AnswerState.InvalidLink ->
             Problem(
-                "Invalid reminder link",
-                "Open this screen from your timeline or from a reminder notification.",
+                stringResource(R.string.answer_invalid_link_title),
+                stringResource(R.string.answer_invalid_link_body),
                 onDone,
                 modifier,
             )
-        is AnswerState.Failed -> Problem("Could not load this reminder", state.message, onDone, modifier)
+        is AnswerState.Failed -> Problem(stringResource(R.string.answer_load_failed_title), state.message, onDone, modifier)
         is AnswerState.Loaded ->
             Loaded(
                 state,
@@ -121,7 +125,7 @@ private fun Problem(title: String, body: String, onDone: () -> Unit, modifier: M
     ) {
         Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Text(body, Modifier.padding(top = 8.dp), color = TaskRxColors.Secondary, textAlign = TextAlign.Center)
-        PrimaryButton("Go to my day", onDone, Modifier.padding(top = 16.dp))
+        PrimaryButton(stringResource(R.string.answer_go_to_my_day), onDone, Modifier.padding(top = 16.dp))
     }
 }
 
@@ -180,10 +184,10 @@ private fun Loaded(
             Text(words.badge, color = TaskRxColors.Secondary, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
             Text(reminder.name, Modifier.padding(top = 6.dp), fontSize = 22.sp, fontWeight = FontWeight.Bold)
             reminder.dosage?.let { Text(it, Modifier.padding(top = 4.dp), color = TaskRxColors.Secondary, fontSize = 16.sp) }
-            Text("Scheduled: ${formatDayTime(state.scheduledTime)}", Modifier.padding(top = 12.dp), color = TaskRxColors.BodyText)
+            Text(stringResource(R.string.answer_scheduled_label, formatDayTime(state.scheduledTime)), Modifier.padding(top = 12.dp), color = TaskRxColors.BodyText)
             if (state.instance.status == InstanceStatus.Snoozed) {
                 state.instance.snoozedUntil?.let { until ->
-                    Text("Snoozed until ${formatDayTime(until)}", Modifier.padding(top = 4.dp), color = TaskRxColors.Secondary)
+                    Text(stringResource(R.string.answer_snoozed_until, formatDayTime(until)), Modifier.padding(top = 4.dp), color = TaskRxColors.Secondary)
                 }
             }
             Text(
@@ -214,12 +218,15 @@ private fun Loaded(
                     .semantics { liveRegion = LiveRegionMode.Polite },
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text("Recorded", color = TaskRxColors.SuccessText, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.answer_recorded_title), color = TaskRxColors.SuccessText, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 Text(formatDayTime(state.recordedAt), Modifier.padding(top = 4.dp), color = TaskRxColors.Secondary)
                 if (reminder.kind == ReminderKind.Medication) {
                     state.instance.unitsConsumed?.takeIf { it.isFinite() && it > 0.0 }?.let { units ->
                         Text(
-                            "${formatSupplyCount(units)} ${if (units == 1.0) "unit" else "units"} taken",
+                            stringResource(
+                                if (units == 1.0) R.string.answer_units_taken_single else R.string.answer_units_taken_plural,
+                                formatSupplyCount(units),
+                            ),
                             Modifier.padding(top = 4.dp),
                             color = TaskRxColors.Secondary,
                         )
@@ -230,25 +237,26 @@ private fun Loaded(
                     Text(undoPastGrace(reminder.kind), Modifier.padding(top = 12.dp), color = TaskRxColors.Secondary, textAlign = TextAlign.Center)
                 }
                 PrimaryButton(
-                    "Undo",
+                    stringResource(R.string.answer_undo),
                     onUndo,
                     Modifier.padding(top = 16.dp),
                     enabled = state.action == Action.Done,
                     busy = state.action == Action.Undoing,
                     color = TaskRxColors.SkipButton,
                 )
-                PrimaryButton("Done", onDone, Modifier.padding(top = 12.dp), enabled = state.action == Action.Done)
+                PrimaryButton(stringResource(R.string.answer_done), onDone, Modifier.padding(top = 12.dp), enabled = state.action == Action.Done)
             }
         } else {
             val askWhenCompleted = missed && reminder.kind == ReminderKind.Medication
             val canDefer = !missed || reminder.kind == ReminderKind.Task
             Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (reminder.kind == ReminderKind.Medication) {
+                    val defaultPlaceholder = stringResource(R.string.common_default)
                     OutlinedTextField(
                         value = unitsText,
                         onValueChange = { unitsText = it },
-                        label = { Text("Units taken") },
-                        placeholder = { Text(defaultUnits?.let(::formatSupplyCount) ?: "Default") },
+                        label = { Text(stringResource(R.string.common_units_taken)) },
+                        placeholder = { Text(defaultUnits?.let(::formatSupplyCount) ?: defaultPlaceholder) },
                         enabled = idle,
                         singleLine = true,
                         isError = unitsError,
@@ -256,7 +264,7 @@ private fun Loaded(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     if (unitsError) {
-                        ErrorText("Enter a positive number, or leave blank for default.")
+                        ErrorText(stringResource(R.string.common_units_taken_error))
                     }
                 }
                 // The app only guesses a missed dose was taken now; the person knows when.
@@ -267,11 +275,11 @@ private fun Loaded(
                     busy = state.action == Action.Completing,
                     color = TaskRxColors.CompleteButton,
                 )
-                PrimaryButton("Skip", onSkip, enabled = idle, busy = state.action == Action.Skipping, color = TaskRxColors.SkipButton)
+                PrimaryButton(stringResource(R.string.answer_skip), onSkip, enabled = idle, busy = state.action == Action.Skipping, color = TaskRxColors.SkipButton)
                 // A missed medication is over; a missed task is still a commitment to snooze or reschedule.
                 if (canDefer) {
                     PrimaryButton(
-                        "Snooze $snoozeMinutes min",
+                        stringResource(R.string.answer_snooze_min, snoozeMinutes),
                         onSnooze,
                         enabled = idle,
                         busy = state.action == Action.Snoozing,
@@ -280,7 +288,7 @@ private fun Loaded(
                     // Later today only: a deferral past midnight belongs to the next day's timeline.
                     if (canPickATimeToday(now)) {
                         PrimaryButton(
-                            "Pick a time",
+                            stringResource(R.string.answer_pick_time),
                             { picking = true },
                             enabled = idle,
                             color = TaskRxColors.SnoozeButton,
@@ -288,7 +296,7 @@ private fun Loaded(
                     }
                     if (reminder.kind == ReminderKind.Task) {
                         PrimaryButton(
-                            "Pick another day",
+                            stringResource(R.string.answer_pick_another_day),
                             { pickingDate = true },
                             enabled = idle,
                             color = TaskRxColors.SnoozeButton,
@@ -307,7 +315,7 @@ private fun Loaded(
         TimeDialog(
             hour = start.hour,
             minute = start.minute,
-            title = "When did you take it?",
+            title = stringResource(R.string.answer_when_taken_title),
             onDismiss = { askingWhen = false },
             onConfirm = { hour, minute ->
                 askingWhen = false
@@ -342,9 +350,9 @@ private fun Loaded(
                         pickedDateMillis = dateState.selectedDateMillis
                         pickingDate = false
                     },
-                ) { Text("Next") }
+                ) { Text(stringResource(R.string.common_next)) }
             },
-            dismissButton = { TextButton(onClick = { pickingDate = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { pickingDate = false }) { Text(stringResource(R.string.common_cancel)) } },
         ) { DatePicker(dateState) }
     }
 
@@ -353,7 +361,7 @@ private fun Loaded(
         TimeDialog(
             hour = h,
             minute = m,
-            title = "Pick a time",
+            title = stringResource(R.string.answer_pick_time),
             onDismiss = { pickedDateMillis = null },
             onConfirm = { pickedHour, pickedMinute ->
                 pickedDateMillis = null

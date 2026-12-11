@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -27,6 +28,7 @@ import com.taskrx.core.domain.NoticeRule
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.WatchedSource
+import com.taskrx.mobile.R
 import com.taskrx.mobile.format.formatFullDayTime
 import com.taskrx.mobile.ui.TaskRxColors
 import com.taskrx.mobile.ui.components.Centered
@@ -47,15 +49,15 @@ fun EditReminderContent(
     now: () -> Long = System::currentTimeMillis,
 ) {
     when (state) {
-        EditState.Loading -> Centered(modifier) { Text("Loading…") }
+        EditState.Loading -> Centered(modifier) { Text(stringResource(R.string.reminders_loading_ellipsis)) }
         EditState.NotFound ->
             Centered(modifier) {
-                Text("That reminder is not here any more.")
+                Text(stringResource(R.string.reminders_not_found))
             }
         is EditState.Editing ->
             Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
                 state.profileName?.let { profileName ->
-                    FieldLabel("Profile", Modifier.padding(top = 0.dp))
+                    FieldLabel(stringResource(R.string.common_profile), Modifier.padding(top = 0.dp))
                     Text(
                         profileName,
                         Modifier.padding(top = 4.dp, bottom = 12.dp),
@@ -89,14 +91,14 @@ fun EditReminderContent(
                 if (state.reminder.kind == ReminderKind.Task) {
                     NoticeRules(state, vm)
                 }
-                state.error?.let { ErrorText("Save failed: $it", Modifier.padding(top = 16.dp)) }
-                PrimaryButton("Save changes", vm::save, Modifier.padding(top = 24.dp), enabled = state.canSave, busy = state.saving)
+                state.error?.let { ErrorText(stringResource(R.string.common_save_failed_fmt, it), Modifier.padding(top = 16.dp)) }
+                PrimaryButton(stringResource(R.string.reminders_save_changes), vm::save, Modifier.padding(top = 24.dp), enabled = state.canSave, busy = state.saving)
                 OutlinedButton(
                     onClick = vm::saveAsTemplate,
                     enabled = state.canSave,
                     modifier = Modifier.fillMaxWidth().padding(top = 10.dp).testTag("save_as_template_button"),
                 ) {
-                    Text("Save as template")
+                    Text(stringResource(R.string.reminders_save_as_template))
                 }
             }
     }
@@ -115,9 +117,11 @@ private fun MovedOccurrences(
     onRemove: (Long) -> Unit,
     now: () -> Long,
 ) {
-    FieldLabel("Moved occurrences", Modifier.padding(top = 24.dp))
-    HintText("One moment each. The schedule itself is unchanged.")
+    FieldLabel(stringResource(R.string.reminders_moved_occurrences_label), Modifier.padding(top = 24.dp))
+    HintText(stringResource(R.string.reminders_moved_occurrences_hint))
     for (override in reminder.overrides) {
+        val fromFormatted = formatFullDayTime(override.from)
+        val removeMoveCd = stringResource(R.string.reminders_remove_move_cd, fromFormatted)
         Row(
             Modifier.fillMaxWidth().padding(top = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -125,15 +129,15 @@ private fun MovedOccurrences(
             Column(Modifier.weight(1f)) {
                 Text(formatFullDayTime(override.to), style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    "was ${formatFullDayTime(override.from)}",
+                    stringResource(R.string.reminders_moved_was, fromFormatted),
                     style = MaterialTheme.typography.bodySmall,
                     color = TaskRxColors.Secondary,
                 )
             }
             TextButton(
                 onClick = { onRemove(override.from) },
-                modifier = Modifier.semantics { contentDescription = "Remove the move from ${formatFullDayTime(override.from)}" },
-            ) { Text("Remove") }
+                modifier = Modifier.semantics { contentDescription = removeMoveCd },
+            ) { Text(stringResource(R.string.common_remove)) }
         }
     }
 }
@@ -145,10 +149,11 @@ private fun MovedOccurrences(
  */
 @Composable
 private fun NoticeRules(state: EditState.Editing, vm: EditReminderViewModel) {
-    FieldLabel("Notices about this", Modifier.padding(top = 24.dp))
-    HintText("A notice from a watched source that mentions one of these words may be proposed against this task. Nothing moves until you agree.")
+    FieldLabel(stringResource(R.string.reminders_notice_rules_label), Modifier.padding(top = 24.dp))
+    HintText(stringResource(R.string.reminders_notice_rules_hint))
 
     for ((index, rule) in state.reminder.noticeRules.withIndex()) {
+        val removeRuleCd = stringResource(R.string.reminders_remove_rule_cd, rule.sourceValue)
         Row(
             Modifier.fillMaxWidth().padding(top = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -156,26 +161,27 @@ private fun NoticeRules(state: EditState.Editing, vm: EditReminderViewModel) {
             Column(Modifier.weight(1f)) {
                 Text(ruleDescription(rule), style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    if (rule.terms.isEmpty()) "Any notice from this source" else rule.terms.joinToString(", "),
+                    if (rule.terms.isEmpty()) stringResource(R.string.reminders_any_notice_from_source) else rule.terms.joinToString(", "),
                     style = MaterialTheme.typography.bodySmall,
                     color = TaskRxColors.Secondary,
                 )
             }
             TextButton(
                 onClick = { vm.removeNoticeRule(index) },
-                modifier = Modifier.semantics { contentDescription = "Remove the rule for ${rule.sourceValue}" },
-            ) { Text("Remove") }
+                modifier = Modifier.semantics { contentDescription = removeRuleCd },
+            ) { Text(stringResource(R.string.common_remove)) }
         }
     }
 
     if (state.watchedSources.isEmpty()) {
-        HintText("Add a sender or app in Settings first. A share needs no rule.")
+        HintText(stringResource(R.string.reminders_no_watched_sources_hint))
         return
     }
 
     var selected by rememberSaveable { mutableStateOf(0) }
     var terms by rememberSaveable { mutableStateOf("") }
     val source = state.watchedSources[selected.coerceIn(0, state.watchedSources.lastIndex)]
+    val addRuleCd = stringResource(R.string.reminders_add_rule_cd, source.label)
     ChoiceRow(
         state.watchedSources.map { it to it.label },
         source,
@@ -187,17 +193,18 @@ private fun NoticeRules(state: EditState.Editing, vm: EditReminderViewModel) {
         onValueChange = { terms = it },
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         singleLine = true,
-        placeholder = { Text("Words to match, e.g. collection, bins") },
+        placeholder = { Text(stringResource(R.string.reminders_terms_placeholder)) },
     )
     TextButton(
         onClick = { vm.addNoticeRule(source, terms) },
-        modifier = Modifier.semantics { contentDescription = "Add a rule for ${source.label}" },
-    ) { Text("Add rule") }
+        modifier = Modifier.semantics { contentDescription = addRuleCd },
+    ) { Text(stringResource(R.string.reminders_add_rule)) }
 }
 
+@Composable
 private fun ruleDescription(rule: NoticeRule): String =
     when (rule.sourceKind) {
-        com.taskrx.core.domain.SourceKind.Email -> "Email · ${rule.sourceValue}"
-        com.taskrx.core.domain.SourceKind.App -> "App · ${rule.sourceValue}"
-        com.taskrx.core.domain.SourceKind.Share -> "Shared with TaskRx"
+        com.taskrx.core.domain.SourceKind.Email -> stringResource(R.string.reminders_source_email, rule.sourceValue)
+        com.taskrx.core.domain.SourceKind.App -> stringResource(R.string.reminders_source_app, rule.sourceValue)
+        com.taskrx.core.domain.SourceKind.Share -> stringResource(R.string.reminders_source_share)
     }

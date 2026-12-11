@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -34,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import com.taskrx.core.domain.Priority
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.parser.ReminderDraft
+import com.taskrx.mobile.R
 import com.taskrx.mobile.format.describeSchedule
 import com.taskrx.mobile.ui.TaskRxColors
 import com.taskrx.mobile.ui.components.ChoiceRow
@@ -48,7 +50,7 @@ import com.taskrx.mobile.ui.forms.TemplatePickerRow
 import com.taskrx.mobile.ui.forms.TimezonePolicyPicker
 import com.taskrx.mobile.ui.forms.scheduleTypeOf
 
-private val KINDS = listOf(ReminderKind.Medication to "Medication", ReminderKind.Task to "Task")
+private val KIND_RES = listOf(ReminderKind.Medication to R.string.add_kind_medication, ReminderKind.Task to R.string.add_kind_task)
 
 /**
  * Add by phrase. Mirrors archive/expo-rn:apps/mobile/app/(app)/add.tsx.
@@ -79,6 +81,7 @@ fun AddContent(
                 vm.applyVoiceTranscript(VoiceIntake.extractTranscript(result.resultCode, result.data))
             }
         }
+    val voicePrompt = stringResource(R.string.add_voice_prompt)
     val launchVoice: () -> Unit =
         onLaunchVoice
             ?: {
@@ -86,7 +89,7 @@ fun AddContent(
                     vm.onVoiceUnavailable()
                 } else {
                     try {
-                        speechLauncher.launch(VoiceIntake.buildRecognizerIntent())
+                        speechLauncher.launch(VoiceIntake.buildRecognizerIntent(voicePrompt))
                     } catch (_: ActivityNotFoundException) {
                         vm.onVoiceUnavailable()
                     }
@@ -116,14 +119,15 @@ private fun PhraseStep(
         onDelete = vm::deleteTemplate,
         modifier = Modifier.padding(bottom = 8.dp),
     )
+    val voiceInputCd = stringResource(R.string.add_voice_input_cd)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        FieldLabel("What do you need to remember?", Modifier.weight(1f).padding(top = 0.dp))
+        FieldLabel(stringResource(R.string.add_phrase_label), Modifier.weight(1f).padding(top = 0.dp))
         if (onScanBarcode != null) {
             TextButton(
                 onClick = onScanBarcode,
                 modifier = Modifier.testTag("add_scan_barcode_button"),
             ) {
-                Text("Scan barcode")
+                Text(stringResource(R.string.common_scan_barcode))
             }
         }
         TextButton(
@@ -132,51 +136,53 @@ private fun PhraseStep(
             modifier =
                 Modifier
                     .testTag("voice_input_button")
-                    .semantics { contentDescription = "Voice input" },
+                    .semantics { contentDescription = voiceInputCd },
         ) {
-            Text("Speak")
+            Text(stringResource(R.string.add_speak))
         }
     }
     OutlinedTextField(
         value = state.phrase,
         onValueChange = vm::setPhrase,
         modifier = Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(min = 88.dp),
-        placeholder = { Text("e.g. atorvastatin 20mg every morning with food") },
+        placeholder = { Text(stringResource(R.string.add_phrase_placeholder)) },
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
     )
     state.voiceMessage?.let { ErrorText(it) }
     HintText(
-        if (speechAvailable) {
-            "Say it however you like — a medication or something to do. You’ll see what was understood before anything is saved."
-        } else {
-            "Voice input isn’t available on this device. Type a medication or task above to review it before saving."
-        },
+        stringResource(
+            if (speechAvailable) R.string.add_phrase_hint_voice_available else R.string.add_phrase_hint_voice_unavailable,
+        ),
     )
 
     Column(Modifier.padding(top = 16.dp)) {
-        for (example in EXAMPLE_PHRASES) {
+        for (exampleRes in EXAMPLE_PHRASE_RES) {
+            val example = stringResource(exampleRes)
+            val exampleCd = stringResource(R.string.add_example_cd, example)
             TextButton(
                 onClick = { vm.usePhrase(example) },
-                modifier = Modifier.semantics { contentDescription = "Use the example: $example" },
+                modifier = Modifier.semantics { contentDescription = exampleCd },
             ) { Text(example) }
         }
     }
 
-    PrimaryButton("Review", vm::read, Modifier.padding(top = 24.dp), enabled = state.canRead)
+    PrimaryButton(stringResource(R.string.add_review_button), vm::read, Modifier.padding(top = 24.dp), enabled = state.canRead)
 }
 
 @Composable
 private fun DraftStep(state: AddState, draft: ReminderDraft, vm: AddViewModel, now: () -> Long) {
     val isMedication = draft.kind == ReminderKind.Medication
-    val copy = copyFor(draft.kind)
+    val copy = copyResFor(draft.kind)
 
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(TaskRxColors.PanelBlue).padding(12.dp)) {
         val header =
-            when {
-                state.selectedTemplateName != null -> "FROM TEMPLATE"
-                state.fromVoice -> "YOU SAID"
-                else -> "YOU TYPED"
-            }
+            stringResource(
+                when {
+                    state.selectedTemplateName != null -> R.string.add_header_from_template
+                    state.fromVoice -> R.string.add_header_you_said
+                    else -> R.string.add_header_you_typed
+                },
+            )
         Text(header, color = TaskRxColors.Secondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         Text(
             state.selectedTemplateName ?: state.phrase.trim(),
@@ -184,63 +190,63 @@ private fun DraftStep(state: AddState, draft: ReminderDraft, vm: AddViewModel, n
             style = MaterialTheme.typography.bodyLarge,
         )
         TextButton(onClick = vm::editPhrase) {
-            Text(if (state.selectedTemplateName != null) "Choose another" else "Edit phrase")
+            Text(stringResource(if (state.selectedTemplateName != null) R.string.add_choose_another else R.string.add_edit_phrase))
         }
     }
 
     if (state.understood) {
-        HintText("Here’s what that was understood as. Change anything that isn’t right.", Modifier.padding(top = 8.dp))
+        HintText(stringResource(R.string.add_draft_understood_hint), Modifier.padding(top = 8.dp))
     } else {
         // Our words, not the parser's `reasons`: those tell a person how the grammar
         // failed, when the only thing they can act on is the form already open below.
         Notice(
-            title = "That phrase couldn’t be read",
-            body = "Nothing has been saved. Fill it in below instead — or go back and try a phrase with a name in it.",
+            title = stringResource(R.string.add_draft_unparsed_title),
+            body = stringResource(R.string.add_draft_unparsed_body),
             modifier = Modifier.padding(top = 16.dp),
         )
     }
 
     if (state.profiles.size > 1) {
-        FieldLabel("Profile")
+        FieldLabel(stringResource(R.string.common_profile))
         ChoiceRow(state.profiles.map { it.id to it.name }, state.profileId, vm::setProfileId)
     }
 
-    FieldLabel("Kind")
-    ChoiceRow(KINDS, draft.kind, vm::setKind)
+    FieldLabel(stringResource(R.string.add_field_kind))
+    ChoiceRow(KIND_RES.map { (kind, resId) -> kind to stringResource(resId) }, draft.kind, vm::setKind)
 
-    FieldLabel("Name")
+    FieldLabel(stringResource(R.string.add_field_name))
     OutlinedTextField(
         value = draft.name,
         onValueChange = vm::setName,
         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
         singleLine = true,
-        placeholder = { Text(copy.namePlaceholder) },
+        placeholder = { Text(stringResource(copy.namePlaceholderRes)) },
     )
 
     if (isMedication) {
-        FieldLabel("Dosage")
+        FieldLabel(stringResource(R.string.add_field_dosage))
         OutlinedTextField(
             value = draft.dosage ?: "",
             onValueChange = vm::setDosage,
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             singleLine = true,
-            placeholder = { Text("e.g. 500mg") },
+            placeholder = { Text(stringResource(R.string.add_dosage_placeholder)) },
         )
     }
 
-    FieldLabel(copy.notesLabel)
+    FieldLabel(stringResource(copy.notesLabelRes))
     OutlinedTextField(
         value = draft.instructions ?: "",
         onValueChange = vm::setInstructions,
         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
         singleLine = true,
-        placeholder = { Text(copy.notesPlaceholder) },
+        placeholder = { Text(stringResource(copy.notesPlaceholderRes)) },
     )
 
-    FieldLabel("Priority")
-    ChoiceRow(Priority.entries.map { it to priorityLabel(it) }, draft.priority, vm::setPriority)
+    FieldLabel(stringResource(R.string.add_field_priority))
+    ChoiceRow(Priority.entries.map { it to stringResource(priorityLabelRes(it)) }, draft.priority, vm::setPriority)
 
-    FieldLabel("Schedule")
+    FieldLabel(stringResource(R.string.add_field_schedule))
     Text(describeSchedule(draft.schedule), Modifier.padding(top = 4.dp, bottom = 8.dp), style = MaterialTheme.typography.bodyLarge)
     ScheduleTypeChooser(scheduleTypeOf(draft.schedule), vm::setSchedule, now, offerAsNeeded = isMedication)
     SchedulePicker(draft.schedule, vm::setSchedule, now = now, offerDoseUnits = isMedication)
@@ -258,11 +264,11 @@ private fun DraftStep(state: AddState, draft: ReminderDraft, vm: AddViewModel, n
     // form opening on three empty boxes.
     if (isMedication) {
         if (state.supplyOpen) {
-            NumberField("Pills remaining", draft.pillsRemaining, vm::setPillsRemaining)
-            NumberField("Pills per dose", draft.pillsPerDose, vm::setPillsPerDose)
-            NumberField("Remind me to refill this many days ahead", draft.refillReminderDays, onChange = { vm.setRefillReminderDays(it?.toInt()) })
+            NumberField(stringResource(R.string.add_field_pills_remaining), draft.pillsRemaining, vm::setPillsRemaining)
+            NumberField(stringResource(R.string.add_field_pills_per_dose), draft.pillsPerDose, vm::setPillsPerDose)
+            NumberField(stringResource(R.string.add_field_refill_days), draft.refillReminderDays, onChange = { vm.setRefillReminderDays(it?.toInt()) })
         } else {
-            TextButton(onClick = vm::openSupply, Modifier.padding(top = 8.dp)) { Text("Add supply and refill details") }
+            TextButton(onClick = vm::openSupply, Modifier.padding(top = 8.dp)) { Text(stringResource(R.string.add_open_supply)) }
         }
     }
 
@@ -271,23 +277,23 @@ private fun DraftStep(state: AddState, draft: ReminderDraft, vm: AddViewModel, n
     // one that had.
     if (draft.unparsedTokens.isNotEmpty()) {
         Notice(
-            title = "Not used: ${draft.unparsedTokens.joinToString(", ")}",
-            body = "Those words weren’t understood, so nothing above came from them. Add them to the name or the notes if they matter.",
+            title = stringResource(R.string.add_not_used_title, draft.unparsedTokens.joinToString(", ")),
+            body = stringResource(R.string.add_not_used_body),
             modifier = Modifier.padding(top = 20.dp),
         )
     }
 
     if (state.tags.isNotEmpty()) {
-        HintText("Tags: ${state.tags.joinToString(", ")}", Modifier.padding(top = 8.dp))
+        HintText(stringResource(R.string.add_tags_hint, state.tags.joinToString(", ")), Modifier.padding(top = 8.dp))
     }
 
     if (draft.kind == ReminderKind.Task) {
-        HintText(TASK_DELIVERY_NOTE, Modifier.padding(top = 20.dp))
+        HintText(stringResource(R.string.add_task_delivery_note), Modifier.padding(top = 20.dp))
     }
 
-    state.error?.let { ErrorText("Save failed: $it", Modifier.padding(top = 16.dp)) }
+    state.error?.let { ErrorText(stringResource(R.string.common_save_failed_fmt, it), Modifier.padding(top = 16.dp)) }
 
-    PrimaryButton(copy.saveButton, vm::save, Modifier.padding(top = 24.dp), enabled = state.canSave, busy = state.saving)
+    PrimaryButton(stringResource(copy.saveButtonRes), vm::save, Modifier.padding(top = 24.dp), enabled = state.canSave, busy = state.saving)
 }
 
 @Composable

@@ -36,6 +36,7 @@ import com.taskrx.core.timeline.TimelineRow
 import com.taskrx.core.timeline.TimelineWindow
 import com.taskrx.core.timeline.projectTimeline
 import com.taskrx.mobile.AppContainer
+import com.taskrx.mobile.R
 import com.taskrx.mobile.asneeded.AsNeededEntry
 import com.taskrx.mobile.data.InstanceFilter
 import com.taskrx.mobile.data.UpdateReminderPatch
@@ -164,15 +165,15 @@ class TodayViewModel(
         viewModelScope.launch {
             try {
                 if (app.doses.record(medication, app.clock()) == RecordResult.AlreadyRecorded) {
-                    toast(ToastRequest("Already recorded at this time", ToastKind.Error))
+                    toast(ToastRequest(app.appContext.getString(R.string.today_toast_already_recorded_this_time), ToastKind.Error))
                 } else {
-                    toast(ToastRequest("${medication.name} recorded as taken", ToastKind.Success))
+                    toast(ToastRequest(app.appContext.getString(R.string.today_toast_recorded_as_taken, medication.name), ToastKind.Success))
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 log("recording an as-needed dose failed", e)
-                toast(ToastRequest("Couldn't record it", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.common_could_not_record), ToastKind.Error))
             }
             loads.withLock { load() }
         }
@@ -190,19 +191,19 @@ class TodayViewModel(
             if (row.status != InstanceStatus.Completed) return@launch
             val taken = takenAtOrNull(row.scheduledTime, hour, minute, app.clock(), zone())
             if (taken == null) {
-                toast(ToastRequest("That time hasn't happened yet", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.common_time_not_happened), ToastKind.Error))
                 return@launch
             }
             try {
                 app.instances.changeCompletedAt(instanceId, taken)
                 // A dose of an as-needed medication starts its wait from when it was taken.
                 app.notifications.rescheduleAfterWrite(app.session.userId)
-                toast(ToastRequest("Time updated", ToastKind.Success))
+                toast(ToastRequest(app.appContext.getString(R.string.today_toast_time_updated), ToastKind.Success))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 log("changing the time taken failed", e)
-                toast(ToastRequest("Couldn't change the time", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.today_toast_could_not_change_time), ToastKind.Error))
             }
             loads.withLock { load() }
         }
@@ -217,7 +218,7 @@ class TodayViewModel(
                 throw e
             } catch (e: Exception) {
                 log("undoing an answer failed", e)
-                toast(ToastRequest("Couldn't take that back", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.common_could_not_undo), ToastKind.Error))
             }
             loads.withLock { load() }
         }
@@ -235,7 +236,7 @@ class TodayViewModel(
             if (action == BatchAction.Take && hour != null && minute != null) {
                 takenAt = takenAtOrNull(first.scheduledTime, hour, minute, app.clock(), zone())
                 if (takenAt == null) {
-                    toast(ToastRequest("That time hasn't happened yet", ToastKind.Error))
+                    toast(ToastRequest(app.appContext.getString(R.string.common_time_not_happened), ToastKind.Error))
                     return@launch
                 }
             }
@@ -243,22 +244,30 @@ class TodayViewModel(
                 val result = app.batch.answer(action, first.scheduledTime, rows.map { it.reminderId }, takenAt)
                 toast(
                     if (result.failed > 0) {
-                        ToastRequest("Couldn't answer ${result.failed} of ${rows.size}", ToastKind.Error)
+                        ToastRequest(
+                            app.appContext.getString(R.string.today_toast_could_not_answer_partial, result.failed, rows.size),
+                            ToastKind.Error,
+                        )
                     } else {
-                        val words =
+                        val message =
                             when (action) {
-                                BatchAction.Take -> "taken"
-                                BatchAction.Skip -> "skipped"
-                                BatchAction.Snooze -> "snoozed ${app.settings.snoozeMinutes.value} minutes"
+                                BatchAction.Take -> app.appContext.getString(R.string.today_toast_doses_taken, result.changed)
+                                BatchAction.Skip -> app.appContext.getString(R.string.today_toast_doses_skipped, result.changed)
+                                BatchAction.Snooze ->
+                                    app.appContext.getString(
+                                        R.string.today_toast_doses_snoozed,
+                                        result.changed,
+                                        app.settings.snoozeMinutes.value,
+                                    )
                             }
-                        ToastRequest("${result.changed} doses $words", if (action == BatchAction.Snooze) ToastKind.Info else ToastKind.Success)
+                        ToastRequest(message, if (action == BatchAction.Snooze) ToastKind.Info else ToastKind.Success)
                     },
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 log("answering a slot failed", e)
-                toast(ToastRequest("Couldn't answer those doses", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.today_toast_could_not_answer_doses), ToastKind.Error))
             }
             loads.withLock { load() }
         }
@@ -277,14 +286,20 @@ class TodayViewModel(
                 val result = app.batch.answer(action, row.scheduledTime, listOf(row.reminderId), takenAt)
                 toast(
                     if (result.failed > 0) {
-                        ToastRequest("Couldn't answer ${row.name}", ToastKind.Error)
+                        ToastRequest(app.appContext.getString(R.string.today_toast_could_not_answer_task, row.name), ToastKind.Error)
                     } else {
                         when (action) {
-                            BatchAction.Take -> ToastRequest("${row.name} Done", ToastKind.Success)
-                            BatchAction.Skip -> ToastRequest("${row.name} Skipped", ToastKind.Success)
+                            BatchAction.Take ->
+                                ToastRequest(app.appContext.getString(R.string.today_toast_task_done, row.name), ToastKind.Success)
+                            BatchAction.Skip ->
+                                ToastRequest(app.appContext.getString(R.string.today_toast_task_skipped, row.name), ToastKind.Success)
                             BatchAction.Snooze ->
                                 ToastRequest(
-                                    "${row.name} snoozed ${app.settings.snoozeMinutes.value} minutes",
+                                    app.appContext.getString(
+                                        R.string.today_toast_task_snoozed,
+                                        row.name,
+                                        app.settings.snoozeMinutes.value,
+                                    ),
                                     ToastKind.Info,
                                 )
                         }
@@ -294,7 +309,7 @@ class TodayViewModel(
                 throw e
             } catch (e: Exception) {
                 log("answering a task from its row failed", e)
-                toast(ToastRequest("Couldn't answer ${row.name}", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.today_toast_could_not_answer_task, row.name), ToastKind.Error))
             }
             loads.withLock { load() }
         }
@@ -318,7 +333,7 @@ class TodayViewModel(
                 throw e
             } catch (e: Exception) {
                 log("opening a move failed", e)
-                toast(ToastRequest("Couldn't open that task", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.today_toast_could_not_open_task), ToastKind.Error))
             }
         }
 
@@ -337,7 +352,7 @@ class TodayViewModel(
             val now = app.clock()
             val outcome = planTaskReschedule(draft.reminder, draft.row.scheduledTime, to, now, draft.instances)
             if (outcome !is TaskRescheduleOutcome.Allowed) {
-                toast(ToastRequest("That one can't be moved", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.today_toast_cannot_move), ToastKind.Error))
                 return@launch
             }
 
@@ -355,7 +370,7 @@ class TodayViewModel(
                         )
                         app.notifications.rescheduleAfterWrite(userId)
                         mutable.update { it.copy(move = null) }
-                        toast(ToastRequest("${draft.row.name} moved", ToastKind.Success))
+                        toast(ToastRequest(app.appContext.getString(R.string.today_toast_task_moved, draft.row.name), ToastKind.Success))
                     }
                     is TaskReschedulePlan.RescheduleOnce -> {
                         app.reminders.update(
@@ -367,13 +382,13 @@ class TodayViewModel(
                         )
                         app.notifications.rescheduleAfterWrite(userId)
                         mutable.update { it.copy(move = null) }
-                        toast(ToastRequest("${draft.row.name} moved", ToastKind.Success))
+                        toast(ToastRequest(app.appContext.getString(R.string.today_toast_task_moved, draft.row.name), ToastKind.Success))
                     }
                     is TaskReschedulePlan.DeferInstance -> {
                         var instance = app.instances.findAnswerableForOccurrence(userId, draft.reminder.id, plan.scheduledTime)
                         if (instance == null) {
                             if (app.instances.findAnyForOccurrence(userId, draft.reminder.id, plan.scheduledTime) != null) {
-                                toast(ToastRequest("That one can't be moved", ToastKind.Error))
+                                toast(ToastRequest(app.appContext.getString(R.string.today_toast_cannot_move), ToastKind.Error))
                                 return@launch
                             }
                             instance =
@@ -401,8 +416,15 @@ class TodayViewModel(
                             }
                         mutable.update { it.copy(move = null) }
                         val message =
-                            if (armed) "${draft.row.name} rescheduled for ${formatDayTime(plan.until, zone())}"
-                            else "Put off for now"
+                            if (armed) {
+                                app.appContext.getString(
+                                    R.string.today_toast_task_rescheduled_for,
+                                    draft.row.name,
+                                    formatDayTime(plan.until, zone()),
+                                )
+                            } else {
+                                app.appContext.getString(R.string.common_put_off_for_now)
+                            }
                         toast(ToastRequest(message, ToastKind.Info))
                     }
                 }
@@ -410,7 +432,7 @@ class TodayViewModel(
                 throw e
             } catch (e: Exception) {
                 log("moving a task failed", e)
-                toast(ToastRequest("Couldn't move ${draft.row.name}", ToastKind.Error))
+                toast(ToastRequest(app.appContext.getString(R.string.today_toast_could_not_move, draft.row.name), ToastKind.Error))
             }
             loads.withLock { load() }
         }
@@ -521,7 +543,7 @@ class TodayViewModel(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            mutable.update { it.copy(error = e.message ?: "Unknown error") }
+            mutable.update { it.copy(error = e.message ?: app.appContext.getString(R.string.common_unknown_error)) }
         } finally {
             // Another day asked for while this one read: its load is queued and clears
             // loading itself, so this one must not reveal the old day under the new heading.

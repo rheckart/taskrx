@@ -1,5 +1,6 @@
 package com.taskrx.mobile.ui.today
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -47,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -70,6 +72,7 @@ import com.taskrx.core.time.localDayBounds
 import com.taskrx.core.timeline.TimelineRow
 import com.taskrx.core.timeline.timelineRowKey
 import com.taskrx.core.undo.undoWillBeMissed
+import com.taskrx.mobile.R
 import com.taskrx.mobile.asneeded.AsNeededEntry
 import com.taskrx.mobile.format.asNeededLines
 import com.taskrx.mobile.format.dayHeading
@@ -84,7 +87,7 @@ import com.taskrx.mobile.ui.components.Centered
 import com.taskrx.mobile.ui.components.KindTabs
 import com.taskrx.mobile.ui.components.SectionHeader
 import com.taskrx.mobile.ui.components.SkeletonList
-import com.taskrx.mobile.ui.components.tabWord
+import com.taskrx.mobile.ui.components.tabWordRes
 
 /** Where each footer link goes. */
 data class TodayActions(
@@ -194,7 +197,7 @@ private fun AsNeededCards(entries: List<AsNeededEntry>, onTake: (Reminder) -> Un
     val showing = entries.filter { shows(it, current) }
     if (showing.isEmpty()) return
     Text(
-        "As needed",
+        stringResource(R.string.today_as_needed_heading),
         Modifier.padding(start = 16.dp, top = 8.dp),
         style = MaterialTheme.typography.labelLarge,
         color = TaskRxColors.Secondary,
@@ -203,6 +206,7 @@ private fun AsNeededCards(entries: List<AsNeededEntry>, onTake: (Reminder) -> Un
         val status = asNeededStatus(entry.schedule, entry.takings, current)
         val lines = asNeededLines(entry.schedule, status, current)
         val name = entry.reminder.name + (entry.reminder.dosage?.let { " ($it)" } ?: "")
+        val takeNowCd = stringResource(R.string.today_take_now_cd, entry.reminder.name)
         Row(
             Modifier
                 .fillMaxWidth()
@@ -218,8 +222,8 @@ private fun AsNeededCards(entries: List<AsNeededEntry>, onTake: (Reminder) -> Un
             Button(
                 onClick = { onTake(entry.reminder) },
                 shape = RoundedCornerShape(6.dp),
-                modifier = Modifier.semantics { contentDescription = "Take ${entry.reminder.name} now" },
-            ) { Text("Take") }
+                modifier = Modifier.semantics { contentDescription = takeNowCd },
+            ) { Text(stringResource(R.string.today_take)) }
         }
         HorizontalDivider(color = TaskRxColors.Divider)
     }
@@ -238,7 +242,7 @@ private fun DayBar(state: TodayState, actions: TodayActions) {
             selected = state.hideCompleted,
             onClick = actions.onToggleHideCompleted,
             // Says what a tap does: while done rows are hidden it offers to show them.
-            label = { Text(if (state.hideCompleted) "Show done" else "Hide done") },
+            label = { Text(stringResource(if (state.hideCompleted) R.string.today_show_done else R.string.today_hide_done)) },
         )
     }
     HorizontalDivider(color = TaskRxColors.Divider, modifier = Modifier.padding(top = 4.dp))
@@ -247,22 +251,25 @@ private fun DayBar(state: TodayState, actions: TodayActions) {
 @Composable
 private fun DayNav(state: TodayState, actions: TodayActions) {
     val heading = dayHeading(state.dayOffset, state.windowStart)
+    val prevDayCd = stringResource(R.string.today_previous_day_cd)
+    val backToTodayCd = stringResource(R.string.today_back_to_today_cd)
+    val nextDayCd = stringResource(R.string.today_next_day_cd)
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TextButton(onClick = actions.onPreviousDay, modifier = Modifier.semantics { contentDescription = "Previous day" }) {
+        TextButton(onClick = actions.onPreviousDay, modifier = Modifier.semantics { contentDescription = prevDayCd }) {
             Text("‹", fontSize = 44.sp)
         }
-        TextButton(onClick = actions.onToday, modifier = Modifier.semantics { contentDescription = "Back to today" }) {
+        TextButton(onClick = actions.onToday, modifier = Modifier.semantics { contentDescription = backToTodayCd }) {
             Text(heading, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         }
         // Medications stop at today; tasks can look ahead.
         TextButton(
             onClick = actions.onNextDay,
             enabled = state.canGoForward,
-            modifier = Modifier.semantics { contentDescription = "Next day" },
+            modifier = Modifier.semantics { contentDescription = nextDayCd },
         ) {
             Text("›", fontSize = 44.sp)
         }
@@ -281,7 +288,7 @@ private fun Timeline(state: TodayState, actions: TodayActions, now: () -> Long, 
         TimeDialog(
             hour = opened.hour,
             minute = opened.minute,
-            title = "When did you take them?",
+            title = stringResource(R.string.today_when_did_you_take_them),
             onDismiss = { takingAll = null },
             onConfirm = { hour, minute ->
                 takingAll = null
@@ -302,10 +309,10 @@ private fun Timeline(state: TodayState, actions: TodayActions, now: () -> Long, 
         )
     }
     when {
-        state.loading -> SkeletonList(rows = 5, description = "Loading your day")
+        state.loading -> SkeletonList(rows = 5, description = stringResource(R.string.today_loading_day_cd))
         state.error != null ->
             Centered {
-                Text("Failed to load: ${state.error}", color = TaskRxColors.Error, textAlign = TextAlign.Center)
+                Text(stringResource(R.string.common_failed_to_load, state.error), color = TaskRxColors.Error, textAlign = TextAlign.Center)
             }
         state.kind == ReminderKind.Task ->
             TaskTimeline(
@@ -346,19 +353,20 @@ private fun MedicationTimeline(
                         // With as-needed medications above, "no medications" would sit under a card that says
                         // "Ready now": it is the scheduled doses there are none of.
                         val asNeededAbove = state.kind == ReminderKind.Medication && state.dayOffset == 0 && state.asNeeded.any { shows(it, now()) }
+                        val kindWordLower = stringResource(tabWordRes(state.kind)).lowercase()
                         Text(
                             when {
-                                allDone -> "All done"
-                                asNeededAbove -> "No scheduled doses"
-                                else -> "No ${tabWord(state.kind).lowercase()} scheduled"
+                                allDone -> stringResource(R.string.today_all_done_title)
+                                asNeededAbove -> stringResource(R.string.today_no_scheduled_doses_title)
+                                else -> stringResource(R.string.today_no_kind_scheduled, kindWordLower)
                             },
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
                             when {
-                                allDone -> "Everything on this day is completed."
-                                asNeededAbove -> "Take an as-needed medication from its card above."
+                                allDone -> stringResource(R.string.today_all_done_day_body)
+                                asNeededAbove -> stringResource(R.string.today_no_scheduled_doses_body)
                                 else -> emptyDayBody(state.dayOffset, dayHeading(state.dayOffset, state.windowStart))
                             },
                             Modifier.padding(top = 8.dp),
@@ -465,9 +473,9 @@ private fun TaskTimeline(
             LazyColumn(Modifier.fillMaxSize()) {
                 item {
                     Centered(Modifier.fillParentMaxSize()) {
-                        Text("All done", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.today_all_done_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Text(
-                            "Everything on this list is completed.",
+                            stringResource(R.string.today_all_done_list_body),
                             Modifier.padding(top = 8.dp),
                             color = TaskRxColors.Secondary,
                             textAlign = TextAlign.Center,
@@ -479,9 +487,9 @@ private fun TaskTimeline(
         }
 
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 88.dp)) {
-            item(key = "header-overdue") { SectionHeader("Overdue") }
+            item(key = "header-overdue") { SectionHeader(stringResource(R.string.today_section_overdue)) }
             if (overdue.isEmpty()) {
-                item(key = "empty-overdue") { EmptySection("Nothing overdue") }
+                item(key = "empty-overdue") { EmptySection(stringResource(R.string.today_empty_overdue)) }
             } else {
                 items(overdue, key = { "overdue-${it.reminderId}-${it.scheduledTime}" }) { row ->
                     OverdueTaskRow(
@@ -494,18 +502,18 @@ private fun TaskTimeline(
                 }
             }
 
-            item(key = "header-today") { SectionHeader("Due today") }
+            item(key = "header-today") { SectionHeader(stringResource(R.string.today_section_due_today)) }
             if (dueToday.isEmpty()) {
-                item(key = "empty-today") { EmptySection("Nothing due today") }
+                item(key = "empty-today") { EmptySection(stringResource(R.string.today_empty_due_today)) }
             } else {
                 items(dueToday, key = { "today-${it.reminderId}-${it.scheduledTime}" }) { row ->
                     TaskRow(row, state, actions, snoozeMinutes)
                 }
             }
 
-            item(key = "header-upcoming") { SectionHeader("Upcoming") }
+            item(key = "header-upcoming") { SectionHeader(stringResource(R.string.today_section_upcoming)) }
             if (upcoming.isEmpty()) {
-                item(key = "empty-upcoming") { EmptySection("Nothing upcoming") }
+                item(key = "empty-upcoming") { EmptySection(stringResource(R.string.today_empty_upcoming)) }
             } else {
                 for (day in upcoming) {
                     item(key = "upcoming-day-${day.dayStart}") { UpcomingDayHeader(day, now()) }
@@ -557,19 +565,20 @@ private fun TaskRowWithMenu(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val answerable = isAnswerable(row.status)
+    val taskOptionsLabel = stringResource(R.string.today_task_options_cd)
     Box {
-        content({ menuOpen = true }, "Task options")
+        content({ menuOpen = true }, taskOptionsLabel)
         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
             if (answerable) {
                 DropdownMenuItem(
-                    text = { Text("Snooze $snoozeMinutes min") },
+                    text = { Text(stringResource(R.string.today_snooze_min, snoozeMinutes)) },
                     onClick = {
                         menuOpen = false
                         actions.onAnswerTask(row, BatchAction.Snooze)
                     },
                 )
                 DropdownMenuItem(
-                    text = { Text("Reschedule…") },
+                    text = { Text(stringResource(R.string.today_reschedule_ellipsis)) },
                     onClick = {
                         menuOpen = false
                         actions.onMoveTask(row)
@@ -577,7 +586,7 @@ private fun TaskRowWithMenu(
                 )
             }
             DropdownMenuItem(
-                text = { Text("Edit task") },
+                text = { Text(stringResource(R.string.today_edit_task)) },
                 onClick = {
                     menuOpen = false
                     actions.onEditReminder(row.reminderId)
@@ -620,11 +629,15 @@ private fun OverdueTaskRow(
 ) {
     val dayStart = localDayBounds(row.scheduledTime, 0).start
     val dayText = dayHeading(localCalendarDaysBetween(now, dayStart), dayStart)
+    val overdueStatus = stringResource(R.string.today_status_overdue)
+    val doneCd = stringResource(R.string.today_done_task_cd, row.name)
+    val rescheduleCd = stringResource(R.string.today_reschedule_task_cd, row.name)
+    val skipCd = stringResource(R.string.today_skip_task_cd, row.name)
     TaskRowWithMenu(row, snoozeMinutes, actions) { onLongPress, longPressLabel ->
         TimelineRowView(
             row = row,
             onPress = { actions.onOpenAnswer(row) },
-            statusText = "Overdue",
+            statusText = overdueStatus,
             dayText = dayText,
             onLongPress = onLongPress,
             longPressLabel = longPressLabel,
@@ -633,16 +646,16 @@ private fun OverdueTaskRow(
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
                     TextButton(
                         onClick = { actions.onAnswerTask(row, BatchAction.Take) },
-                        modifier = Modifier.semantics { contentDescription = "Done ${row.name}" },
-                    ) { Text("Done") }
+                        modifier = Modifier.semantics { contentDescription = doneCd },
+                    ) { Text(stringResource(R.string.today_done)) }
                     TextButton(
                         onClick = { actions.onMoveTask(row) },
-                        modifier = Modifier.semantics { contentDescription = "Reschedule ${row.name}" },
-                    ) { Text("Reschedule") }
+                        modifier = Modifier.semantics { contentDescription = rescheduleCd },
+                    ) { Text(stringResource(R.string.today_reschedule_confirm)) }
                     TextButton(
                         onClick = { actions.onAnswerTask(row, BatchAction.Skip) },
-                        modifier = Modifier.semantics { contentDescription = "Skip ${row.name}" },
-                    ) { Text("Skip") }
+                        modifier = Modifier.semantics { contentDescription = skipCd },
+                    ) { Text(stringResource(R.string.today_skip)) }
                 }
             },
         )
@@ -680,13 +693,20 @@ private sealed interface Entry {
 @Composable
 private fun SlotBar(slot: Entry.Slot, onAnswer: (BatchAction) -> Unit) {
     val time = formatTime(slot.scheduledTime)
+    val slotActions =
+        listOf(
+            BatchAction.Take to stringResource(R.string.today_slot_take_all),
+            BatchAction.Snooze to stringResource(R.string.today_slot_snooze_all),
+            BatchAction.Skip to stringResource(R.string.today_slot_skip_all),
+        )
     Column(Modifier.fillMaxWidth().background(TaskRxColors.NextTint).padding(horizontal = 16.dp, vertical = 4.dp)) {
-        Text("$time · ${slot.rows.size} doses", style = MaterialTheme.typography.labelLarge, color = TaskRxColors.Secondary)
+        Text(stringResource(R.string.today_slot_doses_header, time, slot.rows.size), style = MaterialTheme.typography.labelLarge, color = TaskRxColors.Secondary)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            for ((action, label) in listOf(BatchAction.Take to "Take all", BatchAction.Snooze to "Snooze all", BatchAction.Skip to "Skip all")) {
+            for ((action, label) in slotActions) {
+                val cd = stringResource(R.string.today_slot_action_cd, label, slot.rows.size, time)
                 TextButton(
                     onClick = { onAnswer(action) },
-                    modifier = Modifier.semantics { contentDescription = "$label ${slot.rows.size} doses at $time" },
+                    modifier = Modifier.semantics { contentDescription = cd },
                 ) { Text(label, fontWeight = FontWeight.SemiBold) }
             }
         }
@@ -714,7 +734,7 @@ fun TimelineRowView(
     modifier: Modifier = Modifier,
     onLongPress: (() -> Unit)? = null,
     /** What a screen reader says the hold does. */
-    longPressLabel: String = "Change the time taken",
+    longPressLabel: String = stringResource(R.string.today_change_time_taken),
     onUndo: (() -> Unit)? = null,
     /** Overrides the status word, for a display-only word such as an Overdue task's. */
     statusText: String? = null,
@@ -736,13 +756,15 @@ fun TimelineRowView(
     val label = statusText ?: statusLabel(row)
     val kindColor = if (row.kind == ReminderKind.Medication) TaskRxColors.Medication else TaskRxColors.Task
     val baseDescription = rowDescription(row, statusText = statusText, dayText = dayText, displayTime = displayTime)
+    val fixedZoneCd = fixedZoneBadge?.let { stringResource(R.string.today_fixed_timezone_cd, it) }
     val description =
         listOfNotNull(
             baseDescription,
-            fixedZoneBadge?.let { "Fixed timezone $it" },
+            fixedZoneCd,
             spacingNotice,
         ).joinToString(". ")
 
+    val answerCd = stringResource(R.string.today_answer_cd)
     val press =
         if (answered) {
             Modifier
@@ -751,7 +773,7 @@ fun TimelineRowView(
             // detector: `detectTapGestures` consumes the down event and the click never fires.
             Modifier.combinedClickable(
                 role = Role.Button,
-                onClickLabel = "Answer",
+                onClickLabel = answerCd,
                 onLongClickLabel = onLongPress?.let { longPressLabel },
                 onLongClick = onLongPress,
                 onClick = onPress,
@@ -796,7 +818,7 @@ fun TimelineRowView(
                         color = if (answered) TaskRxColors.Muted else Color.Unspecified,
                     )
                     if (row.isNext) {
-                        Text("NEXT", color = TaskRxColors.Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+                        Text(stringResource(R.string.today_next_badge), color = TaskRxColors.Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
                     }
                 }
                 Column(Modifier.weight(1f)) {
@@ -822,7 +844,7 @@ fun TimelineRowView(
                     row.dosage?.let { Text(it, Modifier.padding(top = 2.dp), color = TaskRxColors.Secondary, fontSize = 14.sp) }
                     fixedZoneBadge?.let { zone ->
                         Text(
-                            "Fixed · $zone",
+                            stringResource(R.string.today_fixed_zone_badge, zone),
                             Modifier.padding(top = 2.dp),
                             color = TaskRxColors.Accent,
                             fontSize = 12.sp,
@@ -850,8 +872,9 @@ fun TimelineRowView(
         }
         // Outside the row's merged description: it is a control of its own, not part of what the row says.
         if (onUndo != null) {
+            val undoWord = stringResource(undoLabelRes(row.status, row.kind))
             Row(Modifier.fillMaxWidth().padding(end = 8.dp), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onUndo) { Text("Undo ${undoLabel(row.status, row.kind)}") }
+                TextButton(onClick = onUndo) { Text(stringResource(R.string.today_undo_action, undoWord)) }
             }
         }
         actions?.invoke()
@@ -860,11 +883,12 @@ fun TimelineRowView(
 }
 
 /** What Undo takes back, named on the button so the row reads "Undo skip", not an unexplained "Undo". */
-private fun undoLabel(status: InstanceStatus, kind: ReminderKind): String =
+@StringRes
+private fun undoLabelRes(status: InstanceStatus, kind: ReminderKind): Int =
     when (status) {
-        InstanceStatus.Completed -> if (kind == ReminderKind.Medication) "take" else "done"
-        InstanceStatus.Skipped -> "skip"
-        else -> "snooze"
+        InstanceStatus.Completed -> if (kind == ReminderKind.Medication) R.string.today_undo_take else R.string.today_undo_done
+        InstanceStatus.Skipped -> R.string.today_undo_skip
+        else -> R.string.today_undo_snooze
     }
 
 @Composable
@@ -886,19 +910,21 @@ private fun statusColor(status: InstanceStatus): Color =
 @Composable
 private fun AddButton(actions: TodayActions, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }
+    val addCd = stringResource(R.string.today_add_cd)
+    val items =
+        listOf(
+            stringResource(R.string.today_add_by_typing) to actions.onAdd,
+            stringResource(R.string.today_new_task) to actions.onNewTask,
+            stringResource(R.string.today_new_medication) to actions.onNewMedication,
+            stringResource(R.string.today_log_dose) to actions.onAddDose,
+        )
     Box(modifier) {
         FloatingActionButton(
             onClick = { open = true },
-            modifier = Modifier.semantics { contentDescription = "Add" },
+            modifier = Modifier.semantics { contentDescription = addCd },
         ) { Text("+", fontSize = 28.sp, fontWeight = FontWeight.Bold) }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            for ((label, go) in
-                listOf(
-                    "Add by typing" to actions.onAdd,
-                    "New task" to actions.onNewTask,
-                    "New medication" to actions.onNewMedication,
-                    "Log a dose" to actions.onAddDose,
-                )) {
+            for ((label, go) in items) {
                 DropdownMenuItem(text = { Text(label) }, onClick = { open = false; go() })
             }
         }
@@ -909,25 +935,30 @@ private fun AddButton(actions: TodayActions, modifier: Modifier = Modifier) {
 @Composable
 private fun MoreMenu(actions: TodayActions, noticeCount: Int) {
     var open by remember { mutableStateOf(false) }
+    val moreCd = stringResource(R.string.today_more_cd)
+    val noticesLabel =
+        if (noticeCount > 0) stringResource(R.string.today_menu_notices_count, noticeCount)
+        else stringResource(R.string.today_menu_notices)
+    val items =
+        listOf(
+            noticesLabel to actions.onNotices,
+            stringResource(R.string.today_menu_reminders) to actions.onReminders,
+            stringResource(R.string.today_menu_spacing_rules) to actions.onSpacingRules,
+            stringResource(R.string.today_menu_plans) to actions.onPlans,
+            stringResource(R.string.today_menu_appointments) to actions.onAppointments,
+            stringResource(R.string.today_menu_backlog) to actions.onBacklog,
+            stringResource(R.string.today_menu_catch_up) to actions.onCatchUp,
+            stringResource(R.string.today_menu_adherence) to actions.onAdherence,
+            stringResource(R.string.today_menu_supplies) to actions.onSupplies,
+            stringResource(R.string.today_menu_history) to actions.onHistory,
+            stringResource(R.string.today_menu_settings) to actions.onSettings,
+        )
     Box {
-        TextButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = "More" }) {
+        TextButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = moreCd }) {
             Text("⋮", fontSize = 28.sp)
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            for ((label, go) in
-                listOf(
-                    (if (noticeCount > 0) "Notices ($noticeCount)" else "Notices") to actions.onNotices,
-                    "Reminders" to actions.onReminders,
-                    "Spacing rules" to actions.onSpacingRules,
-                    "Plans" to actions.onPlans,
-                    "Appointments" to actions.onAppointments,
-                    "Backlog" to actions.onBacklog,
-                    "Catch up" to actions.onCatchUp,
-                    "How it's going" to actions.onAdherence,
-                    "Supplies" to actions.onSupplies,
-                    "History" to actions.onHistory,
-                    "Settings" to actions.onSettings,
-                )) {
+            for ((label, go) in items) {
                 DropdownMenuItem(text = { Text(label) }, onClick = { open = false; go() })
             }
         }

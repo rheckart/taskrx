@@ -1,9 +1,11 @@
 package com.taskrx.mobile.ui
 
 import android.net.Uri
+import androidx.annotation.StringRes
 import com.taskrx.core.notifications.ANSWER_ROUTE
 import com.taskrx.core.notifications.TapTarget
 import com.taskrx.core.notifications.answerRoute
+import com.taskrx.mobile.R
 
 /**
  * Every destination in the app. Route NAMES follow the Expo app's paths, because the device
@@ -91,30 +93,31 @@ object Routes {
     /** The route that opens the answer screen for one Occurrence: what a timeline tap and a notification tap both use. */
     fun answer(reminderId: String, scheduledTime: Long): String = answerRoute(TapTarget(reminderId, scheduledTime))
 
-    /** The title the top bar shows for the destination whose route pattern is [route]. */
-    fun titleOf(route: String?): String =
+    /** The title resource the top bar shows for the destination whose route pattern is [route]. */
+    @StringRes
+    fun titleResOf(route: String?): Int =
         when (route) {
-            ADD -> "Add a reminder"
-            NEW_TASK, NEW_TASK_PATTERN -> "New Task"
-            NEW_MEDICATION, NEW_MEDICATION_PATTERN -> "New Medication"
-            ADD_DOSE -> "Add a dose"
-            BACKLOG -> "Backlog"
-            HISTORY -> "History"
-            CATCH_UP -> "Catch up"
-            REMINDERS -> "My Reminders"
-            ADHERENCE -> "How it's going"
-            SUPPLIES -> "Supplies"
-            DRUG_SEARCH -> "Search RxNorm"
-            BARCODE_SCAN -> "Scan barcode"
-            SYNC_PROBLEMS -> "Sync problems"
-            SETTINGS -> "Settings"
-            NOTICES -> "Notices"
-            SPACING_RULES -> "Spacing rules"
-            PLANS -> "Anchored plans"
-            APPOINTMENTS -> "Appointments & Doctors"
-            SHARE, SHARE_PATTERN -> "Shared text"
-            EDIT_PATTERN -> "Edit reminder"
-            ANSWER_PATTERN -> "Answer a reminder"
-            else -> "TaskRx"
+            ADD -> R.string.nav_title_add
+            NEW_TASK, NEW_TASK_PATTERN -> R.string.nav_title_new_task
+            NEW_MEDICATION, NEW_MEDICATION_PATTERN -> R.string.nav_title_new_medication
+            ADD_DOSE -> R.string.nav_title_add_dose
+            BACKLOG -> R.string.nav_title_backlog
+            HISTORY -> R.string.nav_title_history
+            CATCH_UP -> R.string.nav_title_catch_up
+            REMINDERS -> R.string.nav_title_reminders
+            ADHERENCE -> R.string.nav_title_adherence
+            SUPPLIES -> R.string.nav_title_supplies
+            DRUG_SEARCH -> R.string.nav_title_drug_search
+            BARCODE_SCAN -> R.string.nav_title_barcode_scan
+            SYNC_PROBLEMS -> R.string.nav_title_sync_problems
+            SETTINGS -> R.string.nav_title_settings
+            NOTICES -> R.string.nav_title_notices
+            SPACING_RULES -> R.string.nav_title_spacing_rules
+            PLANS -> R.string.nav_title_plans
+            APPOINTMENTS -> R.string.nav_title_appointments
+            SHARE, SHARE_PATTERN -> R.string.nav_title_share
+            EDIT_PATTERN -> R.string.nav_title_edit
+            ANSWER_PATTERN -> R.string.nav_title_answer
+            else -> R.string.nav_title_app
         }
 }

@@ -1,5 +1,6 @@
 package com.taskrx.mobile.ui.add
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.taskrx.core.domain.DEFAULT_PROFILE_ID
@@ -20,6 +21,7 @@ import com.taskrx.core.template.Template
 import com.taskrx.core.template.templateToDraft
 import com.taskrx.core.template.templateToReminderDraft
 import com.taskrx.mobile.AppContainer
+import com.taskrx.mobile.R
 import com.taskrx.mobile.data.CreateReminderInput
 import com.taskrx.mobile.ui.components.ToastKind
 import com.taskrx.mobile.ui.components.ToastRequest
@@ -30,6 +32,35 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+/** Resource IDs for everything that differs between the two Kinds. */
+data class KindCopyRes(
+    @StringRes val namePlaceholderRes: Int,
+    @StringRes val notesLabelRes: Int,
+    @StringRes val notesPlaceholderRes: Int,
+    @StringRes val saveButtonRes: Int,
+    @StringRes val savedToastRes: Int,
+)
+
+fun copyResFor(kind: ReminderKind): KindCopyRes =
+    when (kind) {
+        ReminderKind.Medication ->
+            KindCopyRes(
+                namePlaceholderRes = R.string.add_med_name_placeholder,
+                notesLabelRes = R.string.add_med_notes_label,
+                notesPlaceholderRes = R.string.add_med_notes_placeholder,
+                saveButtonRes = R.string.add_med_save_button,
+                savedToastRes = R.string.add_med_saved_toast,
+            )
+        ReminderKind.Task ->
+            KindCopyRes(
+                namePlaceholderRes = R.string.add_task_name_placeholder,
+                notesLabelRes = R.string.add_task_notes_label,
+                notesPlaceholderRes = R.string.add_task_notes_placeholder,
+                saveButtonRes = R.string.add_task_save_button,
+                savedToastRes = R.string.add_task_saved_toast,
+            )
+    }
 
 /** Everything that differs between the two Kinds, said once: a Kind is a column in a table, not a branch. */
 data class KindCopy(
@@ -60,15 +91,11 @@ fun copyFor(kind: ReminderKind): KindCopy =
             )
     }
 
-/** Said under a task form: a task is delivered, but not with the medication Tier's alarm. */
-const val TASK_DELIVERY_NOTE: String =
-    "Tasks show up on your timeline. They don\u2019t sound an alarm the way a medication does."
-
-val EXAMPLE_PHRASES: List<String> =
+val EXAMPLE_PHRASE_RES: List<Int> =
     listOf(
-        "atorvastatin 20mg every morning with food",
-        "call pharmacy friday 2pm",
-        "metformin 500mg twice daily 30 pills",
+        R.string.add_example_phrase_1,
+        R.string.add_example_phrase_2,
+        R.string.add_example_phrase_3,
     )
 
 /**
@@ -76,6 +103,15 @@ val EXAMPLE_PHRASES: List<String> =
  * typed: "urgent" reads as Critical, "important" as High, and a chip reading "Critical"
  * would show someone who typed "urgent" a word they did not use.
  */
+@StringRes
+fun priorityLabelRes(priority: Priority): Int =
+    when (priority) {
+        Priority.Critical -> R.string.add_priority_urgent
+        Priority.High -> R.string.add_priority_important
+        Priority.Normal -> R.string.add_priority_normal
+        Priority.Low -> R.string.add_priority_low
+    }
+
 fun priorityLabel(priority: Priority): String =
     when (priority) {
         Priority.Critical -> "Urgent"
@@ -184,11 +220,11 @@ class AddViewModel(
                 app.templates.delete(template.id)
                 val remaining = runCatching { app.templates.list(app.session.userId) }.getOrDefault(emptyList())
                 mutable.update { it.copy(templates = remaining) }
-                app.toaster.show(ToastRequest("Removed template ${template.name}", ToastKind.Success))
+                app.toaster.show(ToastRequest(app.appContext.getString(R.string.common_removed_template, template.name), ToastKind.Success))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                app.toaster.show(ToastRequest(e.message ?: "Couldn't remove template", ToastKind.Error))
+                app.toaster.show(ToastRequest(e.message ?: app.appContext.getString(R.string.common_could_not_remove_template), ToastKind.Error))
             }
         }
 
@@ -223,7 +259,7 @@ class AddViewModel(
     fun applyVoiceTranscript(transcript: String?) {
         val trimmed = transcript?.trim().orEmpty()
         if (trimmed.isEmpty()) {
-            mutable.update { it.copy(voiceMessage = "No speech was detected. Try again or type your reminder below.") }
+            mutable.update { it.copy(voiceMessage = app.appContext.getString(R.string.add_voice_no_speech)) }
             return
         }
         val reading = readPhrase(trimmed, ReadPhraseOptions(now = app.clock()))
@@ -245,7 +281,7 @@ class AddViewModel(
     /** Shown when the device has no speech recognizer activity installed. */
     fun onVoiceUnavailable() {
         mutable.update {
-            it.copy(voiceMessage = "Voice input isn\u2019t available on this device. Type your reminder below.")
+            it.copy(voiceMessage = app.appContext.getString(R.string.add_voice_unavailable))
         }
     }
 
@@ -332,13 +368,13 @@ class AddViewModel(
                     ),
                 )
                 app.notifications.rescheduleAfterWrite(userId)
-                app.toaster.show(ToastRequest(copyFor(draft.kind).savedToast, ToastKind.Success))
+                app.toaster.show(ToastRequest(app.appContext.getString(copyResFor(draft.kind).savedToastRes), ToastKind.Success))
                 mutable.update { it.copy(saving = false, saved = true) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                mutable.update { it.copy(saving = false, error = e.message ?: "Save failed") }
-                app.toaster.show(ToastRequest("Couldn't save — will retry on next sync", ToastKind.Error))
+                mutable.update { it.copy(saving = false, error = e.message ?: app.appContext.getString(R.string.common_save_failed)) }
+                app.toaster.show(ToastRequest(app.appContext.getString(R.string.common_could_not_save_retry), ToastKind.Error))
             }
         }
 }
