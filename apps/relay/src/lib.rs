@@ -6,6 +6,7 @@ pub mod auth;
 pub mod db;
 pub mod mailbox;
 pub mod migrate;
+pub mod rxnorm;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -26,6 +27,7 @@ pub const DEFAULT_LISTEN_ADDR: &str = "0.0.0.0:8080";
 pub const DEFAULT_DB_PATH: &str = "./data/relay.db";
 pub const DEFAULT_JMAP_SESSION_URL: &str = "https://api.fastmail.com/jmap/session";
 pub const DEFAULT_RXNORM_BASE_URL: &str = "https://rxnav.nlm.nih.gov/REST";
+pub const DEFAULT_DAILYMED_BASE_URL: &str = "https://dailymed.nlm.nih.gov/dailymed/services/v2";
 pub const DEFAULT_MAILBOX_POLL_INTERVAL: Duration = Duration::from_secs(300);
 pub const DEFAULT_SSE_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(25);
 pub const CHALLENGE_TTL_MS: i64 = 10 * 60 * 1000;
@@ -37,6 +39,7 @@ pub enum RelayError {
     BadRequest(String),
     Unauthorized(String),
     Forbidden(String),
+    NotFound(String),
     TooManyRequests(String),
     BadGateway(String),
     Sqlite(String),
@@ -52,6 +55,7 @@ impl fmt::Display for RelayError {
             Self::BadRequest(msg)
             | Self::Unauthorized(msg)
             | Self::Forbidden(msg)
+            | Self::NotFound(msg)
             | Self::TooManyRequests(msg)
             | Self::BadGateway(msg)
             | Self::Sqlite(msg)
@@ -103,6 +107,7 @@ impl IntoResponse for RelayError {
             Self::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg.clone()),
             Self::Unauthorized(msg) => (StatusCode::UNAUTHORIZED, msg.clone()),
             Self::Forbidden(msg) => (StatusCode::FORBIDDEN, msg.clone()),
+            Self::NotFound(msg) => (StatusCode::NOT_FOUND, msg.clone()),
             Self::TooManyRequests(msg) => (StatusCode::TOO_MANY_REQUESTS, msg.clone()),
             Self::BadGateway(msg) | Self::Http(msg) => (StatusCode::BAD_GATEWAY, msg.clone()),
             Self::Sqlite(_) | Self::Crypto(_) | Self::Io(_) | Self::Internal(_) => {
@@ -129,6 +134,7 @@ pub struct RelayConfig {
     pub mailbox_jmap_token: Option<String>,
     pub jmap_session_url: String,
     pub rxnorm_base_url: String,
+    pub dailymed_base_url: String,
     pub mailbox_poll_interval: Duration,
     pub sse_keepalive_interval: Duration,
 }
@@ -145,6 +151,7 @@ impl Default for RelayConfig {
             mailbox_jmap_token: None,
             jmap_session_url: DEFAULT_JMAP_SESSION_URL.to_string(),
             rxnorm_base_url: DEFAULT_RXNORM_BASE_URL.to_string(),
+            dailymed_base_url: DEFAULT_DAILYMED_BASE_URL.to_string(),
             mailbox_poll_interval: DEFAULT_MAILBOX_POLL_INTERVAL,
             sse_keepalive_interval: DEFAULT_SSE_KEEPALIVE_INTERVAL,
         }
@@ -180,6 +187,8 @@ impl RelayConfig {
             env_non_empty("JMAP_SESSION_URL").unwrap_or_else(|| DEFAULT_JMAP_SESSION_URL.to_string());
         let rxnorm_base_url =
             env_non_empty("RXNORM_BASE_URL").unwrap_or_else(|| DEFAULT_RXNORM_BASE_URL.to_string());
+        let dailymed_base_url = env_non_empty("DAILYMED_BASE_URL")
+            .unwrap_or_else(|| DEFAULT_DAILYMED_BASE_URL.to_string());
 
         Self {
             listen_addr,
@@ -191,6 +200,7 @@ impl RelayConfig {
             mailbox_jmap_token,
             jmap_session_url,
             rxnorm_base_url,
+            dailymed_base_url,
             mailbox_poll_interval: DEFAULT_MAILBOX_POLL_INTERVAL,
             sse_keepalive_interval: DEFAULT_SSE_KEEPALIVE_INTERVAL,
         }
@@ -248,6 +258,7 @@ pub struct AppState {
     pub hub: Arc<EventHub>,
     pub config: Arc<RelayConfig>,
     pub http: reqwest::Client,
+    pub image_http: reqwest::Client,
 }
 
 impl AppState {
@@ -256,11 +267,13 @@ impl AppState {
             .timeout(Duration::from_secs(15))
             .build()
             .map_err(|e| RelayError::Http(format!("Failed to build HTTP client: {e}")))?;
+        let image_http = rxnorm::build_image_http_client(&config.dailymed_base_url)?;
         Ok(Self {
             db,
             hub: Arc::new(EventHub::new()),
             config: Arc::new(config),
             http,
+            image_http,
         })
     }
 }

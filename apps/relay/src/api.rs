@@ -2,10 +2,9 @@
 
 use std::collections::{HashSet, VecDeque};
 use std::convert::Infallible;
-use std::time::Duration;
 
 use axum::body::Bytes;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::{get, post, put};
@@ -25,12 +24,11 @@ use crate::auth::{
     AuthVerifyResponse, authenticate_bearer, start_challenge, verify_challenge,
 };
 use crate::db::SessionRecord;
+use crate::rxnorm;
 use crate::{AppState, RelayError, now_ms};
 
 const DEFAULT_EVENTS_LIMIT: usize = 500;
 const MAX_EVENTS_LIMIT: usize = 2000;
-const RXNORM_TIMEOUT: Duration = Duration::from_secs(5);
-const MAX_RXNORM_RESULTS: usize = 10;
 
 pub fn router(state: AppState) -> Router {
     Router::new()
@@ -42,14 +40,16 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/events", post(push_events).get(pull_events))
         .route("/v1/stream", get(stream_events))
         .route("/v1/mailbox/config", put(put_mailbox_config))
-        .route("/v1/rxnorm/search", get(rxnorm_search))
-        .route("/v1/rxnorm/rxcui/{rxcui}", get(rxnorm_by_rxcui))
+        .route("/v1/rxnorm/search", get(rxnorm::rxnorm_search))
+        .route("/v1/rxnorm/rxcui/{rxcui}", get(rxnorm::rxnorm_by_rxcui))
+        .route("/v1/rxnorm/ndc", get(rxnorm::rxnorm_ndc))
+        .route("/v1/rxnorm/image", get(rxnorm::rxnorm_image))
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }
 
-async fn authenticate_request(
+pub(crate) async fn authenticate_request(
     state: &AppState,
     headers: &HeaderMap,
 ) -> Result<SessionRecord, RelayError> {
@@ -381,148 +381,4 @@ async fn put_mailbox_config(
     .map_err(|e| RelayError::Internal(format!("Mailbox config task failed: {e}")))??;
 
     Ok(Json(json!({ "ok": true })))
-}
-
-#[derive(Debug, Deserialize)]
-struct RxNormSearchQuery {
-    #[serde(default)]
-    q: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-struct RxNormItem {
-    rxcui: String,
-    name: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RxNormSearchApiResponse {
-    approximate_group: Option<RxNormApproximateGroup>,
-}
-
-#[derive(Debug, Deserialize)]
-struct RxNormApproximateGroup {
-    candidate: Option<Vec<RxNormCandidate>>,
-}
-
-#[derive(Debug, Deserialize)]
-struct RxNormCandidate {
-    rxcui: Option<String>,
-    name: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct RxNormPropertiesApiResponse {
-    properties: Option<RxNormProperties>,
-}
-
-#[derive(Debug, Deserialize)]
-struct RxNormProperties {
-    #[serde(default)]
-    rxcui: Option<String>,
-    #[serde(default)]
-    name: Option<String>,
-}
-
-async fn rxnorm_search(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Query(query): Query<RxNormSearchQuery>,
-) -> Result<Json<Value>, RelayError> {
-    let _session = authenticate_request(&state, &headers).await?;
-    let q = query.q.as_deref().map(str::trim).unwrap_or("");
-    if q.is_empty() {
-        return Ok(Json(json!({ "results": [] })));
-    }
-
-    let base = state.config.rxnorm_base_url.trim_end_matches('/');
-    let url = format!("{base}/approximateTerm.json");
-    let max_entries = MAX_RXNORM_RESULTS.to_string();
-
-    let results = match state
-        .http
-        .get(&url)
-        .query(&[("term", q), ("maxEntries", max_entries.as_str())])
-        .timeout(RXNORM_TIMEOUT)
-        .send()
-        .await
-    {
-        Ok(resp) if resp.status().is_success() => {
-            match resp.json::<RxNormSearchApiResponse>().await {
-                Ok(parsed) => parsed
-                    .approximate_group
-                    .and_then(|g| g.candidate)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter_map(|c| {
-                        let rxcui = c.rxcui?.trim().to_string();
-                        let name = c.name?.trim().to_string();
-                        if rxcui.is_empty() || name.is_empty() {
-                            None
-                        } else {
-                            Some(RxNormItem { rxcui, name })
-                        }
-                    })
-                    .take(MAX_RXNORM_RESULTS)
-                    .collect(),
-                Err(_) => Vec::new(),
-            }
-        }
-        _ => Vec::new(),
-    };
-
-    Ok(Json(json!({ "results": results })))
-}
-
-async fn rxnorm_by_rxcui(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(rxcui): Path<String>,
-) -> Result<Json<Value>, RelayError> {
-    let _session = authenticate_request(&state, &headers).await?;
-    let trimmed = rxcui.trim();
-    if trimmed.is_empty() || trimmed == "." || trimmed == ".." || trimmed.contains('/') {
-        return Ok(Json(json!({ "result": null })));
-    }
-
-    let encoded = percent_encode_segment(trimmed);
-    let base = state.config.rxnorm_base_url.trim_end_matches('/');
-    let url = format!("{base}/rxcui/{encoded}/properties.json");
-
-    let result: Option<RxNormItem> = match state.http.get(&url).timeout(RXNORM_TIMEOUT).send().await {
-        Ok(resp) if resp.status().is_success() => {
-            match resp.json::<RxNormPropertiesApiResponse>().await {
-                Ok(parsed) => parsed.properties.and_then(|props| {
-                    let name = props.name?.trim().to_string();
-                    if name.is_empty() {
-                        return None;
-                    }
-                    let id = props
-                        .rxcui
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or_else(|| trimmed.to_string());
-                    Some(RxNormItem { rxcui: id, name })
-                }),
-                Err(_) => None,
-            }
-        }
-        _ => None,
-    };
-
-    Ok(Json(json!({ "result": result })))
-}
-
-fn percent_encode_segment(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for byte in input.as_bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-            out.push(*byte as char);
-        } else {
-            out.push('%');
-            out.push_str(&format!("{byte:02X}"));
-        }
-    }
-    out
 }

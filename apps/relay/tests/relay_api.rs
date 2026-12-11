@@ -1316,3 +1316,732 @@ async fn events_rejects_malformed_wire_event_fields() {
         .unwrap();
     assert_eq!(resp.status(), 400);
 }
+
+#[tokio::test]
+async fn rxnorm_ndc_resolves_deduplicates_returns_all_candidates_and_validates() {
+    use std::collections::HashMap;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let rxnorm_base = format!("http://{addr}/REST");
+
+    let app = Router::new()
+        .route(
+            "/REST/ndcproperties.json",
+            get(|axum::extract::Query(params): axum::extract::Query<HashMap<String, String>>| async move {
+                match params.get("id").map(String::as_str) {
+                    Some("00093104001") => axum::Json(json!({
+                        "ndcPropertyList": {
+                            "ndcProperty": [
+                                {
+                                    "ndcItem": "00093104001",
+                                    "ndc10": "0093-1040-01",
+                                    "rxcui": "314076"
+                                }
+                            ]
+                        }
+                    })),
+                    Some("0069-0400-01") => axum::Json(json!({
+                        "ndcPropertyList": {
+                            "ndcProperty": [
+                                {
+                                    "ndcItem": "00069040001",
+                                    "ndc10": "0069-0400-01",
+                                    "rxcui": "314076"
+                                },
+                                {
+                                    "ndcItem": "00069040001",
+                                    "ndc10": "0069-0400-01",
+                                    "rxcui": "1668240",
+                                    "propertyConceptList": {
+                                        "propertyConcept": [
+                                            { "propName": "STRENGTH", "propValue": "5 MG" },
+                                            { "propName": "DOSAGE_FORM", "propValue": "Oral Capsule" }
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    })),
+                    _ => axum::Json(json!({})),
+                }
+            }),
+        )
+        .route(
+            "/REST/rxcui.json",
+            get(|axum::extract::Query(params): axum::extract::Query<HashMap<String, String>>| async move {
+                if params.get("idtype").map(String::as_str) == Some("NDC")
+                    && params.get("id").map(String::as_str) == Some("00069040099")
+                {
+                    axum::Json(json!({
+                        "idGroup": {
+                            "rxnormId": ["861007"]
+                        }
+                    }))
+                } else {
+                    axum::Json(json!({ "idGroup": {} }))
+                }
+            }),
+        )
+        .route(
+            "/REST/rxcui/{rxcui}/properties.json",
+            get(|axum::extract::Path(id): axum::extract::Path<String>| async move {
+                match id.as_str() {
+                    "314076" => axum::Json(json!({
+                        "properties": {
+                            "rxcui": "314076",
+                            "name": "lisinopril 10 MG Oral Tablet"
+                        }
+                    })),
+                    "1668240" => axum::Json(json!({
+                        "properties": {
+                            "rxcui": "1668240",
+                            "name": "amlodipine 5 MG Oral Capsule"
+                        }
+                    })),
+                    "861007" => axum::Json(json!({
+                        "properties": {
+                            "rxcui": "861007",
+                            "name": "metformin hydrochloride 500 MG Oral Tablet"
+                        }
+                    })),
+                    _ => axum::Json(json!({})),
+                }
+            }),
+        )
+        .route(
+            "/REST/rxcui/{rxcui}/allProperties.json",
+            get(|axum::extract::Path(id): axum::extract::Path<String>| async move {
+                if id == "314076" {
+                    axum::Json(json!({
+                        "propConceptGroup": {
+                            "propConcept": [
+                                { "propName": "RXN_AVAILABLE_STRENGTH", "propValue": "10 MG" }
+                            ]
+                        }
+                    }))
+                } else {
+                    axum::Json(json!({}))
+                }
+            }),
+        )
+        .route(
+            "/REST/rxcui/{rxcui}/related.json",
+            get(|axum::extract::Path(id): axum::extract::Path<String>| async move {
+                if id == "314076" {
+                    axum::Json(json!({
+                        "relatedGroup": {
+                            "conceptGroup": [{
+                                "tty": "DF",
+                                "conceptProperties": [{ "name": "Oral Tablet" }]
+                            }]
+                        }
+                    }))
+                } else {
+                    axum::Json(json!({}))
+                }
+            }),
+        );
+
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let srv = spawn_relay(RelayConfig {
+        dev_echo_code: true,
+        rxnorm_base_url: rxnorm_base,
+        ..RelayConfig::default()
+    })
+    .await;
+    let session = login_device(&srv, "ndc@example.com", None).await;
+    let token = session["token"].as_str().unwrap();
+
+    // Unauthenticated request -> 401
+    let unauth = srv
+        .client
+        .get(format!("{}/v1/rxnorm/ndc?ndc=00093104001", srv.base_url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unauth.status(), 401);
+
+    // Invalid inputs -> 400
+    for bad_query in [
+        "",
+        "?ndc=",
+        "?ndc=abc1234567",
+        "?ndc=123456789",
+        "?ndc=0069-0400",
+        "?ndc=00093104001,",
+        "?ndc=00093104001,00093104002,00093104003,00093104004",
+    ] {
+        let resp = srv
+            .client
+            .get(format!("{}/v1/rxnorm/ndc{bad_query}", srv.base_url))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            400,
+            "expected 400 for query '{bad_query}', got {}",
+            resp.status()
+        );
+    }
+
+    // Single 11-digit NDC resolves name + strength + dosageForm
+    let single: Value = srv
+        .client
+        .get(format!("{}/v1/rxnorm/ndc?ndc=00093104001", srv.base_url))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        single,
+        json!({
+            "results": [{
+                "rxcui": "314076",
+                "name": "lisinopril 10 MG Oral Tablet",
+                "ndc": "00093104001",
+                "strength": "10 MG",
+                "dosageForm": "Oral Tablet"
+            }]
+        })
+    );
+
+    // Comma-separated list (3 candidates) returns ALL distinct matches, deduplicates rxcui 314076,
+    // reads propertyConceptList metadata for 1668240, and falls back to rxcui.json for 861007.
+    let multi: Value = srv
+        .client
+        .get(format!(
+            "{}/v1/rxnorm/ndc?ndc=00093104001,0069-0400-01,00069040099",
+            srv.base_url
+        ))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        multi,
+        json!({
+            "results": [
+                {
+                    "rxcui": "314076",
+                    "name": "lisinopril 10 MG Oral Tablet",
+                    "ndc": "00093104001",
+                    "strength": "10 MG",
+                    "dosageForm": "Oral Tablet"
+                },
+                {
+                    "rxcui": "1668240",
+                    "name": "amlodipine 5 MG Oral Capsule",
+                    "ndc": "00069040001",
+                    "strength": "5 MG",
+                    "dosageForm": "Oral Capsule"
+                },
+                {
+                    "rxcui": "861007",
+                    "name": "metformin hydrochloride 500 MG Oral Tablet",
+                    "ndc": "00069040099"
+                }
+            ]
+        })
+    );
+
+    // Unknown valid NDC -> empty results
+    let missing: Value = srv
+        .client
+        .get(format!("{}/v1/rxnorm/ndc?ndc=99999999999", srv.base_url))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(missing, json!({ "results": [] }));
+
+    // Upstream down -> graceful empty results
+    let srv_down = spawn_relay(RelayConfig {
+        dev_echo_code: true,
+        rxnorm_base_url: "http://127.0.0.1:1/REST".to_string(),
+        ..RelayConfig::default()
+    })
+    .await;
+    let down_session = login_device(&srv_down, "ndc-down@example.com", None).await;
+    let down_tok = down_session["token"].as_str().unwrap();
+
+    let down_resp: Value = srv_down
+        .client
+        .get(format!("{}/v1/rxnorm/ndc?ndc=00093104001", srv_down.base_url))
+        .bearer_auth(down_tok)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(down_resp, json!({ "results": [] }));
+}
+
+#[tokio::test]
+async fn rxnorm_image_fetches_official_label_enforces_mime_size_ssrf_and_returns_404() {
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use axum::body::Body;
+    use axum::http::{HeaderValue, StatusCode, header};
+    use axum::response::IntoResponse;
+    use futures_util::stream;
+
+    // Separate loopback server acting as a forbidden cross-origin SSRF target
+    let evil_hits = Arc::new(AtomicUsize::new(0));
+    let evil_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let evil_addr = evil_listener.local_addr().unwrap();
+    let evil_url = format!("http://{evil_addr}/secret.jpg");
+    let evil_app = Router::new().route(
+        "/secret.jpg",
+        get({
+            let evil_hits = evil_hits.clone();
+            move || {
+                let evil_hits = evil_hits.clone();
+                async move {
+                    evil_hits.fetch_add(1, Ordering::SeqCst);
+                    (
+                        StatusCode::OK,
+                        [(header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg"))],
+                        vec![0xFFu8, 0xD8, 0xFF, 0xE0, 0x00, 0x10],
+                    )
+                }
+            }
+        }),
+    );
+    tokio::spawn(async move {
+        axum::serve(evil_listener, evil_app).await.unwrap();
+    });
+
+    // Mock DailyMed server
+    let dm_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dm_addr = dm_listener.local_addr().unwrap();
+    let dm_origin = format!("http://{dm_addr}");
+    let dm_base = format!("{dm_origin}/dailymed/services/v2");
+
+    let jpeg_bytes = vec![0xFFu8, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F'];
+    let png_bytes = vec![0x89u8, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00];
+    let webp_bytes = b"RIFF\x10\x00\x00\x00WEBPVP8 \x04\x00\x00\x00".to_vec();
+
+    let dm_app = Router::new()
+        .route(
+            "/dailymed/services/v2/spls.json",
+            get(|axum::extract::Query(params): axum::extract::Query<HashMap<String, String>>| async move {
+                match params.get("rxcui").map(String::as_str) {
+                    Some("314076") => axum::Json(json!({
+                        "data": [{ "setid": "set-jpeg" }]
+                    })),
+                    Some("1668240") => axum::Json(json!({
+                        "data": [
+                            { "setid": "set-nonimage" },
+                            { "setid": "set-png" }
+                        ]
+                    })),
+                    Some("861007") => axum::Json(json!({
+                        "data": [{ "setid": "set-webp" }]
+                    })),
+                    Some("404001") => axum::Json(json!({ "data": [] })),
+                    Some("404002") => axum::Json(json!({
+                        "data": [{ "setid": "set-nonimage" }]
+                    })),
+                    Some("502001") => axum::Json(json!({
+                        "data": [{ "setid": "set-oversize-len" }]
+                    })),
+                    Some("502002") => axum::Json(json!({
+                        "data": [{ "setid": "set-oversize-stream" }]
+                    })),
+                    Some("502003") => axum::Json(json!({
+                        "data": [{ "setid": "set-bad-mime" }]
+                    })),
+                    Some("502004") => axum::Json(json!({
+                        "data": [{ "setid": "set-bad-magic" }]
+                    })),
+                    Some("502005") => axum::Json(json!({
+                        "data": [{ "setid": "set-ssrf-direct" }]
+                    })),
+                    Some("502006") => axum::Json(json!({
+                        "data": [{ "setid": "set-ssrf-redirect" }]
+                    })),
+                    _ => axum::Json(json!({ "data": [] })),
+                }
+            }),
+        )
+        .route(
+            "/dailymed/services/v2/spls/{setid}/media.json",
+            get({
+                let dm_origin = dm_origin.clone();
+                let evil_url = evil_url.clone();
+                move |axum::extract::Path(setid): axum::extract::Path<String>| {
+                    let dm_origin = dm_origin.clone();
+                    let evil_url = evil_url.clone();
+                    async move {
+                        match setid.as_str() {
+                            "set-jpeg" => axum::Json(json!({
+                                "data": {
+                                    "media": [{
+                                        "mime_type": "image/jpeg",
+                                        "name": "box.jpg",
+                                        "url": format!("{dm_origin}/dailymed/image.cfm?name=box.jpg")
+                                    }]
+                                }
+                            })),
+                            "set-nonimage" => axum::Json(json!({
+                                "data": {
+                                    "media": [
+                                        {
+                                            "mime_type": "application/xml",
+                                            "name": "label.xml",
+                                            "url": format!("{dm_origin}/dailymed/image.cfm?name=label.xml")
+                                        },
+                                        {
+                                            "mime_type": "image/svg+xml",
+                                            "name": "diagram.svg",
+                                            "url": format!("{dm_origin}/dailymed/image.cfm?name=diagram.svg")
+                                        }
+                                    ]
+                                }
+                            })),
+                            "set-png" => axum::Json(json!({
+                                "data": {
+                                    "media": [{
+                                        "mime_type": "image/png",
+                                        "name": "box.png",
+                                        "url": format!("{dm_origin}/dailymed/image.cfm?name=box.png")
+                                    }]
+                                }
+                            })),
+                            "set-webp" => axum::Json(json!({
+                                "data": {
+                                    "media": [{
+                                        "mime_type": "image/webp",
+                                        "name": "box.webp",
+                                        "url": format!("{dm_origin}/dailymed/image.cfm?name=box.webp")
+                                    }]
+                                }
+                            })),
+                            "set-oversize-len" => axum::Json(json!({
+                                "data": {
+                                    "media": [{
+                                        "mime_type": "image/jpeg",
+                                        "url": format!("{dm_origin}/dailymed/image.cfm?name=oversize-len")
+                                    }]
+                                }
+                            })),
+                            "set-oversize-stream" => axum::Json(json!({
+                                "data": {
+                                    "media": [{
+                                        "mime_type": "image/jpeg",
+                                        "url": format!("{dm_origin}/dailymed/image.cfm?name=oversize-stream")
+                                    }]
+                                }
+                            })),
+                            "set-bad-mime" => axum::Json(json!({
+                                "data": {
+                                    "media": [{
+                                        "mime_type": "image/jpeg",
+                                        "url": format!("{dm_origin}/dailymed/image.cfm?name=bad-mime")
+                                    }]
+                                }
+                            })),
+                            "set-bad-magic" => axum::Json(json!({
+                                "data": {
+                                    "media": [{
+                                        "mime_type": "image/jpeg",
+                                        "url": format!("{dm_origin}/dailymed/image.cfm?name=bad-magic")
+                                    }]
+                                }
+                            })),
+                            "set-ssrf-direct" => axum::Json(json!({
+                                "data": {
+                                    "media": [{
+                                        "mime_type": "image/jpeg",
+                                        "url": evil_url
+                                    }]
+                                }
+                            })),
+                            "set-ssrf-redirect" => axum::Json(json!({
+                                "data": {
+                                    "media": [{
+                                        "mime_type": "image/jpeg",
+                                        "url": format!("{dm_origin}/dailymed/redirect-evil")
+                                    }]
+                                }
+                            })),
+                            _ => axum::Json(json!({ "data": { "media": [] } })),
+                        }
+                    }
+                }
+            }),
+        )
+        .route(
+            "/dailymed/image.cfm",
+            get({
+                let jpeg_bytes = jpeg_bytes.clone();
+                let png_bytes = png_bytes.clone();
+                let webp_bytes = webp_bytes.clone();
+                move |axum::extract::Query(params): axum::extract::Query<HashMap<String, String>>| {
+                    let jpeg_bytes = jpeg_bytes.clone();
+                    let png_bytes = png_bytes.clone();
+                    let webp_bytes = webp_bytes.clone();
+                    async move {
+                        match params.get("name").map(String::as_str) {
+                            Some("box.jpg") => (
+                                StatusCode::OK,
+                                [(header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg"))],
+                                jpeg_bytes,
+                            )
+                                .into_response(),
+                            Some("box.png") => (
+                                StatusCode::OK,
+                                [(header::CONTENT_TYPE, HeaderValue::from_static("image/png"))],
+                                png_bytes,
+                            )
+                                .into_response(),
+                            Some("box.webp") => (
+                                StatusCode::OK,
+                                [(header::CONTENT_TYPE, HeaderValue::from_static("image/webp"))],
+                                webp_bytes,
+                            )
+                                .into_response(),
+                            Some("oversize-len") => {
+                                let mut big = vec![0u8; taskrx_relay::rxnorm::MAX_IMAGE_BYTES + 1];
+                                big[0] = 0xFF;
+                                big[1] = 0xD8;
+                                big[2] = 0xFF;
+                                (
+                                    StatusCode::OK,
+                                    [(header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg"))],
+                                    big,
+                                )
+                                    .into_response()
+                            }
+                            Some("oversize-stream") => {
+                                // Chunked response with no Content-Length exceeding 5 MiB
+                                let chunks = (0..6).map(|idx| {
+                                    let mut c = vec![0xAAu8; 1024 * 1024];
+                                    if idx == 0 {
+                                        c[0] = 0xFF;
+                                        c[1] = 0xD8;
+                                        c[2] = 0xFF;
+                                    }
+                                    Ok::<_, std::io::Error>(axum::body::Bytes::from(c))
+                                });
+                                let body = Body::from_stream(stream::iter(chunks));
+                                axum::http::Response::builder()
+                                    .status(StatusCode::OK)
+                                    .header(header::CONTENT_TYPE, "image/jpeg")
+                                    .body(body)
+                                    .unwrap()
+                            }
+                            Some("bad-mime") => (
+                                StatusCode::OK,
+                                [(header::CONTENT_TYPE, HeaderValue::from_static("text/html"))],
+                                b"<html>not an image</html>".to_vec(),
+                            )
+                                .into_response(),
+                            Some("bad-magic") => (
+                                StatusCode::OK,
+                                [(header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg"))],
+                                b"<html>fake jpeg</html>".to_vec(),
+                            )
+                                .into_response(),
+                            _ => StatusCode::NOT_FOUND.into_response(),
+                        }
+                    }
+                }
+            }),
+        )
+        .route(
+            "/dailymed/redirect-evil",
+            get({
+                let evil_url = evil_url.clone();
+                move || {
+                    let evil_url = evil_url.clone();
+                    async move {
+                        axum::http::Response::builder()
+                            .status(StatusCode::FOUND)
+                            .header(header::LOCATION, evil_url)
+                            .body(Body::empty())
+                            .unwrap()
+                    }
+                }
+            }),
+        );
+
+    tokio::spawn(async move {
+        axum::serve(dm_listener, dm_app).await.unwrap();
+    });
+
+    let srv = spawn_relay(RelayConfig {
+        dev_echo_code: true,
+        dailymed_base_url: dm_base,
+        ..RelayConfig::default()
+    })
+    .await;
+    let session = login_device(&srv, "img@example.com", None).await;
+    let token = session["token"].as_str().unwrap();
+
+    // Unauthenticated -> 401
+    let unauth = srv
+        .client
+        .get(format!("{}/v1/rxnorm/image?rxcui=314076", srv.base_url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unauth.status(), 401);
+
+    // Strict ASCII-digits-only validation -> 400
+    for bad in [
+        "",
+        "?rxcui=",
+        "?rxcui=abc",
+        "?rxcui=314076/../../etc/passwd",
+        "?rxcui=..%2F314076",
+        "?rxcui=314076%20",
+        "?rxcui=123456789012345678901",
+    ] {
+        let resp = srv
+            .client
+            .get(format!("{}/v1/rxnorm/image{bad}", srv.base_url))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            400,
+            "expected 400 for image query '{bad}', got {}",
+            resp.status()
+        );
+    }
+
+    // Happy path JPEG
+    let jpg_resp = srv
+        .client
+        .get(format!("{}/v1/rxnorm/image?rxcui=314076", srv.base_url))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(jpg_resp.status(), 200);
+    assert_eq!(
+        jpg_resp.headers().get(reqwest::header::CONTENT_TYPE).unwrap(),
+        "image/jpeg"
+    );
+    assert_eq!(
+        jpg_resp.headers().get(reqwest::header::CACHE_CONTROL).unwrap(),
+        "private, max-age=604800"
+    );
+    assert_eq!(
+        jpg_resp
+            .headers()
+            .get(reqwest::header::X_CONTENT_TYPE_OPTIONS)
+            .unwrap(),
+        "nosniff"
+    );
+    assert_eq!(jpg_resp.bytes().await.unwrap().as_ref(), jpeg_bytes.as_slice());
+
+    // Falls through from non-image SPL to second SPL returning PNG
+    let png_resp = srv
+        .client
+        .get(format!("{}/v1/rxnorm/image?rxcui=1668240", srv.base_url))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(png_resp.status(), 200);
+    assert_eq!(
+        png_resp.headers().get(reqwest::header::CONTENT_TYPE).unwrap(),
+        "image/png"
+    );
+    assert_eq!(png_resp.bytes().await.unwrap().as_ref(), png_bytes.as_slice());
+
+    // Happy path WebP
+    let webp_resp = srv
+        .client
+        .get(format!("{}/v1/rxnorm/image?rxcui=861007", srv.base_url))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(webp_resp.status(), 200);
+    assert_eq!(
+        webp_resp.headers().get(reqwest::header::CONTENT_TYPE).unwrap(),
+        "image/webp"
+    );
+    assert_eq!(webp_resp.bytes().await.unwrap().as_ref(), webp_bytes.as_slice());
+
+    // Clean 404 when no SPLs or only non-image media exist
+    for missing_rxcui in ["404001", "404002"] {
+        let resp = srv
+            .client
+            .get(format!(
+                "{}/v1/rxnorm/image?rxcui={missing_rxcui}",
+                srv.base_url
+            ))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 404);
+        let body: Value = resp.json().await.unwrap();
+        assert!(body["error"].as_str().is_some());
+    }
+
+    // Oversize (Content-Length & streamed), bad MIME, bad magic, SSRF direct & redirect -> 502
+    for bad_upstream_rxcui in ["502001", "502002", "502003", "502004", "502005", "502006"] {
+        let resp = srv
+            .client
+            .get(format!(
+                "{}/v1/rxnorm/image?rxcui={bad_upstream_rxcui}",
+                srv.base_url
+            ))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            502,
+            "expected 502 for rxcui {bad_upstream_rxcui}, got {}",
+            resp.status()
+        );
+    }
+
+    // Verify SSRF target was NEVER contacted directly or via redirect
+    assert_eq!(evil_hits.load(Ordering::SeqCst), 0);
+
+    // Upstream DailyMed unreachable -> 502
+    let srv_down = spawn_relay(RelayConfig {
+        dev_echo_code: true,
+        dailymed_base_url: "http://127.0.0.1:1/dailymed/services/v2".to_string(),
+        ..RelayConfig::default()
+    })
+    .await;
+    let down_session = login_device(&srv_down, "img-down@example.com", None).await;
+    let down_tok = down_session["token"].as_str().unwrap();
+
+    let down_resp = srv_down
+        .client
+        .get(format!("{}/v1/rxnorm/image?rxcui=314076", srv_down.base_url))
+        .bearer_auth(down_tok)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(down_resp.status(), 502);
+}
