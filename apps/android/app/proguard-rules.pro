@@ -12,3 +12,12 @@
 
 # JNA's classes.jar refers to java.awt (Window, Component and so on), which does not exist on Android.
 -dontwarn java.awt.**
+
+# ML Kit's bundled firebase-components:16.1.0 consumer rule keeps ComponentRegistrar class names
+# without keeping their no-arg constructors. Under AGP 9 / R8 full mode, R8 strips <init>() from
+# BarcodeRegistrar, VisionCommonRegistrar, and CommonComponentRegistrar, so MlKitInitProvider's
+# reflective discovery skips them and BarcodeScanning.getClient() crashes at runtime.
+-keep class * implements com.google.firebase.components.ComponentRegistrar {
+    public <init>();
+    public java.util.List getComponents();
+}

@@ -481,58 +481,91 @@ private fun CameraBarcodePreview(
 
     DisposableEffect(lifecycleOwner, previewView) {
         val executor = Executors.newSingleThreadExecutor()
-        val scanner = BarcodeScanning.getClient()
-        val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
+        var disposed = false
         var boundProvider: ProcessCameraProvider? = null
-
-        val listener =
-            Runnable {
-                runCatching {
-                    val provider = cameraProviderFuture.get()
-                    boundProvider = provider
-                    val preview =
-                        Preview.Builder().build().also {
-                            it.surfaceProvider = previewView.surfaceProvider
-                        }
-                    val analysis =
-                        ImageAnalysis.Builder()
-                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                            .build()
-                    analysis.setAnalyzer(executor) { imageProxy ->
-                        val mediaImage = imageProxy.image
-                        if (mediaImage == null || !latestActive) {
-                            imageProxy.close()
-                            return@setAnalyzer
-                        }
-                        val image = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
-                        scanner
-                            .process(image)
-                            .addOnSuccessListener { barcodes ->
-                                val value =
-                                    barcodes.firstNotNullOfOrNull { barcode ->
-                                        barcode.rawValue?.trim()?.takeIf { it.isNotEmpty() }
-                                    }
-                                if (value != null) {
-                                    latestOnBarcode(value)
-                                }
-                            }
-                            .addOnCompleteListener {
-                                imageProxy.close()
-                            }
-                    }
-                    provider.unbindAll()
-                    provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
-                    bindError = null
-                }.onFailure { err ->
+        val scanner =
+            runCatching { BarcodeScanning.getClient() }
+                .onFailure { err ->
                     bindError = err.message ?: context.getString(R.string.scan_camera_error_fallback)
                 }
+                .getOrNull()
+        val cameraProviderFuture =
+            if (scanner != null) {
+                runCatching { ProcessCameraProvider.getInstance(context) }
+                    .onFailure { err ->
+                        bindError = err.message ?: context.getString(R.string.scan_camera_error_fallback)
+                    }
+                    .getOrNull()
+            } else {
+                null
             }
 
-        cameraProviderFuture.addListener(listener, ContextCompat.getMainExecutor(context))
+        if (scanner != null && cameraProviderFuture != null) {
+            val listener =
+                Runnable {
+                    if (disposed) return@Runnable
+                    runCatching {
+                        val provider = cameraProviderFuture.get()
+                        if (disposed) return@runCatching
+                        boundProvider = provider
+                        val preview =
+                            Preview.Builder().build().also {
+                                it.surfaceProvider = previewView.surfaceProvider
+                            }
+                        val analysis =
+                            ImageAnalysis.Builder()
+                                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                                .build()
+                        analysis.setAnalyzer(executor) { imageProxy ->
+                            val mediaImage = imageProxy.image
+                            if (disposed || mediaImage == null || !latestActive) {
+                                imageProxy.close()
+                                return@setAnalyzer
+                            }
+                            try {
+                                val image = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
+                                scanner
+                                    .process(image)
+                                    .addOnSuccessListener { barcodes ->
+                                        if (disposed) return@addOnSuccessListener
+                                        val value =
+                                            barcodes.firstNotNullOfOrNull { barcode ->
+                                                barcode.rawValue?.trim()?.takeIf { it.isNotEmpty() }
+                                            }
+                                        if (value != null) {
+                                            latestOnBarcode(value)
+                                        }
+                                    }
+                                    .addOnCompleteListener {
+                                        imageProxy.close()
+                                    }
+                            } catch (_: Throwable) {
+                                imageProxy.close()
+                            }
+                        }
+                        val selector =
+                            when {
+                                provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) -> CameraSelector.DEFAULT_BACK_CAMERA
+                                provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) -> CameraSelector.DEFAULT_FRONT_CAMERA
+                                else -> CameraSelector.DEFAULT_BACK_CAMERA
+                            }
+                        provider.unbindAll()
+                        provider.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
+                        bindError = null
+                    }.onFailure { err ->
+                        if (!disposed) {
+                            bindError = err.message ?: context.getString(R.string.scan_camera_error_fallback)
+                        }
+                    }
+                }
+
+            cameraProviderFuture.addListener(listener, ContextCompat.getMainExecutor(context))
+        }
 
         onDispose {
+            disposed = true
             runCatching { boundProvider?.unbindAll() }
-            runCatching { scanner.close() }
+            runCatching { scanner?.close() }
             executor.shutdown()
         }
     }

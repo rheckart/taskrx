@@ -8,6 +8,12 @@ for commit discipline (POC tags use `0.x.x`).
 
 ## [Unreleased]
 
+## [0.21.1] — 2026-12-12
+
+### Android Bugfix
+
+- **Fix barcode scanner crash in release builds:** Kept no-arg constructors and `getComponents()` on ML Kit `ComponentRegistrar` implementations (`BarcodeRegistrar`, `VisionCommonRegistrar`, `CommonComponentRegistrar`) in `proguard-rules.pro` (working around `firebase-components:16.1.0` under AGP 9 / R8 full mode), and hardened `CameraBarcodePreview` against synchronous scanner/camera init errors, analyzer exceptions, and late-dispose races.
+
 ## [0.21.0] — 2026-12-12
 
 ### Repeat-Until-Answered Nag & Quality-of-Life Intake Polish
