@@ -8,6 +8,17 @@ for commit discipline (POC tags use `0.x.x`).
 
 ## [Unreleased]
 
+## [0.21.0] — 2026-12-12
+
+### Repeat-Until-Answered Nag & Quality-of-Life Intake Polish
+
+- **Repeat-until-answered nag (Medication tier):** Added pure `nag_plan` / `with_horizon_nags` in `packages/core` and `:core` (+5, +15, +30 min strictly inside the 2h grace period, never shrinking the 64-dose Medication Horizon, never mutating status). Wired Android `NotificationScheduler`, `AlarmReceiver`, and `NotificationPoster` to replace the base dose shade notification in place (no stacking, no batch double-counting), suppress locally/remotely answered occurrences, cancel remaining nags on Take/Skip/Snooze, and expose a Settings toggle.
+- **Barcode / NDC scan:** Added pure 10/11-digit, UPC-A, EAN-13, GTIN-14, and GS1 DataMatrix NDC normalization with GS1 Mod-10 check-digit validation in `packages/core`, authenticated `GET /v1/rxnorm/ndc` RxNav lookup in `apps/relay`, and Android CameraX + ML Kit scanner (`meds/scan`) with manual NDC fallback and explicit multi-candidate picker.
+- **E2EE synced templates:** Added `TemplateUpserted` / `TemplateDeleted` events in `packages/core` (`DomainEvent::Unknown` forward-compat and ADR 0001 Task sanitization preserved), with `Save as template` and `From template` workflows across Android and the Qt6 Desktop Companion.
+- **Manufacturer pill label images:** Added authenticated `GET /v1/rxnorm/image?rxcui=...` DailyMed SPL media proxy in `apps/relay` (SSRF/MIME/5 MiB guarded) and `rxcui`-keyed local disk cache displayed on Android Edit Medication and Answer screens.
+- **Appointments & local contacts:** Added `APPOINTMENT_TAG = "appointment"` / `is_appointment` (preserving ADR 0001's two-Kind model), Android Appointments & Doctors screen with local-only contacts and `tel:`/`geo:` actions, and Desktop Appointments filter & preset.
+- **Voice intake, theme override & Android i18n:** Added `ACTION_RECOGNIZE_SPEECH` voice intake routing into `ReminderParser`, 3-way Android Theme override (`System` / `Light` / `Dark`), and extraction of 921 Android UI strings into `strings.xml` and `strings_screens.xml` (keeping `core/parser`'s English lexicon intact).
+
 ## [0.20.0] — 2026-12-11
 
 ### Phase 4 — Spacing Rules, `TimezonePolicy`, and Anchored Plans (ADR 0024)
