@@ -4,6 +4,7 @@ import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Intent
+import androidx.core.app.NotificationCompat
 import androidx.test.core.app.ApplicationProvider
 import com.taskrx.core.domain.InstanceStatus
 import com.taskrx.core.domain.ReminderKind
@@ -273,22 +274,51 @@ class NagNotificationTest {
     }
 
     @Test
-    fun `two doses at one moment keep accurate batch count of 2 when nags fire`() {
+    fun `two doses at one moment collapse into one merged card and coalesce nag wave alerts`() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val manager = app.getSystemService(NotificationManager::class.java)
-        val a = NotificationSpec("a-$NINE", Tier.Medication, NINE, "Alpha", "Time to take", "a", NINE)
-        val b = NotificationSpec("b-$NINE", Tier.Medication, NINE, "Beta", "Time to take", "b", NINE)
+        val a = NotificationSpec("a-$NINE", Tier.Medication, NINE, "Alpha", "Time to take (10mg)", "a", NINE)
+        val b = NotificationSpec("b-$NINE", Tier.Medication, NINE, "Beta", "Time to take (20mg)", "b", NINE)
 
-        NotificationPoster.post(app, a)
-        NotificationPoster.post(app, b)
-        NotificationPoster.post(app, nagSpec(a, NINE + 5 * MIN, 1, 3))
-        NotificationPoster.post(app, nagSpec(b, NINE + 5 * MIN, 1, 3))
+        NotificationPoster.post(app, a, now = NINE)
+        NotificationPoster.post(app, b, now = NINE)
 
-        val active = manager.activeNotifications.toList()
-        assertEquals(setOf("a-$NINE", "b-$NINE", "batch-$NINE"), active.map { it.tag }.toSet())
-        val batch = active.single { it.tag == "batch-$NINE" }
-        assertEquals("2 doses due", batch.notification.extras.getString(Notification.EXTRA_TITLE))
+        // Nag 1 wave: first alarm re-alerts once, sibling alarm coalesces silently.
+        NotificationPoster.post(app, nagSpec(a, NINE + 5 * MIN, 1, 3), now = NINE + 5 * MIN)
+        val afterNag1A = manager.activeNotifications.single()
+        assertEquals("batch-$NINE", afterNag1A.tag)
+        assertEquals(NotificationCompat.GROUP_ALERT_ALL, afterNag1A.notification.groupAlertBehavior)
+        assertTrue(afterNag1A.notification.extras.getString(Notification.EXTRA_SUB_TEXT)!!.contains("Reminder 1 of 3"))
+
+        NotificationPoster.post(app, nagSpec(b, NINE + 5 * MIN, 1, 3), now = NINE + 5 * MIN)
+        val afterNag1B = manager.activeNotifications.single()
+        assertEquals("batch-$NINE", afterNag1B.tag)
+        assertEquals(NotificationCompat.GROUP_ALERT_SUMMARY, afterNag1B.notification.groupAlertBehavior)
+        assertEquals("2 doses due", afterNag1B.notification.extras.getString(Notification.EXTRA_TITLE))
         assertEquals(listOf("a", "b"), NotificationPoster.doseReminderIds(app, NINE).sorted())
+
+        // Nag 2 wave: alerts once again, sibling coalesces silently.
+        NotificationPoster.post(app, nagSpec(a, NINE + 15 * MIN, 2, 3), now = NINE + 15 * MIN)
+        val afterNag2A = manager.activeNotifications.single()
+        assertEquals(NotificationCompat.GROUP_ALERT_ALL, afterNag2A.notification.groupAlertBehavior)
+        assertTrue(afterNag2A.notification.extras.getString(Notification.EXTRA_SUB_TEXT)!!.contains("Reminder 2 of 3"))
+
+        NotificationPoster.post(app, nagSpec(b, NINE + 15 * MIN, 2, 3), now = NINE + 15 * MIN)
+        val afterNag2B = manager.activeNotifications.single()
+        assertEquals(NotificationCompat.GROUP_ALERT_SUMMARY, afterNag2B.notification.groupAlertBehavior)
+
+        // Simulating a user swipe of the base/nag card before another nag wave still coalesces cleanly.
+        manager.cancel("batch-$NINE", 0)
+        NotificationPoster.post(app, nagSpec(a, NINE + 30 * MIN, 3, 3), now = NINE + 30 * MIN)
+        val afterSwipeA = manager.activeNotifications.single()
+        assertEquals("a-$NINE", afterSwipeA.tag)
+        assertEquals(NotificationCompat.GROUP_ALERT_ALL, afterSwipeA.notification.groupAlertBehavior)
+
+        NotificationPoster.post(app, nagSpec(b, NINE + 30 * MIN, 3, 3), now = NINE + 30 * MIN)
+        val afterSwipeB = manager.activeNotifications.single()
+        assertEquals("batch-$NINE", afterSwipeB.tag)
+        assertEquals(NotificationCompat.GROUP_ALERT_SUMMARY, afterSwipeB.notification.groupAlertBehavior)
+        assertTrue(afterSwipeB.notification.extras.getString(Notification.EXTRA_SUB_TEXT)!!.contains("Reminder 3 of 3"))
     }
 
     @Test

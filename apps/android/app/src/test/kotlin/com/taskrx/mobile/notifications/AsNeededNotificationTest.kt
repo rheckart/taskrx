@@ -10,6 +10,7 @@ import com.taskrx.core.domain.asNeededTimes
 import com.taskrx.core.domain.onceTimes
 import com.taskrx.core.notifications.NotificationSpec
 import com.taskrx.core.notifications.Tier
+import com.taskrx.mobile.R
 import com.taskrx.mobile.TaskRxApplication
 import com.taskrx.mobile.USER
 import com.taskrx.mobile.data.CreateReminderInput
@@ -81,6 +82,15 @@ class AsNeededNotificationTest {
     }
 
     @Test
+    fun `it uses pill icon and as-needed group`() {
+        NotificationPoster.post(app, ready)
+
+        val card = manager.activeNotifications.single().notification
+        assertEquals(R.drawable.ic_notif_pill, card.smallIcon.resId)
+        assertEquals(NotificationPoster.GROUP_AS_NEEDED, card.group)
+    }
+
+    @Test
     fun `it joins no batch, even with a dose due at the same moment`() {
         val dose = NotificationSpec("a-$READY_AT", Tier.Medication, READY_AT, "Name a", "Time to take", "a", READY_AT)
         val other = dose.copy(id = "b-$READY_AT", reminderId = "b", title = "Name b")
@@ -92,6 +102,7 @@ class AsNeededNotificationTest {
         assertEquals(2, manager.activeNotifications.size)
         assertTrue(manager.activeNotifications.none { it.tag.startsWith("batch-") })
         NotificationPoster.post(app, other)
+        assertEquals(2, manager.activeNotifications.size)
         assertEquals(1, manager.activeNotifications.count { it.tag.startsWith("batch-") })
         assertEquals("2 doses due", manager.activeNotifications.single { it.tag.startsWith("batch-") }.notification.extras.getString("android.title"))
     }

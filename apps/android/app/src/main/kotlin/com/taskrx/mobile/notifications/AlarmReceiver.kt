@@ -59,12 +59,12 @@ class AlarmReceiver : BroadcastReceiver() {
                 if (isNag && safeLocalNagSuppressed(spec, localNagSuppressed)) {
                     Log.i(TAG, "${spec.id}: nag backup suppressed; already answered or snoozed locally")
                 } else {
-                    NotificationPoster.post(context, spec)
+                    NotificationPoster.post(context, spec, now = now())
                 }
             }
         }
         // "You can take another dose" is no Occurrence: nothing on the server can answer it.
-        if (spec.asNeeded) return scope.launch { NotificationPoster.post(context, spec) }
+        if (spec.asNeeded) return scope.launch { NotificationPoster.post(context, spec, now = now()) }
 
         // Here, before anything that can kill the process: the binder call is quick, and from now
         // on a dose that is neither posted nor answered is posted by the backup.
@@ -89,7 +89,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 Log.i(TAG, "${spec.id}: answered or snoozed during fire-time check in $took ms; not posting nag")
             } else {
                 Log.i(TAG, "${spec.id}: fire-time check $outcome in $took ms; posting")
-                NotificationPoster.post(context, spec)
+                NotificationPoster.post(context, spec, now = now())
             }
             // Not in a finally: a post that throws leaves the backup to try again.
             backup.cancel(spec)

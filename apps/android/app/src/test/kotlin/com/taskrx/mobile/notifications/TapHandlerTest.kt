@@ -58,4 +58,34 @@ class TapHandlerTest {
         handler.consume()
         assertNull(handler.route.value)
     }
+
+    @Test
+    fun `a batch slot press routes to the slot screen with profile and optional batchGroup`() {
+        val outcomeDefault =
+            handler.handle(
+                Intent(TapHandler.ACTION_BATCH)
+                    .putExtra(TapHandler.EXTRA_PROFILE_ID, "self")
+                    .putExtra(TapHandler.EXTRA_SCHEDULED_TIME, "1000"),
+            )
+        assertEquals("dose/slot?profileId=self&scheduledTime=1000", handler.route.value)
+        assertEquals(TapOutcome.Open("dose/slot?profileId=self&scheduledTime=1000"), outcomeDefault)
+
+        val outcomeGroup =
+            handler.handle(
+                Intent(TapHandler.ACTION_BATCH)
+                    .putExtra(TapHandler.EXTRA_PROFILE_ID, "mom")
+                    .putExtra(TapHandler.EXTRA_SCHEDULED_TIME, "2000")
+                    .putExtra(TapHandler.EXTRA_BATCH_GROUP, "g1"),
+            )
+        assertEquals("dose/slot?profileId=mom&scheduledTime=2000&batchGroup=g1", handler.route.value)
+        assertEquals(TapOutcome.Open("dose/slot?profileId=mom&scheduledTime=2000&batchGroup=g1"), outcomeGroup)
+    }
+
+    @Test
+    fun `a batch slot press missing scheduledTime is logged and ignored`() {
+        val outcome = handler.handle(Intent(TapHandler.ACTION_BATCH).putExtra(TapHandler.EXTRA_PROFILE_ID, "self"))
+        assertNull(handler.route.value)
+        assertEquals(TapOutcome.NoUsableData, outcome)
+        assertEquals(listOf("[tap] press with no usable dose data"), lines)
+    }
 }

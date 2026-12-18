@@ -129,11 +129,11 @@ class AppContainer(
             onStored = { notice -> noticePings.ping(listOf(notice)) },
         )
 
-    val sweep = MissedSweepRunner(RoomSweepStore(reminders, instances))
+    val notifications = NotificationsModule(context, reminders, instances, clock, profiles = profiles, spacingRules = spacingRules)
+    val sweep = MissedSweepRunner(RoomSweepStore(reminders, instances), onMissed = notifications::dismissMissedMedications)
     val adherence = AdherenceReader(sweep, instances, reminders)
     val catchUp = CatchUpReader(reminders, instances)
     val refills = RefillReader(reminders, newId)
-    val notifications = NotificationsModule(context, reminders, instances, clock, profiles = profiles, spacingRules = spacingRules)
     val noticePings = NoticePings(context, reminders, instances, clock)
     val settings = AppSettings(context)
     val seenApps = SeenApps(context)

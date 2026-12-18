@@ -1,6 +1,5 @@
 package com.taskrx.mobile.harness
 
-import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -9,6 +8,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import com.taskrx.mobile.AppContainer
+import com.taskrx.mobile.notifications.NotificationPoster
 import com.taskrx.mobile.notifications.TapHandler
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
@@ -92,7 +92,7 @@ object DeviceHarness {
             signedInUserId = { container.session.signedInUserId },
             clock = container.clock,
             zone = { ZoneId.systemDefault() },
-            cancelPosted = { context.getSystemService(NotificationManager::class.java).cancelAll() },
+            cancelPosted = { NotificationPoster.cancelAll(context) },
             syncStatus = { container.sync?.badge?.value?.name?.lowercase() ?: "local_only" },
             watchSources = container.watchSources,
             noticeIntake = container.noticeIntake,

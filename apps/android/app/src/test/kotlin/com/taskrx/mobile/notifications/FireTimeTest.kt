@@ -4,6 +4,7 @@ import android.app.AlarmManager
 import android.app.NotificationManager
 import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
+import com.taskrx.core.batch.batchNotificationIdForGroup
 import com.taskrx.core.notifications.NotificationSpec
 import com.taskrx.core.notifications.Tier
 import com.taskrx.mobile.sync.FireCheck
@@ -199,8 +200,8 @@ class FireTimeTest {
             }
         }
         val took = (System.nanoTime() - started) / 1_000_000
-        assertNotNull(posted())
-        assertNotNull(shadowOf(manager).getNotification(other.id, 0))
+        assertNotNull(shadowOf(manager).getNotification(batchNotificationIdForGroup("self", 1000, null), 0))
+        assertEquals(setOf("med", "med2"), NotificationPoster.doseReminderIds(context, 1000).toSet())
         assertTrue(took < 1_000 + FireGate.LATE_FLOOR_MS + 500, "both posted in about one wait: $took ms")
     }
 }

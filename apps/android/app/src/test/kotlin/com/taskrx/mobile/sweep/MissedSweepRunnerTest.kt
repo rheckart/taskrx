@@ -1,16 +1,22 @@
 package com.taskrx.mobile.sweep
 
+import android.app.Application
+import android.app.NotificationManager
+import androidx.test.core.app.ApplicationProvider
 import com.taskrx.core.domain.InstanceStatus
 import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderInstance
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.onceTimes
+import com.taskrx.core.notifications.NotificationSpec
+import com.taskrx.core.notifications.Tier
 import com.taskrx.mobile.DAY
 import com.taskrx.mobile.Fixture
 import com.taskrx.mobile.HOUR
 import com.taskrx.mobile.USER
 import com.taskrx.mobile.data.CreateReminderInstanceInput
 import com.taskrx.mobile.data.InstanceFilter
+import com.taskrx.mobile.notifications.NotificationPoster
 import com.taskrx.mobile.withFixture
 import java.time.Instant
 import kotlin.test.Test
@@ -222,6 +228,30 @@ class MissedSweepRunnerTest {
             val row = stored().single()
             assertEquals(InstanceStatus.Completed, row.status)
             assertEquals(NOW - 1, row.completedAt)
+        }
+
+    @Test
+    fun `sweep clears expired medication shade cards while keeping overdue task cards`() =
+        withFixture(NOW) {
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            val manager = app.getSystemService(NotificationManager::class.java)
+            val pastMoment = NOW - 3 * HOUR
+            dueAt("med1", pastMoment, ReminderKind.Medication)
+            dueAt("task1", pastMoment, ReminderKind.Task)
+
+            NotificationPoster.post(
+                app,
+                NotificationSpec("med1-$pastMoment", Tier.Medication, pastMoment, "Med 1", "Time to take", "med1", pastMoment),
+                now = pastMoment,
+            )
+            NotificationPoster.post(
+                app,
+                NotificationSpec("task-task1-$pastMoment", Tier.Task, pastMoment, "Task 1", "Time to do it", "task1", pastMoment),
+                now = pastMoment,
+            )
+
+            assertEquals(2, container.sweep.run(USER, NOW))
+            assertEquals(listOf("task-task1-$pastMoment"), manager.activeNotifications.map { it.tag })
         }
 
     private class SlowRead(private val inner: SweepStore) : SweepStore by inner {

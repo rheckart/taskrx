@@ -5,6 +5,7 @@ import com.taskrx.core.domain.Reminder
 import com.taskrx.core.domain.ReminderInstance
 import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.sweep.GRACE_PERIOD_MS
+import com.taskrx.core.sweep.MissedVerdict
 import com.taskrx.core.sweep.PlanMissedSweepInput
 import com.taskrx.core.sweep.SWEEP_LOOKBACK_MS
 import com.taskrx.core.sweep.planMissedSweep
@@ -87,6 +88,7 @@ class RoomSweepStore(
 class MissedSweepRunner(
     private val store: SweepStore,
     private val zone: () -> ZoneId = { ZoneId.systemDefault() },
+    private val onMissed: suspend (List<MissedVerdict>) -> Unit = {},
 ) {
     private val lock = Mutex()
 
@@ -118,6 +120,9 @@ class MissedSweepRunner(
             } else {
                 store.mintMissed(userId, verdict.reminderId, verdict.reminderKind, verdict.scheduledTime)
             }
+        }
+        if (verdicts.isNotEmpty()) {
+            onMissed(verdicts)
         }
         return verdicts.size
     }

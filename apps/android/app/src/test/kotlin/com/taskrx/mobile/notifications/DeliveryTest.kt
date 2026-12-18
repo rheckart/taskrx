@@ -1,5 +1,6 @@
 package com.taskrx.mobile.notifications
 
+import android.app.Notification
 import android.app.NotificationManager
 import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
@@ -8,6 +9,10 @@ import androidx.work.workDataOf
 import androidx.work.testing.TestListenableWorkerBuilder
 import com.taskrx.core.notifications.NotificationSpec
 import com.taskrx.core.notifications.Tier
+import com.taskrx.core.notifications.medicationNotificationId
+import com.taskrx.core.notifications.nagSpec
+import com.taskrx.core.sweep.GRACE_PERIOD_MS
+import com.taskrx.mobile.R
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -100,11 +105,92 @@ class PostingTest {
     }
 
     @Test
-    fun `a snooze taps through to the Occurrence it was deferred from`() {
-        val snooze = DOSE.copy(id = "snooze-x", fireAt = 9000, scheduledTime = 1000, snoozed = true)
-        NotificationPoster.post(context, snooze)
-        val tap = shadowOf(shadowOf(manager).getNotification("snooze-x", 0).contentIntent).savedIntent
+    fun `a snooze taps through to the Occurrence it was deferred from and reuses canonical tag`() {
+        val snooze = DOSE.copy(id = "snooze-med-1000-9000", fireAt = 9000, scheduledTime = 1000, snoozed = true)
+        NotificationPoster.post(context, snooze, now = 9000)
+        val canonicalTag = medicationNotificationId(snooze.reminderId, snooze.scheduledTime)
+        assertEquals(1, manager.activeNotifications.size)
+        val card = shadowOf(manager).getNotification(canonicalTag, 0)
+        assertNotNull(card)
+        val tap = shadowOf(card.contentIntent).savedIntent
         assertEquals("1000", tap.getStringExtra("scheduledTime"))
+    }
+
+    @Test
+    fun `base dose, snooze, and re-snooze share one canonical occurrence card`() {
+        NotificationPoster.post(context, DOSE, now = 1000)
+        NotificationPoster.post(
+            context,
+            DOSE.copy(
+                id = "snooze-med-1000-601000",
+                fireAt = 601_000,
+                title = "Metformin (500mg) (snoozed)",
+                body = "Reminder snoozed for 10 minutes",
+                snoozed = true,
+            ),
+            now = 601_000,
+        )
+        NotificationPoster.post(
+            context,
+            DOSE.copy(
+                id = "snooze-med-1000-1201000",
+                fireAt = 1_201_000,
+                title = "Metformin (500mg) (snoozed)",
+                body = "Reminder snoozed for 10 minutes",
+                snoozed = true,
+            ),
+            now = 1_201_000,
+        )
+
+        val active = manager.activeNotifications.toList()
+        assertEquals(1, active.size)
+        assertEquals(medicationNotificationId("med", 1000), active.single().tag)
+        assertEquals("Metformin (500mg) (snoozed)", active.single().notification.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Reminder snoozed for 10 minutes", active.single().notification.extras.getString(Notification.EXTRA_TEXT))
+    }
+
+    @Test
+    fun `medications use pill icon while tasks and notices keep bell icon in separate groups`() {
+        NotificationPoster.post(context, DOSE, now = 1000)
+        NotificationPoster.post(context, TASK, now = 2000)
+        NotificationPoster.postNotice(context, "n1", "A notice may move a task", "Pharmacy: tomorrow")
+
+        val medCard = shadowOf(manager).getNotification(medicationNotificationId("med", 1000), 0)
+        val taskCard = shadowOf(manager).getNotification("task-chore-2000", 0)
+        val noticeCard = shadowOf(manager).getNotification("notice-n1", 0)
+
+        assertEquals(R.drawable.ic_notif_pill, medCard.smallIcon.resId)
+        assertEquals(android.R.drawable.ic_popup_reminder, taskCard.smallIcon.resId)
+        assertEquals(android.R.drawable.ic_popup_reminder, noticeCard.smallIcon.resId)
+
+        assertEquals(NotificationPoster.GROUP_MEDICATIONS, medCard.group)
+        assertEquals(NotificationPoster.GROUP_TASKS, taskCard.group)
+        assertEquals(NotificationPoster.GROUP_NOTICES, noticeCard.group)
+    }
+
+    @Test
+    fun `scheduled medications expire at grace deadline while tasks and past-grace posts do not set timeout`() {
+        NotificationPoster.post(context, DOSE, now = 1_000L + 60_000L)
+        val baseCard = shadowOf(manager).getNotification(medicationNotificationId("med", 1000), 0)
+        assertEquals(GRACE_PERIOD_MS - 60_000L, baseCard.timeoutAfter)
+
+        val nag = nagSpec(DOSE, fireAt = 1_000L + 5 * 60_000L, index = 1, total = 3)
+        NotificationPoster.post(context, nag, now = 1_000L + 5 * 60_000L)
+        val nagCard = shadowOf(manager).getNotification(medicationNotificationId("med", 1000), 0)
+        assertEquals(GRACE_PERIOD_MS - 5 * 60_000L, nagCard.timeoutAfter)
+
+        val snooze = DOSE.copy(id = "snooze-med-1000-1801000", fireAt = 1_801_000L, snoozed = true)
+        NotificationPoster.post(context, snooze, now = 1_801_000L + 10_000L)
+        val snoozeCard = shadowOf(manager).getNotification(medicationNotificationId("med", 1000), 0)
+        assertEquals(GRACE_PERIOD_MS - 10_000L, snoozeCard.timeoutAfter)
+
+        NotificationPoster.post(context, DOSE.copy(id = "expired-1000"), now = 1_000L + GRACE_PERIOD_MS + 10_000L)
+        val expiredPost = shadowOf(manager).getNotification(medicationNotificationId("med", 1000), 0)
+        assertEquals(0L, expiredPost.timeoutAfter)
+
+        NotificationPoster.post(context, TASK, now = 2_000L)
+        val taskCard = shadowOf(manager).getNotification("task-chore-2000", 0)
+        assertEquals(0L, taskCard.timeoutAfter)
     }
 }
 

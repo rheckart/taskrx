@@ -31,6 +31,7 @@
     <string name="nav_title_share">Shared text</string>
     <string name="nav_title_edit">Edit reminder</string>
     <string name="nav_title_answer">Answer a reminder</string>
+    <string name="nav_title_slot">Doses due</string>
     <string name="nav_title_app">TaskRx</string>
     <string name="nav_sign_out">Sign out</string>
     <string name="nav_back_cd">Back</string>
@@ -262,6 +263,16 @@
     <string name="answer_pick_future_moment">Pick a moment in the future</string>
     <string name="answer_undo_failed_fallback">Failed to take it back</string>
     <string name="answer_record_failed_fallback">Failed to record it</string>
+    <string name="slot_invalid_link_title">Invalid dose group link</string>
+    <string name="slot_invalid_link_body">Open this screen from a grouped medication notification or from Today.</string>
+    <string name="slot_all_answered_title">All doses answered</string>
+    <string name="slot_all_answered_body">Every dose in this slot has been handled.</string>
+    <string name="slot_remaining_count">%1$d remaining</string>
+    <string name="slot_snooze">Snooze</string>
+    <string name="slot_take_cd">Take %1$s</string>
+    <string name="slot_snooze_cd">Snooze %1$s</string>
+    <string name="slot_skip_cd">Skip %1$s</string>
+    <string name="slot_open_details_cd">Open %1$s details</string>
 
     <!-- Forms, schedule picker & templates (form_) -->
     <string name="form_task_name_label">What do you need to do?</string>

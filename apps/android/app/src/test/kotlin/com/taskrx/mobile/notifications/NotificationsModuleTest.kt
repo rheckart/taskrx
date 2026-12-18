@@ -8,6 +8,7 @@ import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.onceTimes
 import com.taskrx.core.notifications.NotificationSpec
 import com.taskrx.core.notifications.Tier
+import com.taskrx.core.sweep.MissedVerdict
 import com.taskrx.mobile.data.CreateReminderInput
 import com.taskrx.mobile.data.CreateReminderInstanceInput
 import com.taskrx.core.notifications.RearmCause
@@ -98,5 +99,47 @@ class NotificationsModuleTest {
             module.dismissAnsweredElsewhere(USER, listOf(taken))
 
             assertEquals(listOf("a-$nine"), manager.activeNotifications.map { it.tag })
+        }
+
+    @Test
+    fun `remote future snooze dismisses shade card and cancels nags while past snooze keeps fired card`() =
+        withFixture(nine + 10 * 60_000L) {
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            val manager = app.getSystemService(NotificationManager::class.java)
+            val module = NotificationsModule(app, container.reminders, container.instances, { nine + 10 * 60_000L })
+
+            container.reminders.create(CreateReminderInput(id = "future", userId = USER, kind = ReminderKind.Medication, name = "Future", schedule = onceTimes(nine)))
+            container.reminders.create(CreateReminderInput(id = "past", userId = USER, kind = ReminderKind.Medication, name = "Past", schedule = onceTimes(nine)))
+            NotificationPoster.post(app, dose("future"), now = nine)
+            NotificationPoster.post(app, dose("past"), now = nine)
+
+            val futureRow = container.instances.create(CreateReminderInstanceInput(USER, "future", ReminderKind.Medication, nine))
+            val settledFuture = container.instances.markSnoozed(futureRow.id, nine + 30 * 60_000L)
+
+            val pastRow = container.instances.create(CreateReminderInstanceInput(USER, "past", ReminderKind.Medication, nine))
+            val settledPast = container.instances.markSnoozed(pastRow.id, nine + 5 * 60_000L)
+
+            module.dismissAnsweredElsewhere(USER, listOf(settledFuture, settledPast))
+
+            assertEquals(listOf("past-$nine"), manager.activeNotifications.map { it.tag })
+        }
+
+    @Test
+    fun `dismissMissedMedications clears medication cards while leaving task cards alone`() =
+        withFixture(nine) {
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            val manager = app.getSystemService(NotificationManager::class.java)
+            val module = NotificationsModule(app, container.reminders, container.instances, { nine })
+            NotificationPoster.post(app, dose("a"), now = nine)
+            NotificationPoster.post(app, NotificationSpec("task-t-$nine", Tier.Task, nine, "Task t", "Time to do it", "t", nine), now = nine)
+
+            module.dismissMissedMedications(
+                listOf(
+                    MissedVerdict("a", ReminderKind.Medication, nine, null),
+                    MissedVerdict("t", ReminderKind.Task, nine, null),
+                ),
+            )
+
+            assertEquals(listOf("task-t-$nine"), manager.activeNotifications.map { it.tag })
         }
 }

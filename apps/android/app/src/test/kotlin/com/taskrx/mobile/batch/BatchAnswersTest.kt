@@ -302,16 +302,19 @@ class BatchAnswersTest {
             container.batch.answer(BatchAction.Take, NINE, listOf("a"))
             assertTrue(alarmIds().none { isNagForOccurrence(it, "a", NINE) })
             assertTrue(manager.activeNotifications.none { it.tag == "a-$NINE" })
+            assertEquals(listOf("batch-$NINE"), manager.activeNotifications.map { it.tag })
             assertEquals(3, alarmIds().count { isNagForOccurrence(it, "b", NINE) })
 
             container.batch.answer(BatchAction.Skip, NINE, listOf("b"))
             assertTrue(alarmIds().none { isNagForOccurrence(it, "b", NINE) })
             assertTrue(manager.activeNotifications.none { it.tag == "b-$NINE" })
+            assertEquals(listOf("c-$NINE"), manager.activeNotifications.map { it.tag })
             assertEquals(3, alarmIds().count { isNagForOccurrence(it, "c", NINE) })
 
             container.batch.answer(BatchAction.Snooze, NINE, listOf("c"))
             assertTrue(alarmIds().none { isNagForOccurrence(it, "c", NINE) })
             assertTrue(manager.activeNotifications.none { it.tag == "c-$NINE" })
+            assertTrue(manager.activeNotifications.isEmpty())
         }
 
     private fun Fixture.batch(

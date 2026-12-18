@@ -33,6 +33,7 @@ object Routes {
     const val PLANS = "plans"
     const val APPOINTMENTS = "appointments"
     const val SHARE = "share"
+    const val SLOT_ROUTE = "dose/slot"
 
     const val ARG_NAME = "name"
     const val ARG_NOTES = "notes"
@@ -41,6 +42,8 @@ object Routes {
     const val ARG_DOSAGE = "dosage"
     const val ARG_RXCUI = "rxcui"
     const val ARG_EDIT_ID = "id"
+    const val ARG_PROFILE_ID = "profileId"
+    const val ARG_BATCH_GROUP = "batchGroup"
 
     /** The share intake screen, seeded directly from the shared text argument. */
     const val SHARE_PATTERN = "$SHARE?$ARG_TEXT={$ARG_TEXT}"
@@ -93,6 +96,22 @@ object Routes {
     /** The route that opens the answer screen for one Occurrence: what a timeline tap and a notification tap both use. */
     fun answer(reminderId: String, scheduledTime: Long): String = answerRoute(TapTarget(reminderId, scheduledTime))
 
+    /** The slot quick-answer destination reached when tapping a merged medication slot notification. */
+    const val SLOT_PATTERN =
+        "$SLOT_ROUTE?$ARG_PROFILE_ID={$ARG_PROFILE_ID}&$ARG_SCHEDULED_TIME={$ARG_SCHEDULED_TIME}&$ARG_BATCH_GROUP={$ARG_BATCH_GROUP}"
+
+    /** Route opening the slot quick-answer screen for `(profileId, scheduledTime, batchGroup)`. */
+    fun slot(profileId: String, scheduledTime: Long, batchGroup: String? = null): String {
+        val normalizedProfile = com.taskrx.core.domain.normalizeProfileId(profileId)
+        val normalizedGroup = batchGroup?.trim()?.ifEmpty { null }
+        return buildString {
+            append(SLOT_ROUTE)
+            append("?$ARG_PROFILE_ID=${Uri.encode(normalizedProfile)}")
+            append("&$ARG_SCHEDULED_TIME=$scheduledTime")
+            if (normalizedGroup != null) append("&$ARG_BATCH_GROUP=${Uri.encode(normalizedGroup)}")
+        }
+    }
+
     /** The title resource the top bar shows for the destination whose route pattern is [route]. */
     @StringRes
     fun titleResOf(route: String?): Int =
@@ -118,6 +137,7 @@ object Routes {
             SHARE, SHARE_PATTERN -> R.string.nav_title_share
             EDIT_PATTERN -> R.string.nav_title_edit
             ANSWER_PATTERN -> R.string.nav_title_answer
+            SLOT_PATTERN -> R.string.nav_title_slot
             else -> R.string.nav_title_app
         }
 }

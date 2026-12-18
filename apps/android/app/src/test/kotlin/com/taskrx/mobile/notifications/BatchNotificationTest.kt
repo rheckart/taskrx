@@ -5,17 +5,19 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.Intent
 import android.service.notification.StatusBarNotification
+import androidx.core.app.NotificationCompat
 import androidx.test.core.app.ApplicationProvider
 import com.taskrx.core.batch.BatchAction
 import com.taskrx.core.domain.InstanceStatus
 import com.taskrx.core.domain.ReminderKind
+import com.taskrx.core.domain.onceTimes
 import com.taskrx.core.notifications.NotificationSpec
 import com.taskrx.core.notifications.Tier
+import com.taskrx.mobile.R
 import com.taskrx.mobile.TaskRxApplication
 import com.taskrx.mobile.USER
 import com.taskrx.mobile.data.CreateReminderInput
 import com.taskrx.mobile.data.InstanceFilter
-import com.taskrx.core.domain.onceTimes
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -29,9 +31,8 @@ import org.robolectric.Shadows.shadowOf
 private const val NINE = 9 * 3_600_000L
 
 /**
- * The shade: what posts when doses fire together, and what its buttons do. Through the
- * real application container, a real broadcast receiver and Robolectric's notification
- * manager.
+ * The shade: what posts when doses fire together (single merged InboxStyle slot card),
+ * how alert coalescing behaves, and what its buttons do.
  */
 @RunWith(RobolectricTestRunner::class)
 class BatchNotificationTest {
@@ -45,6 +46,7 @@ class BatchNotificationTest {
         tier: Tier = Tier.Medication,
         profileId: String = "self",
         title: String = "Name $id",
+        body: String = if (tier == Tier.Medication) "Time to take" else "Time to do it",
         batchGroup: String? = null,
     ) =
         NotificationSpec(
@@ -52,7 +54,7 @@ class BatchNotificationTest {
             tier = tier,
             fireAt = at,
             title = title,
-            body = "Time to take",
+            body = body,
             reminderId = id,
             scheduledTime = at,
             profileId = profileId,
@@ -91,64 +93,104 @@ class BatchNotificationTest {
         BatchActionReceiver().handle(app, intent)?.let { job -> runBlocking { job.join() } }
     }
 
+    private fun pressDose(id: String, label: String) {
+        val button = active().single { it.tag == "$id-$NINE" }.notification.actions.single { it.title == label }
+        BatchActionReceiver().handle(app, shadowOf(button.actionIntent).savedIntent)?.let { job -> runBlocking { job.join() } }
+    }
+
+    private fun statuses() = runBlocking { container.instances.list(InstanceFilter(USER)) }.associate { it.reminderId to it.status }
+
     @Test
-    fun `one dose posts alone`() {
-        NotificationPoster.post(app, spec("a"))
+    fun `one dose posts alone with pill icon, medication group, and Answer tap intent`() {
+        NotificationPoster.post(app, spec("a", body = "Time to take (500mg)"), now = NINE)
 
         assertEquals(1, active().size)
         assertNull(batchOf())
+        val card = active().single()
+        assertEquals("a-$NINE", card.tag)
+        assertEquals(R.drawable.ic_notif_pill, card.notification.smallIcon.resId)
+        assertEquals(NotificationPoster.GROUP_MEDICATIONS, card.notification.group)
+        assertEquals(NotificationCompat.GROUP_ALERT_ALL, card.notification.groupAlertBehavior)
+        assertTrue(!card.notification.extras.getString(Notification.EXTRA_SUB_TEXT).isNullOrBlank())
+        val tap = shadowOf(card.notification.contentIntent).savedIntent
+        assertEquals(TapHandler.ACTION_TAP, tap.action)
     }
 
     @Test
-    fun `two doses at one moment add a batch notification that counts and names them`() {
-        NotificationPoster.post(app, spec("b"))
-        NotificationPoster.post(app, spec("a"))
+    fun `two doses at one moment collapse into a single InboxStyle slot card with dosages and batch tap`() {
+        NotificationPoster.post(app, spec("b", body = "Time to take (10mg)"), now = NINE)
+        assertEquals(NotificationCompat.GROUP_ALERT_ALL, active().single().notification.groupAlertBehavior)
 
-        assertEquals(3, active().size)
+        NotificationPoster.post(app, spec("a", body = "Time to take (500mg)"), now = NINE)
+
+        assertEquals(1, active().size)
         val batch = assertNotNull(batchOf())
         assertEquals("2 doses due", batch.notification.extras.getString(Notification.EXTRA_TITLE))
         assertEquals("Name a, Name b", batch.notification.extras.getString(Notification.EXTRA_TEXT))
         assertEquals(listOf("Take all", "Snooze all", "Skip all"), batch.notification.actions.map { it.title })
+        assertEquals(R.drawable.ic_notif_pill, batch.notification.smallIcon.resId)
+        assertEquals(NotificationPoster.GROUP_MEDICATIONS, batch.notification.group)
+        assertEquals(NotificationCompat.GROUP_ALERT_SUMMARY, batch.notification.groupAlertBehavior)
+        assertTrue((batch.notification.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0)
+
+        val lines = batch.notification.extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)!!.map { it.toString() }
+        assertEquals(listOf("Name a · 500mg", "Name b · 10mg"), lines)
+        assertTrue(!batch.notification.extras.getString(Notification.EXTRA_SUB_TEXT).isNullOrBlank())
+
+        val tap = shadowOf(batch.notification.contentIntent).savedIntent
+        assertEquals(TapHandler.ACTION_BATCH, tap.action)
+        assertEquals("taskrx://batch-open/self/$NINE", tap.dataString)
+        assertEquals("self", tap.getStringExtra(TapHandler.EXTRA_PROFILE_ID))
+        assertEquals(NINE.toString(), tap.getStringExtra(TapHandler.EXTRA_SCHEDULED_TIME))
+        assertNull(tap.getStringExtra(TapHandler.EXTRA_BATCH_GROUP))
     }
 
     @Test
     fun `doses at different moments do not batch`() {
-        NotificationPoster.post(app, spec("a", at = NINE))
-        NotificationPoster.post(app, spec("b", at = NINE + 3_600_000))
+        NotificationPoster.post(app, spec("a", at = NINE), now = NINE)
+        NotificationPoster.post(app, spec("b", at = NINE + 3_600_000), now = NINE + 3_600_000)
 
         assertEquals(2, active().size)
     }
 
     @Test
-    fun `tasks do not batch`() {
-        NotificationPoster.post(app, spec("a", tier = Tier.Task))
-        NotificationPoster.post(app, spec("b", tier = Tier.Task))
+    fun `tasks do not batch, keep bell icon, and use task group`() {
+        NotificationPoster.post(app, spec("a", tier = Tier.Task), now = NINE)
+        NotificationPoster.post(app, spec("b", tier = Tier.Task), now = NINE)
 
         assertEquals(2, active().size)
         assertNull(batchOf())
+        for (sbn in active()) {
+            assertEquals(android.R.drawable.ic_popup_reminder, sbn.notification.smallIcon.resId)
+            assertEquals(NotificationPoster.GROUP_TASKS, sbn.notification.group)
+        }
     }
 
     @Test
     fun `a task due with a dose is not counted in the batch`() {
-        NotificationPoster.post(app, spec("chore", tier = Tier.Task))
-        NotificationPoster.post(app, spec("a"))
+        NotificationPoster.post(app, spec("chore", tier = Tier.Task), now = NINE)
+        NotificationPoster.post(app, spec("a"), now = NINE)
 
+        assertEquals(2, active().size)
         assertNull(batchOf())
     }
 
     @Test
-    fun `a third dose updates the batch rather than adding another`() {
-        for (id in listOf("a", "b", "c")) NotificationPoster.post(app, spec(id))
+    fun `a third dose updates the single slot card silently rather than adding another`() {
+        for (id in listOf("a", "b", "c")) NotificationPoster.post(app, spec(id), now = NINE)
 
-        assertEquals(4, active().size)
-        assertEquals("3 doses due", batchOf()!!.notification.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals(1, active().size)
+        val batch = assertNotNull(batchOf())
+        assertEquals("3 doses due", batch.notification.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals(NotificationCompat.GROUP_ALERT_SUMMARY, batch.notification.groupAlertBehavior)
     }
 
     @Test
     fun `each moment's buttons are its own`() {
-        for (id in listOf("a", "b")) NotificationPoster.post(app, spec(id, at = NINE))
-        for (id in listOf("c", "d")) NotificationPoster.post(app, spec(id, at = NINE + 3_600_000))
+        for (id in listOf("a", "b")) NotificationPoster.post(app, spec(id, at = NINE), now = NINE)
+        for (id in listOf("c", "d")) NotificationPoster.post(app, spec(id, at = NINE + 3_600_000), now = NINE + 3_600_000)
 
+        assertEquals(2, active().size)
         fun ids(at: Long) = shadowOf(batchOf(at)!!.notification.actions[0].actionIntent).savedIntent.getStringArrayListExtra(BatchActionReceiver.EXTRA_REMINDER_IDS)
         assertEquals(setOf("a", "b"), ids(NINE)!!.toSet())
         assertEquals(setOf("c", "d"), ids(NINE + 3_600_000)!!.toSet())
@@ -157,7 +199,7 @@ class BatchNotificationTest {
     @Test
     fun `Take all completes every dose and clears the shade`() {
         create("a", "b", "c")
-        for (id in listOf("a", "b", "c")) NotificationPoster.post(app, spec(id))
+        for (id in listOf("a", "b", "c")) NotificationPoster.post(app, spec(id), now = NINE)
 
         press(batchOf()!!, BatchAction.Take)
 
@@ -170,8 +212,7 @@ class BatchNotificationTest {
     @Test
     fun `Take all also takes a dose the batch button was built without`() {
         create("a", "b", "c")
-        for (id in listOf("a", "b", "c")) NotificationPoster.post(app, spec(id))
-        // Alarms that fire together can leave the batch's list a dose short: the button names only a and b.
+        for (id in listOf("a", "b", "c")) NotificationPoster.post(app, spec(id), now = NINE)
         val intent = shadowOf(batchOf()!!.notification.actions.single { it.title == "Take all" }.actionIntent).savedIntent
         intent.putStringArrayListExtra(BatchActionReceiver.EXTRA_REMINDER_IDS, arrayListOf("a", "b"))
 
@@ -184,45 +225,57 @@ class BatchNotificationTest {
     @Test
     fun `Snooze all and Skip all do their own thing`() {
         create("a", "b")
-        for (id in listOf("a", "b")) NotificationPoster.post(app, spec(id))
+        for (id in listOf("a", "b")) NotificationPoster.post(app, spec(id), now = NINE)
         press(batchOf()!!, BatchAction.Snooze)
         assertEquals(setOf(InstanceStatus.Snoozed), runBlocking { container.instances.list(InstanceFilter(USER)) }.map { it.status }.toSet())
+        assertEquals(emptyList(), active())
 
-        for (id in listOf("a", "b")) NotificationPoster.post(app, spec(id))
+        for (id in listOf("a", "b")) NotificationPoster.post(app, spec(id), now = NINE)
         press(batchOf()!!, BatchAction.Skip)
         assertEquals(setOf(InstanceStatus.Skipped), runBlocking { container.instances.list(InstanceFilter(USER)) }.map { it.status }.toSet())
+        assertEquals(emptyList(), active())
     }
 
     @Test
-    fun `dismissing leaves other moments and other doses alone`() {
-        for (id in listOf("a", "b")) NotificationPoster.post(app, spec(id, at = NINE))
-        for (id in listOf("c", "d")) NotificationPoster.post(app, spec(id, at = NINE + 3_600_000))
+    fun `dismissing shrinks merged card from 3 to 2, restores solo card on 2 to 1, and leaves other moments alone`() {
+        for (id in listOf("a", "b", "c")) NotificationPoster.post(app, spec(id, at = NINE, body = "Time to take (10mg)"), now = NINE)
+        for (id in listOf("d", "e")) NotificationPoster.post(app, spec(id, at = NINE + 3_600_000), now = NINE + 3_600_000)
 
-        NotificationPoster.dismiss(app, NINE, listOf("a"))
+        // 3 -> 2 shrinks merged card silently in place.
+        NotificationPoster.dismiss(app, NINE, listOf("a"), now = NINE)
+        val shrunk = assertNotNull(batchOf(NINE))
+        assertEquals("2 doses due", shrunk.notification.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Name b, Name c", shrunk.notification.extras.getString(Notification.EXTRA_TEXT))
+        assertEquals(NotificationCompat.GROUP_ALERT_SUMMARY, shrunk.notification.groupAlertBehavior)
+        assertNotNull(batchOf(NINE + 3_600_000))
 
+        // 2 -> 1 cancels batch card and silently restores solo dose card with Take | Snooze | Skip.
+        NotificationPoster.dismiss(app, NINE, listOf("b"), now = NINE)
         assertNull(batchOf(NINE))
-        assertTrue(active().any { it.tag == "b-$NINE" })
-        assertTrue(active().none { it.tag == "a-$NINE" })
+        val solo = active().single { it.tag == "c-$NINE" }
+        assertEquals("Name c", solo.notification.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Time to take (10mg)", solo.notification.extras.getString(Notification.EXTRA_TEXT))
+        assertEquals(listOf("Take", "Snooze", "Skip"), solo.notification.actions.map { it.title })
+        assertEquals(TapHandler.ACTION_TAP, shadowOf(solo.notification.contentIntent).savedIntent.action)
+        assertEquals(NotificationCompat.GROUP_ALERT_SUMMARY, solo.notification.groupAlertBehavior)
+        assertNotNull(batchOf(NINE + 3_600_000))
+
+        // 1 -> 0 clears the slot completely while keeping the later moment.
+        NotificationPoster.dismiss(app, NINE, listOf("c"), now = NINE)
+        assertTrue(active().none { it.tag == "c-$NINE" })
         assertNotNull(batchOf(NINE + 3_600_000))
     }
 
-    private fun pressDose(id: String, label: String) {
-        val button = active().single { it.tag == "$id-$NINE" }.notification.actions.single { it.title == label }
-        BatchActionReceiver().handle(app, shadowOf(button.actionIntent).savedIntent)?.let { job -> runBlocking { job.join() } }
-    }
-
-    private fun statuses() = runBlocking { container.instances.list(InstanceFilter(USER)) }.associate { it.reminderId to it.status }
-
     @Test
     fun `a dose notification can be taken, snoozed or skipped`() {
-        NotificationPoster.post(app, spec("a"))
+        NotificationPoster.post(app, spec("a"), now = NINE)
 
         assertEquals(listOf("Take", "Snooze", "Skip"), active().single().notification.actions.map { it.title })
     }
 
     @Test
     fun `a task notification can be finished or skipped, but not snoozed`() {
-        NotificationPoster.post(app, spec("a", tier = Tier.Task))
+        NotificationPoster.post(app, spec("a", tier = Tier.Task), now = NINE)
 
         assertEquals(listOf("Done", "Skip"), active().single().notification.actions.map { it.title })
     }
@@ -233,7 +286,7 @@ class BatchNotificationTest {
         runBlocking {
             container.reminders.create(CreateReminderInput(id = "t", userId = USER, kind = ReminderKind.Task, name = "Name t", schedule = onceTimes(NINE)))
         }
-        NotificationPoster.post(app, spec("t", tier = Tier.Task))
+        NotificationPoster.post(app, spec("t", tier = Tier.Task), now = NINE)
         val sbn = active().single()
 
         val intent = shadowOf(sbn.notification.actions.single { it.title == "Done" }.actionIntent).savedIntent
@@ -249,8 +302,8 @@ class BatchNotificationTest {
         runBlocking {
             container.reminders.create(CreateReminderInput(id = "t", userId = USER, kind = ReminderKind.Task, name = "Name t", schedule = onceTimes(NINE)))
         }
-        NotificationPoster.post(app, spec("a"))
-        NotificationPoster.post(app, spec("t", tier = Tier.Task))
+        NotificationPoster.post(app, spec("a"), now = NINE)
+        NotificationPoster.post(app, spec("t", tier = Tier.Task), now = NINE)
         val task = active().single { it.tag == "task-t-$NINE" }
 
         val intent = shadowOf(task.notification.actions.single { it.title == "Skip" }.actionIntent).savedIntent
@@ -262,67 +315,30 @@ class BatchNotificationTest {
     }
 
     @Test
-    fun `Take on one dose answers only that dose and clears only its notification`() {
+    fun `Take, Skip, and Snooze on solo doses answer only that dose`() {
         create("a", "b")
-        NotificationPoster.post(app, spec("a"))
-        NotificationPoster.post(app, spec("b"))
-
+        NotificationPoster.post(app, spec("a", at = NINE), now = NINE)
         pressDose("a", "Take")
-
         assertEquals(mapOf("a" to InstanceStatus.Completed), statuses())
-        assertTrue(active().none { it.tag == "a-$NINE" })
-        assertTrue(active().any { it.tag == "b-$NINE" })
-    }
+        assertTrue(active().isEmpty())
 
-    @Test
-    fun `Skip and Snooze on one dose do their own thing`() {
-        create("a", "b")
-        NotificationPoster.post(app, spec("a"))
-        NotificationPoster.post(app, spec("b"))
-
-        pressDose("a", "Skip")
+        NotificationPoster.post(app, spec("b", at = NINE), now = NINE)
         pressDose("b", "Snooze")
-
-        assertEquals(mapOf("a" to InstanceStatus.Skipped, "b" to InstanceStatus.Snoozed), statuses())
+        assertEquals(InstanceStatus.Snoozed, statuses()["b"])
+        assertTrue(active().isEmpty())
     }
 
     @Test
-    fun `answering one of three leaves a batch of two, and one of two leaves no batch`() {
-        create("a", "b", "c")
-        for (id in listOf("a", "b", "c")) NotificationPoster.post(app, spec(id))
+    fun `each solo dose's buttons are its own`() {
+        NotificationPoster.post(app, spec("a", at = NINE), now = NINE)
+        NotificationPoster.post(app, spec("b", at = NINE + 3_600_000), now = NINE + 3_600_000)
 
-        pressDose("a", "Take")
-        val batch = batchOf()!!
-        assertEquals("2 doses due", batch.notification.extras.getString(Notification.EXTRA_TITLE))
-        assertEquals("Name b, Name c", batch.notification.extras.getString(Notification.EXTRA_TEXT))
-
-        // The rebuilt buttons answer the two that remain, not the three that were.
-        press(batch, BatchAction.Take)
-        assertEquals(mapOf("a" to InstanceStatus.Completed, "b" to InstanceStatus.Completed, "c" to InstanceStatus.Completed), statuses())
-        assertEquals(emptyList(), active())
-    }
-
-    @Test
-    fun `answering one of two removes the batch`() {
-        create("a", "b")
-        NotificationPoster.post(app, spec("a"))
-        NotificationPoster.post(app, spec("b"))
-
-        pressDose("a", "Take")
-
-        assertNull(batchOf())
-        assertEquals(1, active().size)
-    }
-
-    @Test
-    fun `each dose's buttons are its own`() {
-        NotificationPoster.post(app, spec("a"))
-        NotificationPoster.post(app, spec("b"))
-
-        fun ids(id: String): List<String>? =
-            shadowOf(active().single { it.tag == "$id-$NINE" }.notification.actions[0].actionIntent).savedIntent.getStringArrayListExtra(BatchActionReceiver.EXTRA_REMINDER_IDS)
-        assertEquals(listOf("a"), ids("a"))
-        assertEquals(listOf("b"), ids("b"))
+        fun ids(tag: String): List<String>? =
+            shadowOf(active().single { it.tag == tag }.notification.actions[0].actionIntent)
+                .savedIntent
+                .getStringArrayListExtra(BatchActionReceiver.EXTRA_REMINDER_IDS)
+        assertEquals(listOf("a"), ids("a-$NINE"))
+        assertEquals(listOf("b"), ids("b-${NINE + 3_600_000}"))
     }
 
     @Test
@@ -337,16 +353,16 @@ class BatchNotificationTest {
     }
 
     @Test
-    fun `two profiles at the same moment keep separate batches, intents, and Take all scope`() {
+    fun `two profiles at the same moment keep separate slot cards, intents, and Take all scope`() {
         create("s1", "s2", profileId = "self")
         create("m1", "m2", profileId = "mom")
 
-        NotificationPoster.post(app, spec("s1", profileId = "self", title = "[Me] Name s1"))
-        NotificationPoster.post(app, spec("s2", profileId = "self", title = "[Me] Name s2"))
-        NotificationPoster.post(app, spec("m1", profileId = "mom", title = "[Mom] Name m1"))
-        NotificationPoster.post(app, spec("m2", profileId = "mom", title = "[Mom] Name m2"))
+        NotificationPoster.post(app, spec("s1", profileId = "self", title = "[Me] Name s1"), now = NINE)
+        NotificationPoster.post(app, spec("s2", profileId = "self", title = "[Me] Name s2"), now = NINE)
+        NotificationPoster.post(app, spec("m1", profileId = "mom", title = "[Mom] Name m1"), now = NINE)
+        NotificationPoster.post(app, spec("m2", profileId = "mom", title = "[Mom] Name m2"), now = NINE)
 
-        assertEquals(6, active().size)
+        assertEquals(2, active().size)
         val selfBatch = assertNotNull(batchOf(profileId = "self"))
         val momBatch = assertNotNull(batchOf(profileId = "mom"))
         assertEquals("[Me] 2 doses due", selfBatch.notification.extras.getString(Notification.EXTRA_TITLE))
@@ -364,21 +380,22 @@ class BatchNotificationTest {
         assertEquals(mapOf("m1" to InstanceStatus.Completed, "m2" to InstanceStatus.Completed), statuses())
         assertNull(batchOf(profileId = "mom"))
         assertNotNull(batchOf(profileId = "self"))
-        assertEquals(setOf("s1-$NINE", "s2-$NINE", "batch-$NINE"), active().map { it.tag }.toSet())
+        assertEquals(setOf("batch-$NINE"), active().map { it.tag }.toSet())
     }
 
     @Test
-    fun `answering one of three in one profile updates only that profile batch`() {
+    fun `dismissing one of three in one profile updates only that profile slot card`() {
         create("s1", "s2", profileId = "self")
         create("m1", "m2", "m3", profileId = "mom")
-        NotificationPoster.post(app, spec("s1", profileId = "self", title = "[Me] Name s1"))
-        NotificationPoster.post(app, spec("s2", profileId = "self", title = "[Me] Name s2"))
-        NotificationPoster.post(app, spec("m1", profileId = "mom", title = "[Mom] Name m1"))
-        NotificationPoster.post(app, spec("m2", profileId = "mom", title = "[Mom] Name m2"))
-        NotificationPoster.post(app, spec("m3", profileId = "mom", title = "[Mom] Name m3"))
+        NotificationPoster.post(app, spec("s1", profileId = "self", title = "[Me] Name s1"), now = NINE)
+        NotificationPoster.post(app, spec("s2", profileId = "self", title = "[Me] Name s2"), now = NINE)
+        NotificationPoster.post(app, spec("m1", profileId = "mom", title = "[Mom] Name m1"), now = NINE)
+        NotificationPoster.post(app, spec("m2", profileId = "mom", title = "[Mom] Name m2"), now = NINE)
+        NotificationPoster.post(app, spec("m3", profileId = "mom", title = "[Mom] Name m3"), now = NINE)
 
-        pressDose("m1", "Take")
+        NotificationPoster.dismiss(app, NINE, listOf("m1"), now = NINE)
 
+        assertEquals(2, active().size)
         val momBatch = assertNotNull(batchOf(profileId = "mom"))
         val selfBatch = assertNotNull(batchOf(profileId = "self"))
         assertEquals("[Mom] 2 doses due", momBatch.notification.extras.getString(Notification.EXTRA_TITLE))
@@ -389,8 +406,8 @@ class BatchNotificationTest {
     @Test
     fun `two spaced doses at the same moment produce no shared batch`() {
         create("a", "b")
-        NotificationPoster.post(app, spec("a", batchGroup = null))
-        NotificationPoster.post(app, spec("b", batchGroup = "g1"))
+        NotificationPoster.post(app, spec("a", batchGroup = null), now = NINE)
+        NotificationPoster.post(app, spec("b", batchGroup = "g1"), now = NINE)
 
         assertEquals(2, active().size)
         assertNull(batchOf(batchGroup = null))
@@ -402,24 +419,25 @@ class BatchNotificationTest {
     }
 
     @Test
-    fun `four doses split into two spacing groups keep independent batches, PendingIntents, and Take all scope`() {
+    fun `four doses split into two spacing groups keep independent slot cards, PendingIntents, and Take all scope`() {
         create("a", "b", "c", "d")
-        NotificationPoster.post(app, spec("a", batchGroup = null))
-        NotificationPoster.post(app, spec("b", batchGroup = null))
-        NotificationPoster.post(app, spec("c", batchGroup = "g1"))
-        NotificationPoster.post(app, spec("d", batchGroup = "g1"))
+        NotificationPoster.post(app, spec("a", batchGroup = null), now = NINE)
+        NotificationPoster.post(app, spec("b", batchGroup = null), now = NINE)
+        NotificationPoster.post(app, spec("c", batchGroup = "g1"), now = NINE)
+        NotificationPoster.post(app, spec("d", batchGroup = "g1"), now = NINE)
 
-        assertEquals(6, active().size)
+        assertEquals(2, active().size)
         val group0 = assertNotNull(batchOf(batchGroup = null))
         val group1 = assertNotNull(batchOf(batchGroup = "g1"))
         assertEquals("Name a, Name b", group0.notification.extras.getString(Notification.EXTRA_TEXT))
         assertEquals("Name c, Name d", group1.notification.extras.getString(Notification.EXTRA_TEXT))
 
-        // Distinct PendingIntent data URIs prevent FLAG_UPDATE_CURRENT from overwriting the other group.
-        val open0 = shadowOf(group0.notification.contentIntent).savedIntent.dataString
-        val open1 = shadowOf(group1.notification.contentIntent).savedIntent.dataString
-        assertEquals("taskrx://batch-open/self/$NINE", open0)
-        assertEquals("taskrx://batch-open/self/$NINE/g1", open1)
+        val open0 = shadowOf(group0.notification.contentIntent).savedIntent
+        val open1 = shadowOf(group1.notification.contentIntent).savedIntent
+        assertEquals("taskrx://batch-open/self/$NINE", open0.dataString)
+        assertEquals("taskrx://batch-open/self/$NINE/g1", open1.dataString)
+        assertNull(open0.getStringExtra(TapHandler.EXTRA_BATCH_GROUP))
+        assertEquals("g1", open1.getStringExtra(TapHandler.EXTRA_BATCH_GROUP))
 
         val takeIntent0 = shadowOf(group0.notification.actions.single { it.title == "Take all" }.actionIntent).savedIntent
         val takeIntent1 = shadowOf(group1.notification.actions.single { it.title == "Take all" }.actionIntent).savedIntent
@@ -437,7 +455,7 @@ class BatchNotificationTest {
         assertEquals(mapOf("a" to InstanceStatus.Completed, "b" to InstanceStatus.Completed), statuses())
         assertNull(batchOf(batchGroup = null))
         assertNotNull(batchOf(batchGroup = "g1"))
-        assertEquals(setOf("c-$NINE", "d-$NINE", com.taskrx.core.batch.batchNotificationIdForGroup("self", NINE, "g1")), active().map { it.tag }.toSet())
+        assertEquals(setOf(com.taskrx.core.batch.batchNotificationIdForGroup("self", NINE, "g1")), active().map { it.tag }.toSet())
 
         // Pressing Take all on group 1 then completes only c and d.
         press(batchOf(batchGroup = "g1")!!, BatchAction.Take)
@@ -455,16 +473,29 @@ class BatchNotificationTest {
 
     @Test
     fun `dismissing one dose in a split batch updates only its own batch group`() {
-        NotificationPoster.post(app, spec("a", batchGroup = null))
-        NotificationPoster.post(app, spec("b", batchGroup = null))
-        NotificationPoster.post(app, spec("c", batchGroup = "g1"))
-        NotificationPoster.post(app, spec("d", batchGroup = "g1"))
+        NotificationPoster.post(app, spec("a", batchGroup = null), now = NINE)
+        NotificationPoster.post(app, spec("b", batchGroup = null), now = NINE)
+        NotificationPoster.post(app, spec("c", batchGroup = "g1"), now = NINE)
+        NotificationPoster.post(app, spec("d", batchGroup = "g1"), now = NINE)
 
-        NotificationPoster.dismiss(app, NINE, listOf("a"))
+        NotificationPoster.dismiss(app, NINE, listOf("a"), now = NINE)
 
         assertNull(batchOf(batchGroup = null))
         assertTrue(active().any { it.tag == "b-$NINE" })
         val group1 = assertNotNull(batchOf(batchGroup = "g1"))
         assertEquals("Name c, Name d", group1.notification.extras.getString(Notification.EXTRA_TEXT))
+    }
+
+    @Test
+    fun `more than six doses truncates InboxStyle lines with overflow summary`() {
+        for (i in 1..7) {
+            NotificationPoster.post(app, spec("m$i", title = "Med $i", body = "Time to take (${i}0mg)"), now = NINE)
+        }
+
+        val batch = assertNotNull(batchOf())
+        assertEquals("7 doses due", batch.notification.extras.getString(Notification.EXTRA_TITLE))
+        val lines = batch.notification.extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)!!.map { it.toString() }
+        assertEquals(6, lines.size)
+        assertEquals("+2 more", lines.last())
     }
 }

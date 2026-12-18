@@ -3,12 +3,15 @@ package com.taskrx.mobile.notifications
 import android.app.AlarmManager
 import android.content.Context
 import androidx.work.WorkManager
+import com.taskrx.core.domain.InstanceStatus
 import com.taskrx.core.domain.ReminderInstance
+import com.taskrx.core.domain.ReminderKind
 import com.taskrx.core.domain.isMomentAnswered
 import com.taskrx.core.notifications.NotificationSpec
 import com.taskrx.core.notifications.RearmCause
 import com.taskrx.core.notifications.dueWhileAwayWithSpacing
 import com.taskrx.core.sweep.GRACE_PERIOD_MS
+import com.taskrx.core.sweep.MissedVerdict
 import com.taskrx.mobile.data.Clock
 import com.taskrx.mobile.data.InstanceFilter
 import com.taskrx.mobile.data.ProfilesRepository
@@ -37,7 +40,7 @@ class NotificationsModule(
     alarmApi: AlarmApi = SystemAlarmApi(context.getSystemService(AlarmManager::class.java)),
     workManager: () -> WorkManager = { WorkManager.getInstance(context) },
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
-    private val post: (NotificationSpec) -> Unit = { NotificationPoster.post(context, it) },
+    private val post: (NotificationSpec) -> Unit = { NotificationPoster.post(context, it, now = clock()) },
     private val profiles: ProfilesRepository? = null,
     private val spacingRules: SpacingRulesRepository? = null,
     nagEnabled: (() -> Boolean)? = null,
@@ -73,23 +76,48 @@ class NotificationsModule(
 
     /** Takes these doses, and the batch notification for their moment, out of the shade. */
     fun dismissPosted(scheduledTime: Long, reminderIds: List<String>, profileId: String? = null) =
-        NotificationPoster.dismiss(context, scheduledTime, reminderIds, profileId)
+        NotificationPoster.dismiss(context, scheduledTime, reminderIds, profileId, now = clock())
 
     /**
-     * Takes down what is showing for moments answered on another device and pulled here (ADR 0016),
-     * with the batch rebuilt from what is left and any "take another dose" prompt the answer made
-     * stale. A moment that still has an open row keeps its notification, the rule the snooze
-     * cancel in [NotificationScheduler] follows. Logged and dropped: the shade is a convenience
-     * the answer has already made right in the store.
+     * Takes down what is showing for moments answered, missed, or snoozed ahead on another
+     * device and pulled here (ADR 0016), with the slot card rebuilt from what is left and any
+     * "take another dose" prompt the answer made stale. A moment that still has an open `Pending`
+     * row keeps its notification, the rule the snooze cancel in [NotificationScheduler] follows.
+     * Logged and dropped: the shade is a convenience the answer has already made right in the store.
      */
     suspend fun dismissAnsweredElsewhere(userId: String, answers: List<ReminderInstance>) =
         logged("clearing answered notifications") {
+            val now = clock()
             val settled =
                 answers.map { it.reminderId to it.scheduledTime }.distinct().filter { (reminderId, time) ->
-                    isMomentAnswered(instances.allForOccurrence(userId, reminderId, time).map { it.status })
+                    val rows = instances.allForOccurrence(userId, reminderId, time)
+                    if (rows.any { it.status == InstanceStatus.Pending }) {
+                        false
+                    } else {
+                        val statuses = rows.map { it.status }
+                        isMomentAnswered(statuses) ||
+                            rows.any { it.status == InstanceStatus.Missed } ||
+                            rows.any { it.status == InstanceStatus.Snoozed && (it.snoozedUntil ?: 0L) > now }
+                    }
                 }
             for ((time, moment) in settled.groupBy { it.second }) dismissPosted(time, moment.map { it.first })
             for ((reminderId, time) in settled) scheduler.cancelNagsForOccurrence(reminderId, time)
+        }
+
+    /**
+     * Clears medication shade cards and cancels remaining nags for occurrences the missed sweep
+     * just settled past the Grace Period. Tasks stay in the shade because overdue tasks do not
+     * expire (ADR 0015).
+     */
+    suspend fun dismissMissedMedications(verdicts: List<MissedVerdict>) =
+        logged("clearing missed notifications") {
+            val medVerdicts = verdicts.filter { it.reminderKind == ReminderKind.Medication }
+            for ((time, group) in medVerdicts.groupBy { it.scheduledTime }) {
+                dismissPosted(time, group.map { it.reminderId })
+            }
+            for (verdict in medVerdicts) {
+                scheduler.cancelNagsForOccurrence(verdict.reminderId, verdict.scheduledTime)
+            }
         }
 
     /**

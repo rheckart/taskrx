@@ -107,6 +107,8 @@ import com.taskrx.mobile.ui.add.AddContent
 import com.taskrx.mobile.ui.add.AddViewModel
 import com.taskrx.mobile.ui.answer.AnswerContent
 import com.taskrx.mobile.ui.answer.AnswerViewModel
+import com.taskrx.mobile.ui.answer.SlotAnswerContent
+import com.taskrx.mobile.ui.answer.SlotAnswerViewModel
 import com.taskrx.mobile.ui.components.PermissionBanner
 import com.taskrx.mobile.ui.components.ToastHost
 import com.taskrx.mobile.ui.forms.NewReminderContent
@@ -402,6 +404,34 @@ private fun AppNavHost(
                 onReschedule = { hour, minute -> vm.rescheduleTo(hour, minute) },
                 onRescheduleToInstant = { vm.rescheduleToInstant(it) },
                 onUndo = { vm.undo() },
+                onDone = { if (!host.popBackStack()) backToToday() },
+            )
+        }
+
+        composable(
+            Routes.SLOT_PATTERN,
+            arguments =
+                listOf(
+                    navArgument(Routes.ARG_PROFILE_ID) { type = NavType.StringType; nullable = true; defaultValue = null },
+                    navArgument(Routes.ARG_SCHEDULED_TIME) { type = NavType.StringType; nullable = true; defaultValue = null },
+                    navArgument(Routes.ARG_BATCH_GROUP) { type = NavType.StringType; nullable = true; defaultValue = null },
+                ),
+        ) { entry ->
+            val vm = screenViewModel { SlotAnswerViewModel(container) }
+            val state by vm.state.collectAsState()
+            val profileId = entry.arguments?.getString(Routes.ARG_PROFILE_ID)
+            val scheduledTime = entry.arguments?.getString(Routes.ARG_SCHEDULED_TIME)?.toLongOrNull()
+            val batchGroup = entry.arguments?.getString(Routes.ARG_BATCH_GROUP)
+
+            LaunchedEffect(profileId, scheduledTime, batchGroup) { vm.load(profileId, scheduledTime, batchGroup) }
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+            RefreshOnSync(syncVersion) { vm.refresh() }
+
+            SlotAnswerContent(
+                state = state,
+                onAnswerAll = vm::answerAll,
+                onAnswerOne = vm::answerOne,
+                onOpenAnswer = { row -> host.navigate(Routes.answer(row.reminderId, row.scheduledTime)) },
                 onDone = ::backToToday,
             )
         }

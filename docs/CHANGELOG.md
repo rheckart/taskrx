@@ -8,6 +8,16 @@ for commit discipline (POC tags use `0.x.x`).
 
 ## [Unreleased]
 
+## [0.22.0] — 2026-12-18
+
+### Android Notification Shade Consolidation & Pill/Bell Icons
+
+- **Single merged slot card per `(profileId, scheduledTime, batchGroup)`:** Consolidated `NotificationPoster` so 2+ medication doses due at the same moment for the same Profile and spacing group collapse into one `InboxStyle` card (displaying dosages, scheduled time, and `Take all | Snooze all | Skip all` actions) instead of stacking `N + 1` rows. Answering individual doses shrinks the slot card in place or restores the remaining solo dose card when one dose remains.
+- **Coalesced nag wave alerts:** Added wave tracking and a 2-second burst cache in `NotificationPoster` so sibling alarms and repeat-until-answered nag waves (`+5`, `+15`, `+30` min) alert once per wave (`GROUP_ALERT_ALL`) while sibling updates coalesce silently (`GROUP_ALERT_SUMMARY`), displaying `Reminder N of M` in the card subtext.
+- **Canonical snooze tags & cleanup:** Unified base, nag, and snooze medication notifications under canonical `medicationNotificationId` (and tasks under `taskNotificationId`), extended `NotificationsModule.dismissAnsweredElsewhere` to clear shade cards on remote future snoozes/misses, and wired Grace Period auto-expiry via `setTimeoutAfter` plus `MissedSweepRunner` cleanup (leaving overdue task cards intact).
+- **Slot Quick-Answer screen:** Added `TapHandler.ACTION_BATCH` -> `SlotAnswerScreen` (`dose/slot`) so tapping a merged medication slot card opens a focused per-dose and batch quick-answer checklist with navigation into individual `AnswerScreen` details.
+- **Pill vs. bell status-bar icons:** Added monochrome `ic_notif_pill` small icon for medication reminders (solo, merged slot, and as-needed) while keeping the bell icon (`ic_popup_reminder`) for tasks and notices in separate Android notification groups.
+
 ## [0.21.1] — 2026-12-12
 
 ### Android Bugfix
